@@ -51,5 +51,18 @@
  "perfil-dados": "a524605f",
  "conta": "bc9b9d2d",
  "suporte": "0cb724af",
- "fim": "19894e48"
+ "fim": "19894e48",
+ "medico-boas-vindas": "51ede4f9",
+ "medico-saldo": "0c760081",
+ "medico-fazer": "67f7f415",
+ "medico-atalhos": "53a6affd",
+ "medico-menu": "5d2542a6",
+ "medico-cirurgias": "483831b8",
+ "medico-demonstrativos": "03d9d71d",
+ "medico-pendencias": "911506ad",
+ "medico-agenda": "c88b5efd",
+ "medico-documentos": "fdf4f752",
+ "medico-banco": "e087540f",
+ "medico-integracoes": "0728aac7",
+ "medico-fim": "9a564dca"
 }

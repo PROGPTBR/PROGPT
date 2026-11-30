@@ -1,10 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, CalendarDays, ChevronDown, CircleHelp, Copy, Eye, EyeOff, FileText, Home, Landmark, LayoutGrid, LogOut, MessageCircle, MoreHorizontal, Paperclip, Plug, Plus, Send, Settings2, Sparkles, Stethoscope, UserPlus, Zap } from 'lucide-react';
+import { ArrowRight, CalendarDays, Compass, ChevronDown, CircleHelp, Copy, Eye, EyeOff, FileText, Home, Landmark, LayoutGrid, LogOut, MessageCircle, MoreHorizontal, Paperclip, Plug, Plus, Send, Settings2, Sparkles, Stethoscope, UserPlus, Zap } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { supabaseBrowser } from '@/lib/db/supabase-browser';
+import { TOUR_ABA_EVENT } from '@/lib/onboarding/tour-state';
+import { abrirTourMedico, TourMedico } from './TourMedico';
 import { avisos, ciclosMensais, pendencias, resumo } from '@/lib/medico/conciliacao';
 import { previsaoDoMes, relatorioDaSemana } from '@/lib/medico/previsao';
 import { aConfirmar, pagamentosRecentes, primeirosPassos } from '@/lib/medico/primeiros-passos';
@@ -59,6 +61,7 @@ export function AreaMedicaRoot({
   abaInicial,
   aviso,
   linkDoSistema = false,
+  mostrarTour = false,
 }: {
   estadoInicial: EstadoMedico;
   hoje: string;
@@ -66,6 +69,8 @@ export function AreaMedicaRoot({
   aviso?: { ok: boolean; texto: string };
   /** Conta da equipe: mostra o caminho de volta para o sistema de compras. */
   linkDoSistema?: boolean;
+  /** Primeiro acesso: o tour abre sozinho (sub-projeto 120). */
+  mostrarTour?: boolean;
 }) {
   const [estado, setEstado] = useState(estadoInicial);
   const [aba, setAba] = useState<Aba>(
@@ -90,6 +95,19 @@ export function AreaMedicaRoot({
     setMais(false);
     window.scrollTo?.({ top: 0 });
   }, []);
+  // O tour pede a aba de cada passo; fora do cockpit, para a tela aparecer.
+  useEffect(() => {
+    const aoPedir = (e: Event) => {
+      const id = (e as CustomEvent<unknown>).detail;
+      if (typeof id === 'string' && ABAS.some((a) => a.id === id)) {
+        setNoCockpit(false);
+        irPara(id as Aba);
+      }
+    };
+    window.addEventListener(TOUR_ABA_EVENT, aoPedir);
+    return () => window.removeEventListener(TOUR_ABA_EVENT, aoPedir);
+  }, [irPara]);
+  const sairDoCockpit = useCallback(() => setNoCockpit(false), []);
 
   const recarregar = useCallback(async () => {
     const r = await chamar<EstadoMedico>('GET', '');
@@ -129,6 +147,7 @@ export function AreaMedicaRoot({
 
   return (
     <div className="lg:pl-64">
+      <TourMedico inicial={mostrarTour} aoAbrir={sairDoCockpit} />
       {noCockpit && estado.hospitais.length > 0 && (
         <Cockpit
           estado={estado}
@@ -157,6 +176,7 @@ export function AreaMedicaRoot({
                 type="button"
                 onClick={() => irPara(a.id)}
                 aria-current={ativa ? 'page' : undefined}
+                data-tour={`medico-nav-${a.id}`}
                 className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-left text-sm font-medium transition ${ativa ? 'bg-white text-medico-escuro' : 'text-white/75 hover:bg-white/10 hover:text-white'}`}
               >
                 <a.icone className="h-5 w-5 shrink-0" aria-hidden />
@@ -173,6 +193,9 @@ export function AreaMedicaRoot({
           <a href="/area-medica/guia" className="flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium text-white/75 hover:bg-white/10 hover:text-white">
             <CircleHelp className="h-5 w-5" aria-hidden /> Como usar
           </a>
+          <button type="button" onClick={abrirTourMedico} className="flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-left text-sm font-medium text-white/75 hover:bg-white/10 hover:text-white">
+            <Compass className="h-5 w-5" aria-hidden /> Ver o tour
+          </button>
           {linkDoSistema && (
             <a href="/chat" className="flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium text-white/75 hover:bg-white/10 hover:text-white">
               <ArrowRight className="h-5 w-5 rotate-180" aria-hidden /> Sistema de compras
@@ -252,6 +275,11 @@ export function AreaMedicaRoot({
               <span className="flex-1">Como usar</span>
               <ArrowRight className="h-4 w-4 text-neutral-400" aria-hidden />
             </a>
+            <button type="button" onClick={() => { setMais(false); abrirTourMedico(); }} className="flex w-full items-center gap-3 rounded-2xl px-3 py-3.5 text-left text-sm font-medium hover:bg-neutral-100">
+              <Compass className="h-5 w-5 text-medico" aria-hidden />
+              <span className="flex-1">Ver o tour</span>
+              <ArrowRight className="h-4 w-4 text-neutral-400" aria-hidden />
+            </button>
             {linkDoSistema && (
               <a href="/chat" className="flex w-full items-center gap-3 rounded-2xl px-3 py-3.5 text-sm font-medium text-neutral-600 hover:bg-neutral-100">
                 <ArrowRight className="h-5 w-5 rotate-180" aria-hidden /> Sistema de compras
@@ -272,6 +300,7 @@ export function AreaMedicaRoot({
                   type="button"
                   onClick={() => (b.id === 'mais' ? setMais((v) => !v) : irPara(b.id))}
                   aria-current={ativa ? 'page' : undefined}
+                  data-tour={`medico-nav-${b.id}`}
                   className={`flex w-full flex-col items-center gap-1 pb-2 pt-2.5 text-[10px] font-medium ${ativa ? 'text-medico' : 'text-neutral-500'}`}
                 >
                   <span className={`relative grid h-9 w-12 place-items-center rounded-full transition ${ativa ? 'bg-medico/10' : ''}`}>
@@ -415,7 +444,7 @@ function VisaoGeral({
     <div className="!-mt-5 flex flex-col lg:!mt-0 lg:grid lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] lg:items-start lg:gap-6 lg:p-10">
       <div className="contents lg:block">
       {/* Cabeçalho azul: de borda a borda no celular, cartão largo no computador */}
-      <section className="relative order-1 overflow-hidden bg-gradient-to-br from-medico-escuro via-medico to-medico-claro px-5 pb-7 pt-6 text-white sm:px-8 sm:pb-9 lg:rounded-[2rem] lg:p-10 lg:shadow-[0_18px_50px_rgba(10,31,77,0.22)]">
+      <section data-tour="medico-saldo" className="relative order-1 overflow-hidden bg-gradient-to-br from-medico-escuro via-medico to-medico-claro px-5 pb-7 pt-6 text-white sm:px-8 sm:pb-9 lg:rounded-[2rem] lg:p-10 lg:shadow-[0_18px_50px_rgba(10,31,77,0.22)]">
         <svg aria-hidden viewBox="0 0 400 160" preserveAspectRatio="none" className="pointer-events-none absolute inset-x-0 bottom-0 h-24 w-full opacity-20">
           <path d="M0 120 C 60 110, 90 60, 150 78 S 250 130, 300 70 S 370 30, 400 44" fill="none" stroke="white" strokeWidth="2" />
         </svg>
@@ -446,7 +475,7 @@ function VisaoGeral({
       ) : (
         <>
           {/* Atalhos: rolam de lado, de borda a borda, sem barra */}
-          <ul className="order-2 flex gap-1 overflow-x-auto px-3 py-5 [scrollbar-width:none] sm:px-6 lg:mt-6 lg:flex-wrap lg:justify-between lg:gap-y-5 lg:rounded-[2rem] lg:bg-white lg:px-6 lg:py-7 lg:ring-1 lg:ring-black/[0.05] [&::-webkit-scrollbar]:hidden">
+          <ul data-tour="medico-atalhos" className="order-2 flex gap-1 overflow-x-auto px-3 py-5 [scrollbar-width:none] sm:px-6 lg:mt-6 lg:flex-wrap lg:justify-between lg:gap-y-5 lg:rounded-[2rem] lg:bg-white lg:px-6 lg:py-7 lg:ring-1 lg:ring-black/[0.05] [&::-webkit-scrollbar]:hidden">
             {atalhos.map(([rotulo, Icone, acao]) => (
               <li key={rotulo} className="shrink-0">
                 <button type="button" onClick={acao} className="group flex w-[4.75rem] flex-col items-center gap-2 text-center text-xs font-medium text-neutral-800 lg:w-24 lg:text-sm">
@@ -661,7 +690,7 @@ function VisaoGeral({
 
       {/* O que fazer agora: logo abaixo dos atalhos no celular, coluna própria no computador */}
       <div className="order-3 lg:sticky lg:top-10 lg:space-y-6">
-        <aside className="lg:rounded-[2rem] lg:bg-white lg:p-6 lg:ring-1 lg:ring-black/[0.05]">
+        <aside data-tour="medico-fazer" className="lg:rounded-[2rem] lg:bg-white lg:p-6 lg:ring-1 lg:ring-black/[0.05]">
           <h2 className="mb-4 hidden text-lg font-semibold lg:block">O que fazer agora</h2>
           {!semHospital && sinaisJsx}
           {!semHospital && fila.length === 0 && confirmar.length === 0 && <p className="hidden text-sm text-emerald-700 lg:block">Tudo em dia.</p>}

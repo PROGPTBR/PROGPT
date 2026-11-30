@@ -7,6 +7,7 @@ import { soAreaMedica } from '@/lib/medico/acesso';
 import { usuarioComAreaMedica } from '@/lib/medico/acesso-servidor';
 import { ShellDoMedico } from '@/components/medico/ShellDoMedico';
 import { estadoCompleto } from '@/lib/medico/integracoes';
+import { getServerSupabase } from '@/lib/db/supabase';
 import { precisaDoInicio } from '@/lib/medico/inicio';
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 
@@ -31,8 +32,11 @@ export default async function AreaMedicaPage({ searchParams }: { searchParams: {
   const estado = await estadoCompleto(user.id);
   // Conta nova: primeiro o formulário de início (o que só o médico sabe).
   if (precisaDoInicio(estado) && !searchParams.aba) redirect('/area-medica/inicio');
+  // Tour de primeiro acesso (sub-projeto 120): abre enquanto o médico não concluiu nem pulou.
+  const { data: tour } = await getServerSupabase().from('medico_config').select('tour_visto_em').eq('user_id', user.id).maybeSingle();
   const conteudo = (
     <AreaMedicaRoot
+      mostrarTour={!tour?.tour_visto_em}
       estadoInicial={estado}
       hoje={hojeEmBrasilia()}
       abaInicial={searchParams.aba}

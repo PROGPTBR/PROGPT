@@ -12,6 +12,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
+import { TOUR_MEDICO } from '@/lib/medico/tour';
 import { TOUR_STEPS } from '@/lib/onboarding/tour-steps';
 import { assinaturaFala, textoFalado } from '@/lib/onboarding/tour-voz';
 
@@ -24,7 +25,7 @@ mkdirSync(DIR, { recursive: true });
 const antigo: Record<string, string> = existsSync(MANIFEST) ? JSON.parse(readFileSync(MANIFEST, 'utf8')) : {};
 const novo: Record<string, string> = {};
 
-for (const step of TOUR_STEPS) {
+for (const step of [...TOUR_STEPS, ...TOUR_MEDICO]) {
   const texto = textoFalado(step);
   const assinatura = assinaturaFala(texto);
   const arquivo = path.join(DIR, `${step.id}.mp3`);

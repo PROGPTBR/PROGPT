@@ -99,8 +99,16 @@ export function ProductTour({
     let cancelado = false;
     const inicio = Date.now();
 
+    // O primeiro alvo com área: o mesmo item pode existir em dois lugares (menu
+    // do computador e barra do celular) e só um está à mostra.
+    const achar = (): Element | null => {
+      if (!step.target) return null;
+      const todos = Array.from(document.querySelectorAll(step.target));
+      return todos.find((e) => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0; }) ?? todos[0] ?? null;
+    };
+
     const medir = () => {
-      const el = step.target ? document.querySelector(step.target) : null;
+      const el = achar();
       const r = el?.getBoundingClientRect();
       // Elemento presente mas sem área (display:none num pai) conta como ausente.
       setRect(r && r.width && r.height ? { top: r.top, left: r.left, width: r.width, height: r.height } : null);
@@ -113,7 +121,7 @@ export function ProductTour({
 
     const procurar = () => {
       if (cancelado) return;
-      const el = step.target ? document.querySelector(step.target) : null;
+      const el = achar();
       const r = el?.getBoundingClientRect();
       const visivel = !!(r && r.width && r.height);
       // Passo dentro de uma aba da tela: pede a aba enquanto o alvo não aparece.
