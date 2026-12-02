@@ -7,6 +7,7 @@ import { getCurrentUser, getProfile } from '@/lib/auth';
 import { getServerSupabase } from '@/lib/db/supabase';
 import { getEmailConfigStatus } from '@/lib/email/client';
 import { btgConfigurado } from '@/lib/medico/btg';
+import { estadoDaConfiguracao } from '@/lib/medico/configuracao';
 import { estadoDaInstancia, INSTANCIA_AVISOS, whatsappConfigurado } from '@/lib/medico/evolution';
 import { aliasDoMedico } from '@/lib/medico/integracoes';
 import { recordAuditLog } from '@/lib/observability/audit-log';
@@ -107,7 +108,7 @@ export async function PATCH(req: Request) {
 /** O que está ligado para o produto inteiro (número de avisos, e-mail, banco). */
 async function estadoDosAvisos() {
   const whatsapp = whatsappConfigurado() ? await estadoDaInstancia(INSTANCIA_AVISOS).catch(() => 'close' as const) : null;
-  return { whatsapp, email: getEmailConfigStatus().hasKey, btg: btgConfigurado() };
+  return { whatsapp, email: getEmailConfigStatus().hasKey, btg: btgConfigurado(), configuracao: estadoDaConfiguracao() };
 }
 
 /** Fácil de ditar: sem letras e números que se confundem. */

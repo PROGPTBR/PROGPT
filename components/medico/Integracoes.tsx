@@ -1,10 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { BellRing, Copy, Mail, MessageCircle } from 'lucide-react';
+import { BellRing, ExternalLink, Loader2, Mail, MessageCircle } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { Botao, CAMPO, CARTAO, chamar, ROTULO, Selo, type PropsDaAba, Info } from './ui';
+import { filtroDosHospitais } from '@/lib/medico/gmail';
+
+import { Botao, CAMPO, CARTAO, chamar, Copiavel, Passos, ROTULO, Selo, type PropsDaAba, Info } from './ui';
 
 // Integrações da Área Médica (sub-projeto 101): WhatsApp, e-mail e avisos fora
 // da tela. O banco tem aba própria (Banco.tsx).
@@ -177,7 +179,7 @@ export function Integracoes({ estado, enviar, recarregar }: PropsDaAba) {
       </section>
 
 
-      <section className={CARTAO}>
+      <section className={`${CARTAO} lg:col-span-2`}>
         <h2 className="flex items-center gap-2 text-base font-semibold">
           <Mail className="h-5 w-5 text-medico" aria-hidden /> E-mail
         </h2>
@@ -191,20 +193,7 @@ export function Integracoes({ estado, enviar, recarregar }: PropsDaAba) {
           <div>
             <p className="font-medium">Recebimento automático {integracoes.email_entrada ? <Selo cor="verde">Ligado</Selo> : <Selo cor="amarelo">Desligado no servidor</Selo>}</p>
             {integracoes.email_entrada ? (
-              <>
-                <p className="mt-0.5 text-muted-foreground">
-                  No seu e-mail, crie um encaminhamento automático dos e-mails dos hospitais para o endereço abaixo. Cada demonstrativo que chegar aparece na aba Demonstrativos, já lido, para você conferir.
-                </p>
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <code className="min-w-0 break-all rounded-lg bg-muted px-2 py-1 text-xs">{integracoes.email_entrada}</code>
-                  <Botao
-                    tipo="secundario"
-                    onClick={() => navigator.clipboard.writeText(integracoes.email_entrada!).then(() => toast.success('Endereço copiado.'), () => toast.error('Não foi possível copiar.'))}
-                  >
-                    <Copy className="h-4 w-4" aria-hidden /> Copiar
-                  </Botao>
-                </div>
-              </>
+              <EncaminharDoGmail endereco={integracoes.email_entrada} hospitais={estado.hospitais.filter((h) => !h.exemplo)} />
             ) : (
               <p className="mt-0.5 text-muted-foreground">Enquanto isso, cole o texto do e-mail ou importe o arquivo em &quot;Novo demonstrativo&quot;.</p>
             )}
@@ -212,6 +201,109 @@ export function Integracoes({ estado, enviar, recarregar }: PropsDaAba) {
         </div>
       </section>
 
+    </div>
+  );
+}
+
+type Confirmacao = { codigo: string | null; link: string | null; recebido_em: string | null };
+
+/** Passo a passo para o médico encaminhar do Gmail só os e-mails dos hospitais. */
+function EncaminharDoGmail({ endereco, hospitais }: { endereco: string; hospitais: { nome: string; email: string }[] }) {
+  const [confirmacao, setConfirmacao] = useState<Confirmacao | null>(null);
+  const [buscando, setBuscando] = useState(false);
+  const filtro = filtroDosHospitais(hospitais.map((h) => h.email));
+  const semEmail = hospitais.filter((h) => !h.email.trim());
+
+  const buscar = useCallback(async () => {
+    setBuscando(true);
+    const r = await chamar<Confirmacao>('GET', '/email/confirmacao');
+    setBuscando(false);
+    if (r.ok) setConfirmacao(r.dados);
+  }, []);
+
+  useEffect(() => {
+    void buscar();
+  }, [buscar]);
+
+  // Enquanto o código não chega, confere de novo a cada 15 s (por até 10 min).
+  useEffect(() => {
+    if (confirmacao?.codigo || confirmacao?.link) return;
+    let vezes = 0;
+    const t = setInterval(() => {
+      vezes += 1;
+      if (vezes > 40) return clearInterval(t);
+      void buscar();
+    }, 15000);
+    return () => clearInterval(t);
+  }, [confirmacao, buscar]);
+
+  const link = 'inline-flex items-center gap-1 font-medium text-medico underline-offset-2 hover:underline';
+
+  return (
+    <div className="mt-1">
+      <p className="text-muted-foreground">Os e-mails dos hospitais passam a chegar aqui sozinhos e cada demonstrativo aparece na aba Demonstrativos, já lido, para você conferir. Faça uma vez só, no computador:</p>
+      <Passos
+        itens={[
+          { titulo: 'Copie o seu endereço de entrada', children: <Copiavel valor={endereco} /> },
+          {
+            titulo: 'Adicione esse endereço no Gmail',
+            children: (
+              <>
+                <p>
+                  No Gmail, clique na engrenagem › <strong>Ver todas as configurações</strong> › aba <strong>Encaminhamento e POP/IMAP</strong> › <strong>Adicionar um endereço de encaminhamento</strong>. Cole o endereço e clique em Próxima e Continuar.
+                </p>
+                <a href="https://mail.google.com/mail/u/0/#settings/fwdandpop" target="_blank" rel="noreferrer" className={link}>
+                  Abrir essa tela do Gmail <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                </a>
+                <p className="text-xs">Não ligue a opção de encaminhar uma cópia de todos os e-mails. O passo 4 manda só os dos hospitais.</p>
+              </>
+            ),
+          },
+          {
+            titulo: 'Confirme com o código que o Gmail mandou',
+            feito: !!(confirmacao?.codigo || confirmacao?.link),
+            children: confirmacao?.codigo || confirmacao?.link ? (
+              <>
+                {confirmacao.codigo && <Copiavel rotulo="Código:" valor={confirmacao.codigo} />}
+                <p>Cole o código no Gmail, na mesma tela, e clique em Verificar.</p>
+                {confirmacao.link && (
+                  <a href={confirmacao.link} target="_blank" rel="noreferrer" className={link}>
+                    Ou confirme pelo link do Gmail <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                  </a>
+                )}
+              </>
+            ) : (
+              <>
+                <p className="flex items-center gap-2">
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Esperando o e-mail do Gmail. O código aparece aqui sozinho, em até 1 minuto depois do passo 2.
+                </p>
+                <Botao tipo="secundario" ocupado={buscando} onClick={() => void buscar()}>
+                  Verificar de novo
+                </Botao>
+              </>
+            ),
+          },
+          {
+            titulo: 'Encaminhe só os e-mails dos hospitais',
+            children: filtro ? (
+              <>
+                <p>
+                  Na busca do Gmail, clique no ícone de opções (à direita da busca). No campo <strong>De</strong>, cole o texto abaixo e clique em <strong>Criar filtro</strong>. Marque <strong>Encaminhar para</strong>, escolha o seu endereço de entrada e clique em <strong>Criar filtro</strong>.
+                </p>
+                <Copiavel rotulo="De:" valor={filtro} />
+                {semEmail.length > 0 && (
+                  <p className="text-xs text-amber-800 dark:text-amber-200">
+                    Sem e-mail cadastrado: {semEmail.map((h) => h.nome).join(', ')}. Cadastre em Cadastros para esse hospital entrar no filtro.
+                  </p>
+                )}
+              </>
+            ) : (
+              <p>Cadastre o e-mail de cada hospital em Cadastros. O texto do filtro aparece aqui.</p>
+            ),
+          },
+        ]}
+      />
+      <p className="mt-3 text-xs text-muted-foreground">Usa Outlook ou outro e-mail? Crie uma regra que encaminhe os e-mails dos hospitais para o mesmo endereço.</p>
     </div>
   );
 }

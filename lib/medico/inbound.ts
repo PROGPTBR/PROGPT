@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { getServerSupabase } from '@/lib/db/supabase';
 import { fetchInboundAttachmentsText, fetchReceivedEmailText } from '@/lib/email/inbound';
 
+import { ehConfirmacaoDoGmail } from './gmail';
 import { userIdDoAliasMedico } from './integracoes';
 import { registrarEntrada } from './service';
 
@@ -29,6 +30,26 @@ export async function tratarEmailDaAreaMedica(data: DadosDoEmail | undefined): P
   if (!hospital) return NextResponse.json({ ok: true, no_user: true });
 
   const corpo = await fetchReceivedEmailText(data.email_id);
+
+  // Confirmação de encaminhamento do Gmail: guardada já como tratada, para não
+  // aparecer como demonstrativo. O código aparece na tela de Integrações.
+  if (ehConfirmacaoDoGmail(data.from)) {
+    await getServerSupabase()
+      .from('medico_entradas')
+      .upsert(
+        {
+          user_id: userId,
+          canal: 'email',
+          origem_id: data.email_id,
+          remetente: data.from ?? '',
+          assunto: data.subject ?? 'Confirmação de encaminhamento do Gmail',
+          texto: corpo.slice(0, 4000) || '(sem texto)',
+          tratado_em: new Date().toISOString(),
+        },
+        { onConflict: 'user_id,canal,origem_id', ignoreDuplicates: true },
+      );
+    return NextResponse.json({ ok: true, area_medica: true, gmail_confirmation: true });
+  }
   const anexos = await fetchInboundAttachmentsText(data.email_id, data.attachments ?? []);
   const texto = [corpo, anexos].filter((s) => s && s.trim()).join('\n\n').trim();
   if (!texto) return NextResponse.json({ ok: true, empty: true });

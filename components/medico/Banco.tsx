@@ -7,7 +7,7 @@ import { toast } from 'sonner';
 import { etapaDe } from '@/lib/medico/conciliacao';
 import { lerExtrato, placarDaConciliacao, sugerirPagamentos, type Credito, type Sugestao } from '@/lib/medico/extrato';
 import type { EstadoMedico, MovimentoBanco } from '@/lib/medico/types';
-import { Botao, brl, CAMPO, CARTAO, chamar, dataBr, ROTULO, Selo, TD, TH, type PropsDaAba, Info } from './ui';
+import { Botao, Passos, brl, CAMPO, CARTAO, chamar, dataBr, ROTULO, Selo, TD, TH, type PropsDaAba, Info } from './ui';
 
 // Banco (sub-projeto 102): a conta do BTG ligada, o que entrou e o que saiu, e
 // os créditos que pagam as notas em aberto. Sem a ligação direta, o médico
@@ -27,6 +27,13 @@ function quemPaga(estado: EstadoMedico, demonstrativoId: string): string {
   const nome = d.tipo === 'direto' ? d.pagador_nome : (estado.hospitais.find((h) => h.id === d.hospital_id)?.nome ?? '');
   return `${nome}${d.nota_numero ? `, nota ${d.nota_numero}` : ''}`;
 }
+
+const PASSOS_BTG = [
+  { titulo: 'Digite o CNPJ da conta no BTG e clique em Conectar BTG' },
+  { titulo: 'Entre com o login do BTG Empresas', children: <p>Abre a página do próprio BTG. É o mesmo login do aplicativo do banco; a senha fica com o BTG, o sistema não vê.</p> },
+  { titulo: 'Autorize a leitura da conta', children: <p>A permissão é só para ler o extrato e receber o aviso de cada crédito. O sistema não faz pagamento nem transferência.</p> },
+  { titulo: 'Pronto', children: <p>Você volta para cá com a conta Ligada. Cada pagamento que cair com o valor da nota é marcado como pago sozinho.</p> },
+];
 
 export function Banco({ estado, hoje, enviar }: PropsDaAba) {
   const { conta, movimentos, integracoes } = estado;
@@ -137,9 +144,13 @@ export function Banco({ estado, hoje, enviar }: PropsDaAba) {
             </Botao>
           </div>
         ) : !integracoes.btg ? (
-          <p className="mt-2 text-sm text-muted-foreground">
-            A ligação direta com o BTG está pronta e aguarda a liberação do aplicativo da 2B Supply pelo banco. Enquanto isso, confira os pagamentos pelo arquivo do extrato, logo abaixo.
-          </p>
+          <div className="mt-2 text-sm text-muted-foreground">
+            <p>
+              <Selo cor="amarelo">Aguardando o banco</Selo> A ligação direta está pronta e aguarda a liberação do aplicativo da 2B Supply pelo BTG. Quando liberar, você liga a conta aqui em 1 minuto:
+            </p>
+            <Passos itens={PASSOS_BTG} />
+            <p className="mt-3">Enquanto isso, confira os pagamentos pelo arquivo do extrato, logo abaixo.</p>
+          </div>
         ) : (
           <div className="mt-2 text-sm">
             <p className="text-muted-foreground">
@@ -153,6 +164,9 @@ export function Banco({ estado, hoje, enviar }: PropsDaAba) {
               <Botao ocupado={indo} desabilitado={cnpj.replace(/\D/g, '').length !== 14} onClick={conectar}>
                 Conectar BTG
               </Botao>
+            </div>
+            <div className="text-muted-foreground">
+              <Passos itens={PASSOS_BTG} />
             </div>
           </div>
         )}

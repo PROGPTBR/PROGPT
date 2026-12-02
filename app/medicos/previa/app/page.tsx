@@ -17,7 +17,7 @@ export default function PreviaDoApp({ searchParams }: { searchParams: { aba?: st
       <AreaMedicaRoot
         hoje={hoje}
         abaInicial={searchParams.aba}
-        estadoInicial={{ ...estadoDeExemplo(hoje), integracoes: { whatsapp: true, email_envio: true, email_entrada: null, super_admin: false, btg: true } }}
+        estadoInicial={{ ...estadoDeExemplo(hoje), integracoes: { whatsapp: true, email_envio: true, email_entrada: 'medico-exemplo@entrada.2bsupply.ia.br', super_admin: false, btg: true } }}
       />
     </ShellDoMedico>
   );

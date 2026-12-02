@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Copy, Info as IconeInfo, Loader2, Mail, MessageCircle, Paperclip, Send, X } from 'lucide-react';
+import { Check, Copy, Info as IconeInfo, Loader2, Mail, MessageCircle, Paperclip, Send, X } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { mailto, type Mensagem } from '@/lib/medico/mensagens';
@@ -140,6 +140,46 @@ export function Selo({ children, cor = 'neutro' }: { children: React.ReactNode; 
     azul: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
   }[cor];
   return <span className={`inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${classe}`}>{children}</span>;
+}
+
+/** Lista numerada de passos. `feito` marca o passo com um visto; `undefined` deixa só o número. */
+export function Passos({ itens }: { itens: { titulo: React.ReactNode; feito?: boolean; children?: React.ReactNode }[] }) {
+  return (
+    <ol className="mt-3 space-y-3">
+      {itens.map((p, i) => (
+        <li key={i} className="flex gap-3">
+          <span
+            className={`mt-0.5 flex h-6 w-6 flex-none items-center justify-center rounded-full text-xs font-semibold ${
+              p.feito ? 'bg-emerald-500 text-white' : 'bg-medico/10 text-medico'
+            }`}
+          >
+            {p.feito ? <Check className="h-3.5 w-3.5" aria-label="Feito" /> : i + 1}
+          </span>
+          <div className="min-w-0 flex-1 text-sm">
+            <p className="font-medium">{p.titulo}</p>
+            {p.children && <div className="mt-1 space-y-2 text-muted-foreground">{p.children}</div>}
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** Valor para copiar (endereço, URL, filtro), com botão. */
+export function Copiavel({ valor, rotulo }: { valor: string; rotulo?: string }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {rotulo && <span className="text-xs">{rotulo}</span>}
+      <code className="min-w-0 break-all rounded-lg bg-muted px-2 py-1 text-xs text-foreground">{valor}</code>
+      <button
+        type="button"
+        onClick={() => navigator.clipboard.writeText(valor).then(() => toast.success('Copiado.'), () => toast.error('Não foi possível copiar.'))}
+        className="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted/70"
+      >
+        <Copy className="h-3.5 w-3.5" aria-hidden /> Copiar
+      </button>
+    </div>
+  );
 }
 
 export function Janela({ titulo, onFechar, children, larga = false }: { titulo: string; onFechar: () => void; children: React.ReactNode; larga?: boolean }) {

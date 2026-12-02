@@ -5,7 +5,10 @@ import { Copy, ExternalLink, Send, Stethoscope } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { ConexaoWhatsapp } from '@/components/medico/Integracoes';
+import type { ConfiguracaoAreaMedica } from '@/lib/medico/configuracao';
 import { mensagemDeAcesso } from '@/lib/medico/mensagem-acesso';
+
+import { AreaMedicaPassoAPasso } from './AreaMedicaPassoAPasso';
 import { Botao, brl, CAMPO, CARTAO, chamar, ROTULO, Selo, TD, TH } from '@/components/medico/ui';
 
 // Painel da Área Médica no Super Admin (sub-projeto 107). É onde a 2B Supply
@@ -37,7 +40,7 @@ type Acesso = {
 };
 type DocAdmin = { id: string; tipo: string; rotulo: string; nome: string; created_at: string; url: string };
 type IndicacaoAdmin = { id: string; nome: string; contato: string; situacao: string; created_at: string; indicado_por: string };
-type Dados = { acessos: Acesso[]; indicacoes: IndicacaoAdmin[]; avisos: { whatsapp: string | null; email: boolean; btg: boolean } };
+type Dados = { acessos: Acesso[]; indicacoes: IndicacaoAdmin[]; avisos: { whatsapp: string | null; email: boolean; btg: boolean; configuracao?: ConfiguracaoAreaMedica } };
 
 export function AreaMedicaAdmin() {
   const [dados, setDados] = useState<Dados | null>(null);
@@ -117,6 +120,8 @@ export function AreaMedicaAdmin() {
           </div>
         ))}
       </div>
+
+      {dados?.avisos.configuracao && <AreaMedicaPassoAPasso configuracao={dados.avisos.configuracao} />}
 
       <section className={CARTAO}>
         <h2 className="text-base font-semibold">Liberar acesso</h2>
