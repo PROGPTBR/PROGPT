@@ -9,8 +9,8 @@ const HOJE = '2026-11-24';
 describe('primeiros passos', () => {
   it('conta nova: nada feito; os passos apontam para a tela certa', () => {
     const passos = primeirosPassos({ config: CONFIG_VAZIA, hospitais: [], cirurgias: [], demonstrativos: [], entradas: [], conta: null, movimentos: [], documentos: [], indicacoes: [] });
-    expect(passos.map((p) => p.feito)).toEqual([false, false, false, false, false]);
-    expect(passos.map((p) => p.destino)).toEqual(['cadastros', 'cadastros', 'integracoes', 'agenda', 'demonstrativos']);
+    expect(passos.map((p) => p.feito)).toEqual([false, false, false, false, false, false]);
+    expect(passos.map((p) => p.destino)).toEqual(['cadastros', 'cadastros', 'integracoes', 'automacoes', 'agenda', 'demonstrativos']);
   });
 
   it('o exemplo não conta como passo feito (é fictício), mas o cadastro do médico conta', () => {

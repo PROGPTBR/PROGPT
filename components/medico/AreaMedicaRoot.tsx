@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, CalendarDays, Compass, ChevronDown, CircleHelp, Copy, Eye, EyeOff, FileText, Home, Landmark, LayoutGrid, LogOut, MessageCircle, MoreHorizontal, Paperclip, Plug, Plus, Send, Settings2, Sparkles, Stethoscope, UserPlus, Zap } from 'lucide-react';
+import { ArrowRight, Bot, CalendarDays, Compass, ChevronDown, CircleHelp, Copy, Eye, EyeOff, FileText, Home, Landmark, LayoutGrid, LogOut, MessageCircle, MoreHorizontal, Paperclip, Plug, Plus, Send, Settings2, Sparkles, Stethoscope, UserPlus, Zap } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { supabaseBrowser } from '@/lib/db/supabase-browser';
@@ -12,6 +12,8 @@ import { previsaoDoMes, relatorioDaSemana } from '@/lib/medico/previsao';
 import { aConfirmar, pagamentosRecentes, primeirosPassos } from '@/lib/medico/primeiros-passos';
 import type { EstadoMedico } from '@/lib/medico/types';
 import { Agenda, MiniCalendario } from './Agenda';
+import { Automacoes } from './Automacoes';
+import { AutomationStatusCard } from './AutomationStatusCard';
 import { Banco } from './Banco';
 import { Cadastros } from './Cadastros';
 import { Cirurgias, situacao } from './Cirurgias';
@@ -37,6 +39,7 @@ const ABAS = [
   { id: 'banco', rotulo: 'Banco', icone: Landmark },
   { id: 'cadastros', rotulo: 'Cadastros', icone: Settings2 },
   { id: 'integracoes', rotulo: 'Integrações', icone: Plug },
+  { id: 'automacoes', rotulo: 'Automações', icone: Bot },
   { id: 'indicar', rotulo: 'Indicar um colega', icone: UserPlus },
 ] as const;
 type Aba = (typeof ABAS)[number]['id'];
@@ -50,7 +53,7 @@ const BARRA: { id: Aba | 'mais'; rotulo: string; icone: typeof Home }[] = [
   { id: 'pendencias', rotulo: 'Cobrar', icone: Send },
   { id: 'mais', rotulo: 'Mais', icone: MoreHorizontal },
 ];
-const NO_MAIS: Aba[] = ['agenda', 'documentos', 'banco', 'cadastros', 'integracoes', 'indicar'];
+const NO_MAIS: Aba[] = ['agenda', 'documentos', 'banco', 'cadastros', 'integracoes', 'automacoes', 'indicar'];
 
 /** Atalho da tela inicial: abre a aba já com a janela certa. */
 export type Atalho = 'nova-cirurgia' | 'demonstrativo' | 'direto';
@@ -87,6 +90,7 @@ export function AreaMedicaRoot({
   const [carregandoExemplo, setCarregandoExemplo] = useState(false);
   const [abrir, setAbrir] = useState<Atalho | null>(null);
   const [mais, setMais] = useState(false);
+  const [automacaoOcupada, setAutomacaoOcupada] = useState(false);
   // O cockpit é a tela de entrada: abre primeiro, a menos que o endereço já peça uma aba ou a conta esteja vazia.
   const [noCockpit, setNoCockpit] = useState(!abaInicial && estadoInicial.hospitais.length > 0);
   const irPara = useCallback((a: Aba, atalho: Atalho | null = null) => {
@@ -127,6 +131,18 @@ export function AreaMedicaRoot({
     },
     [recarregar],
   );
+
+  const gerenciarAutomacao = useCallback(async (acao: 'ativar' | 'pausar' | 'executar') => {
+    setAutomacaoOcupada(true);
+    const r = await chamar<EstadoMedico['automacao']>(acao === 'executar' ? 'POST' : 'PATCH', '/automacoes', acao === 'executar' ? undefined : { acao });
+    setAutomacaoOcupada(false);
+    if (!r.ok) {
+      toast.error(r.mensagem);
+      return;
+    }
+    setEstado((atual) => ({ ...atual, automacao: r.dados }));
+    toast.success(acao === 'pausar' ? 'Automação pausada.' : acao === 'ativar' ? 'Automação ativada.' : 'Verificação concluída.');
+  }, []);
 
   async function sair() {
     await supabaseBrowser().auth.signOut().catch(() => undefined);
@@ -232,7 +248,7 @@ export function AreaMedicaRoot({
         ))}
       </nav>
 
-      {aba === 'visao' && <VisaoGeral {...props} irPara={irPara} carregarExemplo={() => exemplo('POST')} carregando={carregandoExemplo} />}
+      {aba === 'visao' && <VisaoGeral {...props} irPara={irPara} carregarExemplo={() => exemplo('POST')} carregando={carregandoExemplo} automacaoOcupada={automacaoOcupada} gerenciarAutomacao={(acao) => void gerenciarAutomacao(acao)} />}
       <div className={aba === 'visao' ? 'hidden' : 'px-4 sm:px-6 lg:px-10 lg:py-9'}>
       {aba === 'cirurgias' && <Cirurgias key={abrir ?? 'lista'} {...props} abrir={abrir} />}
       {aba === 'demonstrativos' && <Demonstrativos key={abrir ?? 'lista'} {...props} abrir={abrir} />}
@@ -243,6 +259,7 @@ export function AreaMedicaRoot({
       {aba === 'banco' && <Banco {...props} />}
       {aba === 'cadastros' && <Cadastros {...props} />}
       {aba === 'integracoes' && <Integracoes {...props} />}
+      {aba === 'automacoes' && <Automacoes automacao={estado.automacao} ocupado={automacaoOcupada} gerenciar={(acao) => void gerenciarAutomacao(acao)} />}
       </div>
 
       {temExemplo && (
@@ -331,7 +348,9 @@ function VisaoGeral({
   irPara,
   carregarExemplo,
   carregando,
-}: PropsDaAba & { irPara: (a: Aba, atalho?: Atalho | null) => void; carregarExemplo: () => void; carregando: boolean }) {
+  automacaoOcupada,
+  gerenciarAutomacao,
+}: PropsDaAba & { irPara: (a: Aba, atalho?: Atalho | null) => void; carregarExemplo: () => void; carregando: boolean; automacaoOcupada: boolean; gerenciarAutomacao: (acao: 'ativar' | 'pausar' | 'executar') => void }) {
   // Como em aplicativo de banco: dá para esconder os valores (consultório, sala de espera).
   const [oculto, setOculto] = useState(false);
   useEffect(() => {
@@ -462,6 +481,8 @@ function VisaoGeral({
         </div>
       </section>
 
+      <AutomationStatusCard automacao={estado.automacao} ocupado={automacaoOcupada} gerenciar={gerenciarAutomacao} verAutomacoes={() => irPara('automacoes')} />
+
       {semHospital ? (
         <div className="order-2 px-5 py-8 text-center sm:px-8 lg:mt-6 lg:rounded-[2rem] lg:bg-white lg:py-12 lg:ring-1 lg:ring-black/[0.05]">
           <p className="text-lg font-semibold">Comece pelos hospitais onde você opera</p>
@@ -475,7 +496,7 @@ function VisaoGeral({
       ) : (
         <>
           {/* Atalhos: rolam de lado, de borda a borda, sem barra */}
-          <ul data-tour="medico-atalhos" className="order-2 flex gap-1 overflow-x-auto px-3 py-5 [scrollbar-width:none] sm:px-6 lg:mt-6 lg:flex-wrap lg:justify-between lg:gap-y-5 lg:rounded-[2rem] lg:bg-white lg:px-6 lg:py-7 lg:ring-1 lg:ring-black/[0.05] [&::-webkit-scrollbar]:hidden">
+          <ul data-tour="medico-atalhos" className="order-3 flex gap-1 overflow-x-auto px-3 py-5 [scrollbar-width:none] sm:px-6 lg:mt-6 lg:flex-wrap lg:justify-between lg:gap-y-5 lg:rounded-[2rem] lg:bg-white lg:px-6 lg:py-7 lg:ring-1 lg:ring-black/[0.05] [&::-webkit-scrollbar]:hidden">
             {atalhos.map(([rotulo, Icone, acao]) => (
               <li key={rotulo} className="shrink-0">
                 <button type="button" onClick={acao} className="group flex w-[4.75rem] flex-col items-center gap-2 text-center text-xs font-medium text-neutral-800 lg:w-24 lg:text-sm">
@@ -489,7 +510,7 @@ function VisaoGeral({
           </ul>
 
           {faltam.length > 0 && !estado.hospitais.some((h) => h.exemplo) && (
-            <section className="order-3 mx-4 mt-2 rounded-[2rem] bg-medico/5 p-5 ring-1 ring-medico/15 sm:mx-6 lg:mx-0 lg:mt-6">
+            <section className="order-4 mx-4 mt-2 rounded-[2rem] bg-medico/5 p-5 ring-1 ring-medico/15 sm:mx-6 lg:mx-0 lg:mt-6">
               <div className="flex items-center justify-between gap-3">
                 <h2 className="text-base font-semibold">Primeiros passos</h2>
                 <span className="text-xs font-medium text-neutral-500">
@@ -514,7 +535,7 @@ function VisaoGeral({
           )}
 
           {/* Números: linhas simples */}
-          <ul className="order-4 mt-4 divide-y divide-neutral-200 border-y border-neutral-200 lg:mt-6 lg:grid lg:grid-cols-3 lg:gap-4 lg:divide-y-0 lg:border-0">
+          <ul className="order-5 mt-4 divide-y divide-neutral-200 border-y border-neutral-200 lg:mt-6 lg:grid lg:grid-cols-3 lg:gap-4 lg:divide-y-0 lg:border-0">
             {linhas.map((l) => (
               <li
                 key={l.rotulo}

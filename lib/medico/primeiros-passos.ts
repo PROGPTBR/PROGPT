@@ -1,19 +1,20 @@
-import type { Cirurgia, Demonstrativo, EstadoMedico } from './types';
+import type { AutomationOverview, Cirurgia, Demonstrativo, EstadoMedico } from './types';
 
 // Primeiros passos e sinais do dia a dia (sub-projeto 115). PURO.
 //
 // O médico que chega "zero de automação" precisa de um caminho curto, e o
 // sistema sabe pelo próprio dado o que já foi feito: não há caixa para marcar.
 
-export type Passo = { id: string; titulo: string; feito: boolean; destino: 'cadastros' | 'integracoes' | 'agenda' | 'cirurgias' | 'demonstrativos' | 'inicio' };
+export type Passo = { id: string; titulo: string; feito: boolean; destino: 'cadastros' | 'integracoes' | 'automacoes' | 'agenda' | 'cirurgias' | 'demonstrativos' | 'inicio' };
 
-export function primeirosPassos(estado: Omit<EstadoMedico, 'integracoes'>): Passo[] {
+export function primeirosPassos(estado: Omit<EstadoMedico, 'integracoes' | 'automacao'> & { automacao?: AutomationOverview }): Passo[] {
   const { config } = estado;
   const reais = <T extends { exemplo: boolean }>(l: T[]) => l.filter((x) => !x.exemplo);
   const passos: Passo[] = [
     { id: 'hospitais', titulo: 'Cadastre os hospitais onde você opera', feito: reais(estado.hospitais).length > 0, destino: 'cadastros' },
     { id: 'contador', titulo: 'Informe o e-mail do seu contador', feito: !!config.contador_email.trim(), destino: 'cadastros' },
     { id: 'contato', titulo: 'Informe o seu e-mail e o seu WhatsApp', feito: !!config.medico_email.trim() && !!config.whatsapp_numero.trim(), destino: 'integracoes' },
+    { id: 'automacao', titulo: 'Ative sua automação', feito: estado.automacao?.status === 'ativa' || estado.automacao?.status === 'executando', destino: 'automacoes' },
     { id: 'cirurgia', titulo: 'Marque ou registre a primeira cirurgia', feito: reais(estado.cirurgias).length > 0, destino: 'agenda' },
     { id: 'demonstrativo', titulo: 'Lance o primeiro demonstrativo do hospital', feito: reais(estado.demonstrativos).length > 0, destino: 'demonstrativos' },
   ];

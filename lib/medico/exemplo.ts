@@ -113,7 +113,7 @@ export function dadosDeExemplo(hoje: string) {
  * O mesmo conteúdo de "Carregar exemplo", montado em memória (sem banco).
  * Serve à prévia local do visual e aos testes de tela.
  */
-export function estadoDeExemplo(hoje: string): Omit<EstadoMedico, 'integracoes'> {
+export function estadoDeExemplo(hoje: string): Omit<EstadoMedico, 'integracoes' | 'automacao'> {
   const ex = dadosDeExemplo(hoje);
   const hospitais: Hospital[] = ex.hospitais.map((h) => ({ id: h.chave, nome: h.nome, email: h.email, prazo_pagamento_dias: h.prazo, exemplo: true }));
   let cirurgias: Cirurgia[] = ex.cirurgias.map((c, i) => ({

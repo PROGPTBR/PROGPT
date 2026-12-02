@@ -3,6 +3,7 @@ import { getEmailConfigStatus } from '@/lib/email/client';
 import { inboundDomain } from '@/lib/email/inbound';
 
 import { btgConfigurado } from './btg';
+import { obterAutomacao } from './automacao';
 import { whatsappConfigurado } from './evolution';
 import { carregarEstado } from './service';
 import type { EstadoMedico, Integracoes } from './types';
@@ -43,5 +44,6 @@ export async function integracoesDe(userId: string): Promise<Integracoes> {
 
 export async function estadoCompleto(userId: string): Promise<EstadoMedico> {
   const [estado, integracoes] = await Promise.all([carregarEstado(userId), integracoesDe(userId)]);
-  return { ...estado, integracoes };
+  const automacao = await obterAutomacao(userId, { ...estado, integracoes }, integracoes);
+  return { ...estado, integracoes, automacao };
 }

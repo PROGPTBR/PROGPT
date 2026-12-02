@@ -7,7 +7,7 @@ import type { EstadoMedico } from './types';
 // lado): o médico ou a secretária batem o olho e sabem como está tudo, com o
 // mínimo de texto. Cada peça leva para o lugar certo do sistema.
 
-type Estado = Omit<EstadoMedico, 'integracoes'>;
+type Estado = Omit<EstadoMedico, 'integracoes' | 'automacao'>;
 export type Destino = 'visao' | 'cirurgias' | 'demonstrativos' | 'pendencias' | 'agenda' | 'banco';
 
 /** Um destaque do banner: um número ou frase grande, uma linha de apoio e um botão. */

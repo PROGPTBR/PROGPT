@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { AreaMedicaRoot } from '@/components/medico/AreaMedicaRoot';
 import { casarItens, totalDosItens } from '@/lib/medico/conciliacao';
 import { dadosDeExemplo } from '@/lib/medico/exemplo';
-import { CONFIG_VAZIA, type Cirurgia, type Demonstrativo, type EstadoMedico, type Hospital, type Integracoes } from '@/lib/medico/types';
+import { AUTOMACAO_VAZIA, CONFIG_VAZIA, type Cirurgia, type Demonstrativo, type EstadoMedico, type Hospital, type Integracoes } from '@/lib/medico/types';
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/components/assistants/CompradorImportDialog', () => ({ CompradorImportDialog: () => null }));
@@ -30,12 +30,12 @@ function estadoDeExemplo(): EstadoMedico {
     return { id: `d${i}`, hospital_id: d.hospital, referencia: d.referencia, recebido_em: d.recebido_em, valor_total: totalDosItens(d.itens), itens,
       nota_pedida_em: d.nota_pedida_em, nota_numero: d.nota_numero, nota_emitida_em: d.nota_emitida_em, nota_enviada_em: d.nota_enviada_em, pago_em: d.pago_em, valor_pago: d.valor_pago, exemplo: true, tipo: 'hospital' as const, pagador_nome: '', pagador_documento: '', pagador_contato: '' };
   });
-  return { config: { ...CONFIG_VAZIA, ...ex.config }, hospitais, cirurgias, demonstrativos, entradas: [], conta: null, movimentos: [], documentos: [], indicacoes: [], integracoes: INTEGRACOES };
+  return { config: { ...CONFIG_VAZIA, ...ex.config }, hospitais, cirurgias, demonstrativos, entradas: [], conta: null, movimentos: [], documentos: [], indicacoes: [], integracoes: INTEGRACOES, automacao: { ...AUTOMACAO_VAZIA, status: 'ativa', agendador_disponivel: true, proxima_execucao_em: '2026-11-24T22:00:00Z' } };
 }
 
 describe('Área Médica (tela)', () => {
   it('conta nova começa pedindo os hospitais, com a opção de ver o exemplo', () => {
-    render(<AreaMedicaRoot estadoInicial={{ config: CONFIG_VAZIA, hospitais: [], cirurgias: [], demonstrativos: [], entradas: [], conta: null, movimentos: [], documentos: [], indicacoes: [], integracoes: INTEGRACOES }} hoje={HOJE} />);
+    render(<AreaMedicaRoot estadoInicial={{ config: CONFIG_VAZIA, hospitais: [], cirurgias: [], demonstrativos: [], entradas: [], conta: null, movimentos: [], documentos: [], indicacoes: [], integracoes: INTEGRACOES, automacao: AUTOMACAO_VAZIA }} hoje={HOJE} />);
     expect(screen.getByText('Comece pelos hospitais onde você opera')).toBeTruthy();
     expect(screen.getByRole('button', { name: /Cadastrar hospital/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Ver com exemplo/ })).toBeTruthy();

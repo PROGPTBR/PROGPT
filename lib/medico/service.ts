@@ -56,7 +56,7 @@ function demonstrativoDe(r: Record<string, unknown>): Demonstrativo {
 }
 
 /** Os dados do médico, sem o que depende de quem está logado (`integracoes` é preenchido pela página e pela rota). */
-export async function carregarEstado(userId: string): Promise<Omit<EstadoMedico, 'integracoes'>> {
+export async function carregarEstado(userId: string): Promise<Omit<EstadoMedico, 'integracoes' | 'automacao'>> {
   const db = getServerSupabase();
   const [config, hospitais, cirurgias, demonstrativos, entradas, conta, movimentos, documentos, indicacoes] = await Promise.all([
     db.from('medico_config').select(CONFIG).eq('user_id', userId).maybeSingle(),

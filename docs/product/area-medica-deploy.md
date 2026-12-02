@@ -37,6 +37,7 @@ Os valores estão no arquivo `area-medica-variaveis.env`, entregue à parte. Ele
 | `EVOLUTION_API_KEY` | sim | Chave **global** da Evolution. O mesmo servidor atende outros sistemas; o código só cria e altera instâncias com prefixo `medico-` e a instância de avisos. |
 | `EVOLUTION_INSTANCE_AVISOS` | não | Nome da instância que envia os avisos diários. Padrão: `2bsupply-avisos`. |
 | `AREA_MEDICA_AVISOS` | não | `false` desliga os avisos diários. |
+| `AREA_MEDICA_AUTOMACOES` | não | `false` desliga as verificações agendadas. Por padrão ficam ligadas quando `APP_ENV=production`. |
 | `BTG_CLIENT_ID` | depois | Aplicativo no portal do BTG Empresas. Sem as três `BTG_*`, a ligação com o banco fica desligada e a tela diz que aguarda liberação. |
 | `BTG_CLIENT_SECRET` | depois | Idem. |
 | `BTG_WEBHOOK_SECRET` | depois | Segredo do webhook cadastrado no portal do BTG. |
@@ -86,7 +87,7 @@ proxy_read_timeout 120s;
 
 ### 3.4 Agendador (avisos diários e renovação do BTG)
 
-O sistema tem um agendador interno (`instrumentation.ts`), que roda a cada 15 minutos enquanto o processo estiver de pé. Ele faz duas coisas: renova a autorização do BTG de cada médico (vence em 10 dias se não renovar) e, entre 8h e 12h de Brasília, envia os avisos do dia.
+O sistema tem um agendador interno (`instrumentation.ts`), que roda a cada 15 minutos enquanto o processo estiver de pé. Ele renova a autorização do BTG, executa as verificações da automação médica que estiverem vencidas e, entre 8h e 12h de Brasília, envia os avisos do dia.
 
 **Se o processo é de longa duração** (container ou `next start` sempre ligado), não há nada a fazer.
 
@@ -107,7 +108,7 @@ A chamada pode repetir sem risco: cada médico recebe no máximo um aviso por di
 
 ## 4. Banco de dados
 
-Nada a fazer. As migrations `0066` a `0070` já foram aplicadas no Supabase de produção em 24/11/2026. São só tabelas e colunas novas (`medico_*`, `profiles.area_medica`); nada existente foi alterado.
+Aplique também a migration `00000000000079_area_medica_automacoes.sql`. Ela cria somente as tabelas de configuração, execuções e histórico da automação; não altera nem remove dados existentes.
 
 Para um ambiente novo, aplique em ordem os arquivos `supabase/migrations/00000000000066_*.sql` até `00000000000070_*.sql` com `node scripts/apply-migration.cjs <arquivo>`.
 

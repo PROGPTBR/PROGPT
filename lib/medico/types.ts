@@ -120,6 +120,50 @@ export type Indicacao = { id: string; nome: string; contato: string; especialida
 
 export type ContaBanco = { cnpj: string; conectado_em: string; erro: string };
 
+export type AutomationState = 'ativa' | 'inativa' | 'pausada' | 'executando' | 'erro' | 'incompleta';
+
+export type AutomationFlow = {
+  id: string;
+  nome: string;
+  descricao: string;
+  operacional: boolean;
+  dependencia: string | null;
+};
+
+export type AutomationActivity = {
+  id: string;
+  execucao_id: string;
+  automacao: string;
+  descricao: string;
+  resultado: string;
+  status: 'sucesso' | 'atencao' | 'indisponivel' | 'erro';
+  created_at: string;
+};
+
+export type AutomationOverview = {
+  status: AutomationState;
+  agendador_disponivel: boolean;
+  proxima_execucao_em: string | null;
+  ultima_execucao_em: string | null;
+  ultimo_resultado: 'sucesso' | 'erro' | null;
+  ultimo_resumo: Record<string, number>;
+  ultimo_erro: string;
+  fluxos: AutomationFlow[];
+  historico: AutomationActivity[];
+};
+
+export const AUTOMACAO_VAZIA: AutomationOverview = {
+  status: 'incompleta',
+  agendador_disponivel: false,
+  proxima_execucao_em: null,
+  ultima_execucao_em: null,
+  ultimo_resultado: null,
+  ultimo_resumo: {},
+  ultimo_erro: '',
+  fluxos: [],
+  historico: [],
+};
+
 export type Hospital = {
   id: string;
   nome: string;
@@ -208,6 +252,7 @@ export type EstadoMedico = {
   documentos: Documento[];
   indicacoes: Indicacao[];
   integracoes: Integracoes;
+  automacao: AutomationOverview;
 };
 
 const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);

@@ -30,7 +30,7 @@ const TOM = {
   verde: 'from-[#06281f] via-[#0f6b4f] to-[#10b981]',
 } as const;
 
-export function Cockpit({ estado, hoje, entrar }: { estado: Omit<EstadoMedico, 'integracoes'>; hoje: string; entrar: (destino: Destino) => void }) {
+export function Cockpit({ estado, hoje, entrar }: { estado: Omit<EstadoMedico, 'integracoes' | 'automacao'>; hoje: string; entrar: (destino: Destino) => void }) {
   const slides = useMemo(() => destaques(estado, hoje), [estado, hoje]);
   const hospitais = useMemo(() => mural(estado, hoje), [estado, hoje]);
   const top = useMemo(() => topParaCobrar(estado, hoje), [estado, hoje]);

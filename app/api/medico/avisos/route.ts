@@ -5,6 +5,7 @@ import { medicoOuErro } from '@/lib/medico/acesso-servidor';
 import { enviarAvisoPara, enviarAvisosDoDia, enviarLembretesDaAgenda, horaDeAvisar, horaDeLembrar } from '@/lib/medico/avisos';
 import { renovarConexoes } from '@/lib/medico/btg';
 import { tokenInterno } from '@/lib/medico/evolution';
+import { executarAutomacoesAgendadas } from '@/lib/medico/automacao';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,9 +26,10 @@ export async function POST(req: Request) {
     // de manhã (8h às 12h de Brasília), manda os avisos. Pode ser chamada de
     // hora em hora: cada médico recebe no máximo um aviso por dia.
     const btg = await renovarConexoes().catch(() => ({ renovadas: 0, falhas: 0 }));
+    const automacoes = await executarAutomacoesAgendadas().catch(() => ({ verificadas: 0, executadas: 0, falhas: 1 }));
     const avisos = horaDeAvisar() ? await enviarAvisosDoDia() : { medicos: 0, enviados: 0 };
     const lembretes = horaDeLembrar() ? await enviarLembretesDaAgenda() : { enviados: 0 };
-    return NextResponse.json({ ...avisos, lembretes: lembretes.enviados, btg });
+    return NextResponse.json({ ...avisos, lembretes: lembretes.enviados, btg, automacoes });
   }
 
   const u = await medicoOuErro();

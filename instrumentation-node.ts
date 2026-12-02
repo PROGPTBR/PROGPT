@@ -21,6 +21,11 @@ export function iniciarAgendador() {
       const { renovarConexoes } = await import('@/lib/medico/btg');
       await renovarConexoes().catch((e) => console.error('[medico/btg] renovação:', e instanceof Error ? e.message : e));
 
+      // Verificações persistentes da Área Médica. Cada médico recebe um lease
+      // no banco, portanto múltiplas réplicas não executam a mesma conta.
+      const { executarAutomacoesAgendadas } = await import('@/lib/medico/automacao');
+      await executarAutomacoesAgendadas().catch((e) => console.error('[medico/automacao] rodada:', e instanceof Error ? e.message : e));
+
       const { enviarAvisosDoDia, enviarLembretesDaAgenda, horaDeAvisar, horaDeLembrar } = await import('@/lib/medico/avisos');
       if (process.env.AREA_MEDICA_AVISOS === 'false') return;
       // Véspera: a agenda de amanhã, pelo WhatsApp.
