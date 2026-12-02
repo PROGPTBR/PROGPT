@@ -23,7 +23,7 @@ export const dynamic = 'force-dynamic';
 //   alvo=medico: o WhatsApp do próprio médico (lê o grupo das cirurgias e
 //                manda a cobrança ao paciente).
 //   alvo=avisos: o número da 2B Supply que envia os avisos diários. Só super
-//                admin mexe.
+//                admin conecta ou desconecta; o médico só consulta se está ligado.
 
 const semWhatsapp = () =>
   NextResponse.json({ error: 'sem_whatsapp', message: 'O WhatsApp ainda não está ligado no servidor.' }, { status: 503 });
@@ -40,6 +40,11 @@ export async function GET(req: Request) {
   if (u instanceof NextResponse) return u;
   if (!whatsappConfigurado()) return NextResponse.json({ estado: 'close', grupos: [], configurado: false });
   const params = new URL(req.url).searchParams;
+  // Saber se o número de avisos está ligado não expõe nada: qualquer médico consulta.
+  if (params.get('alvo') === 'avisos') {
+    const estado = await estadoDaInstancia(INSTANCIA_AVISOS);
+    return NextResponse.json({ estado, grupos: [], configurado: true }, { headers: { 'Cache-Control': 'private, no-store' } });
+  }
   const instancia = await instanciaDoAlvo(u.id, params.get('alvo'));
   if (instancia instanceof NextResponse) return instancia;
 

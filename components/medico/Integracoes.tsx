@@ -93,29 +93,18 @@ export function Integracoes({ estado, enviar, recarregar }: PropsDaAba) {
   });
   const [salvando, setSalvando] = useState(false);
   const [testando, setTestando] = useState(false);
-  const [grupos, setGrupos] = useState<Conexao['grupos'] | null>(null);
-  const [carregandoGrupos, setCarregandoGrupos] = useState(false);
-
   async function salvar() {
     setSalvando(true);
     await enviar('PUT', '/config', form, 'Dados salvos.');
     setSalvando(false);
   }
 
-  const carregarGrupos = useCallback(async () => {
-    setCarregandoGrupos(true);
-    const r = await chamar<Conexao>('GET', '/whatsapp?alvo=medico&grupos=1');
-    setCarregandoGrupos(false);
-    if (!r.ok) return void toast.error(r.mensagem);
-    if (r.dados.estado !== 'open') return void setGrupos(null);
-    setGrupos(r.dados.grupos);
-    if (r.dados.grupos.length === 0) toast.error('Não encontrei grupos nesse WhatsApp. Tente de novo em instantes.');
-  }, []);
-
-  async function escolherGrupo(jid: string) {
-    const nome = grupos?.find((g) => g.jid === jid)?.nome ?? '';
-    await enviar('POST', '/whatsapp', { acao: 'grupo', jid, nome }, jid ? `Lendo o grupo "${nome}".` : 'Leitura do grupo desligada.');
-  }
+  // O número da 2B Supply que manda os avisos: o médico só vê se já está ligado.
+  const [avisosLigado, setAvisosLigado] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!integracoes.whatsapp) return void setAvisosLigado(false);
+    void chamar<Conexao>('GET', '/whatsapp?alvo=avisos').then((r) => setAvisosLigado(r.ok ? r.dados.estado === 'open' : false));
+  }, [integracoes.whatsapp]);
 
   async function testarAviso() {
     setTestando(true);
@@ -130,34 +119,15 @@ export function Integracoes({ estado, enviar, recarregar }: PropsDaAba) {
     <div className="grid gap-5 lg:grid-cols-2">
       <section className={CARTAO}>
         <h2 className="flex items-center gap-2 text-base font-semibold">
-          <MessageCircle className="h-5 w-5 text-medico" aria-hidden /> Seu WhatsApp
-         <Info>Conecte o seu número para o sistema ler sozinho o grupo onde as cirurgias são avisadas e para mandar a cobrança ao paciente. Só as mensagens de texto do grupo escolhido são guardadas; conversas particulares e outros grupos não são lidos.</Info></h2>
+          <MessageCircle className="h-5 w-5 text-medico" aria-hidden /> Seu WhatsApp <Selo>Opcional</Selo>
+          <Info>Só serve para mandar a nota e o Pix ao paciente particular pelo seu próprio número. Os avisos e a agenda não dependem disso: eles chegam no seu WhatsApp vindos do número da 2B Supply.</Info>
+        </h2>
+        <p className="mt-2 text-sm text-muted-foreground">Não precisa de outro celular nem de outro chip. Funciona como o WhatsApp Web: você lê um QR code com o seu celular e pronto.</p>
         {!integracoes.whatsapp ? (
           <p className="mt-3 rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">O WhatsApp ainda não foi ligado no servidor. Fale com a 2B Supply.</p>
         ) : (
-          <div className="mt-3 space-y-4">
+          <div className="mt-3">
             <ConexaoWhatsapp alvo="medico" aoConectar={() => void recarregar()} />
-            <div>
-              <span className={ROTULO}>Grupo das cirurgias</span>
-              <div className="flex flex-wrap items-center gap-2">
-                {grupos ? (
-                  <select value={config.grupo_jid} onChange={(e) => void escolherGrupo(e.target.value)} className={`${CAMPO} !w-auto max-w-full`} aria-label="Grupo das cirurgias">
-                    <option value="">Nenhum (não ler grupo)</option>
-                    {grupos.map((g) => (
-                      <option key={g.jid} value={g.jid}>
-                        {g.nome}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <span className="text-sm">{config.grupo_nome || 'Nenhum grupo escolhido'}</span>
-                )}
-                <Botao tipo="secundario" ocupado={carregandoGrupos} onClick={carregarGrupos}>
-                  {grupos ? 'Atualizar lista' : 'Escolher grupo'}
-                </Botao>
-              </div>
-              <p className="mt-1 text-xs text-muted-foreground">As mensagens novas aparecem na aba Cirurgias para você conferir antes de salvar.</p>
-            </div>
           </div>
         )}
       </section>
@@ -166,6 +136,13 @@ export function Integracoes({ estado, enviar, recarregar }: PropsDaAba) {
         <h2 className="flex items-center gap-2 text-base font-semibold">
           <BellRing className="h-5 w-5 text-medico" aria-hidden /> Avisos fora da tela
          <Info>Toda manhã, se houver algo parado (nota para pedir, nota para enviar, pagamento atrasado, cirurgia sem pagamento), você recebe um resumo. O aviso não leva nome de paciente.</Info></h2>
+        <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+          Número de avisos da 2B Supply:{' '}
+          {avisosLigado === null ? <Selo>Verificando</Selo> : avisosLigado ? <Selo cor="verde">Ligado</Selo> : <Selo cor="amarelo">Ainda não ligado</Selo>}
+        </p>
+        {avisosLigado === false && (
+          <p className="mt-1 text-xs text-muted-foreground">Enquanto a 2B Supply liga esse número, os avisos chegam só por e-mail. Você não precisa fazer nada.</p>
+        )}
         <div className="mt-3 grid gap-3">
           <label>
             <span className={ROTULO}>WhatsApp que recebe os avisos</span>
