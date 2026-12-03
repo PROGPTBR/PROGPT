@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 
 import { getServerSupabase } from '@/lib/db/supabase';
+import { limparBackupsExpirados } from './dados';
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 
 import { fluxosDaAutomacao, verificarFluxos } from './automacao-fluxos';
@@ -137,6 +138,9 @@ export async function executarAutomacao(userId: string, origem: 'manual' | 'agen
 }
 
 export async function executarAutomacoesAgendadas(): Promise<{ verificadas: number; executadas: number; falhas: number }> {
+  // O mesmo cron já usado pela Área Médica aplica a retenção de 30 dias dos
+  // backups privados, sem criar uma segunda dependência de infraestrutura.
+  await limparBackupsExpirados().catch((error) => console.error('[medico/backup-retention]', error instanceof Error ? error.message : error));
   if (!agendadorDaAutomacaoDisponivel()) return { verificadas: 0, executadas: 0, falhas: 0 };
   const agora = new Date().toISOString();
   const { data, error } = await getServerSupabase().from('medico_automacao_config').select('user_id').eq('estado', 'ativa').lte('proxima_execucao_em', agora).limit(100);

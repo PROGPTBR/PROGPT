@@ -100,7 +100,17 @@ export async function registrarEntrada(
   userId: string,
   e: { canal: 'whatsapp' | 'email'; origem_id: string; remetente: string; assunto?: string; texto: string; recebido_em?: string; tratado_em?: string },
 ): Promise<boolean> {
-  const { error } = await getServerSupabase()
+  const db = getServerSupabase();
+  // Se uma reinicialização estiver entre o backup e a limpeza, esta entrada é
+  // nova e não pode ser apagada junto com a fotografia antiga dos dados.
+  const { data: reinicializacao } = await db
+    .from('medico_reinicializacoes')
+    .select('id')
+    .eq('user_id', userId)
+    .in('status', ['preparando', 'backup_concluido', 'limpando_arquivos'])
+    .limit(1)
+    .maybeSingle();
+  const { error } = await db
     .from('medico_entradas')
     .upsert(
       {
@@ -110,6 +120,7 @@ export async function registrarEntrada(
         remetente: e.remetente.slice(0, 200),
         assunto: (e.assunto ?? '').slice(0, 300),
         texto: e.texto.slice(0, 60_000),
+        preservar_reinicializacao: !!reinicializacao,
         ...(e.recebido_em ? { recebido_em: e.recebido_em } : {}),
         ...(e.tratado_em ? { tratado_em: e.tratado_em } : {}),
       },

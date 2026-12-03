@@ -16,6 +16,7 @@ import { Automacoes } from './Automacoes';
 import { AutomationStatusCard } from './AutomationStatusCard';
 import { Banco } from './Banco';
 import { Cadastros } from './Cadastros';
+import { Configuracoes } from './Configuracoes';
 import { Cirurgias, situacao } from './Cirurgias';
 import { Cockpit } from './Cockpit';
 import { Demonstrativos } from './Demonstrativos';
@@ -40,6 +41,7 @@ const ABAS = [
   { id: 'cadastros', rotulo: 'Cadastros', icone: Settings2 },
   { id: 'integracoes', rotulo: 'Integrações', icone: Plug },
   { id: 'automacoes', rotulo: 'Automações', icone: Bot },
+  { id: 'configuracoes', rotulo: 'Configurações', icone: Settings2 },
   { id: 'indicar', rotulo: 'Indicar um colega', icone: UserPlus },
 ] as const;
 type Aba = (typeof ABAS)[number]['id'];
@@ -53,7 +55,7 @@ const BARRA: { id: Aba | 'mais'; rotulo: string; icone: typeof Home }[] = [
   { id: 'pendencias', rotulo: 'Cobrar', icone: Send },
   { id: 'mais', rotulo: 'Mais', icone: MoreHorizontal },
 ];
-const NO_MAIS: Aba[] = ['agenda', 'documentos', 'banco', 'cadastros', 'integracoes', 'automacoes', 'indicar'];
+const NO_MAIS: Aba[] = ['agenda', 'documentos', 'banco', 'cadastros', 'integracoes', 'automacoes', 'configuracoes', 'indicar'];
 
 /** Atalho da tela inicial: abre a aba já com a janela certa. */
 export type Atalho = 'nova-cirurgia' | 'demonstrativo' | 'direto';
@@ -84,7 +86,10 @@ export function AreaMedicaRoot({
     if (!aviso) return;
     if (aviso.ok) toast.success(aviso.texto);
     else toast.error(aviso.texto);
-    window.history.replaceState(null, '', '/area-medica');
+    const url = new URL(window.location.href);
+    url.searchParams.delete('banco');
+    url.searchParams.delete('motivo');
+    window.history.replaceState(window.history.state, '', url);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [carregandoExemplo, setCarregandoExemplo] = useState(false);
@@ -97,6 +102,10 @@ export function AreaMedicaRoot({
     setAbrir(atalho);
     setAba(a);
     setMais(false);
+    const url = new URL(window.location.href);
+    url.searchParams.set('aba', a);
+    url.hash = '';
+    window.history.replaceState(window.history.state, '', url);
     window.scrollTo?.({ top: 0 });
   }, []);
   // O tour pede a aba de cada passo; fora do cockpit, para a tela aparecer.
@@ -277,6 +286,7 @@ export function AreaMedicaRoot({
       {aba === 'cadastros' && <Cadastros {...props} />}
       {aba === 'integracoes' && <Integracoes {...props} />}
       {aba === 'automacoes' && <Automacoes {...props} ocupado={automacaoOcupada} gerenciar={(acao) => void gerenciarAutomacao(acao)} />}
+      {aba === 'configuracoes' && <Configuracoes recarregar={recarregar} />}
       </div>
 
       {temExemplo && (

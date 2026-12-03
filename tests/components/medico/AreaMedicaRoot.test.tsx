@@ -14,6 +14,7 @@ vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ estado: '
 
 const HOJE = '2026-11-24';
 afterEach(cleanup);
+afterEach(() => window.history.replaceState(null, '', '/'));
 const INTEGRACOES: Integracoes = { whatsapp: true, email_envio: true, email_entrada: 'medico-abc@inbound.exemplo.com', super_admin: false, btg: true };
 
 /** O mesmo estado que "Carregar exemplo" grava, montado em memória. */
@@ -158,15 +159,36 @@ describe('Área Médica (tela)', () => {
     expect(screen.queryByText(/violates|null value|\[medico/)).toBeNull();
 
     fireEvent.click(card('E-mails dos hospitais').getByRole('button', { name: /Abrir Integrações/ }));
+    expect(new URLSearchParams(window.location.search).get('aba')).toBe('integracoes');
     expect(screen.getByRole('heading', { name: /Recebimento automático/ }).id).toBe('recebimento-de-email');
     expect(screen.getByRole('heading', { name: 'Encaminhamento de e-mails dos hospitais' }).id).toBe('encaminhamento-de-email');
     expect(screen.getByText('Faça um teste')).toBeTruthy();
 
     const menu = within(screen.getByRole('navigation', { name: 'Menu da Área Médica' }));
     fireEvent.click(menu.getByRole('button', { name: 'Automações' }));
+    expect(new URLSearchParams(window.location.search).get('aba')).toBe('automacoes');
     await waitFor(() => expect(card('E-mails dos hospitais').getByText('Funcionando')).toBeTruthy());
     expect(buscar).toHaveBeenLastCalledWith('/api/medico/automacoes', expect.objectContaining({ method: 'GET' }));
     expect(card('Anexos e demonstrativos').getByText('Funcionando')).toBeTruthy();
+  });
+
+  it('abre Configurações pelo menu e mantém os demais parâmetros da URL', async () => {
+    window.history.replaceState(null, '', '/area-medica?aba=visao&origem=painel#antigo');
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ procedimentos: 7 }));
+    render(<AreaMedicaRoot estadoInicial={estadoDeExemplo()} hoje={HOJE} abaInicial="visao" />);
+
+    const menu = within(screen.getByRole('navigation', { name: 'Menu da Área Médica' }));
+    fireEvent.click(menu.getByRole('button', { name: 'Configurações' }));
+    expect(screen.getByRole('heading', { name: 'Gerenciamento de dados' })).toBeTruthy();
+    expect(await screen.findByText('7')).toBeTruthy();
+    expect(window.location.pathname + window.location.search).toBe('/area-medica?aba=configuracoes&origem=painel');
+    expect(window.location.hash).toBe('');
+  });
+
+  it('limpa o retorno do BTG mantendo a aba Banco e o caminho atual', () => {
+    window.history.replaceState(null, '', '/area-medica?aba=banco&banco=conectado&motivo=teste&origem=painel');
+    render(<AreaMedicaRoot estadoInicial={estadoDeExemplo()} hoje={HOJE} abaInicial="banco" aviso={{ ok: true, texto: 'Conta conectada.' }} />);
+    expect(window.location.pathname + window.location.search).toBe('/area-medica?aba=banco&origem=painel');
   });
 
   it('banco: liga a conta do BTG, mostra o que entrou e saiu e sugere o pagamento com imposto retido', () => {
