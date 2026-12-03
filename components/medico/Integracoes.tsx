@@ -1,11 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { BellRing, ExternalLink, Loader2, Mail, MessageCircle } from 'lucide-react';
+import { ArrowRight, BellRing, ExternalLink, Landmark, Loader2, Mail, MessageCircle } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { filtroDosHospitais } from '@/lib/medico/gmail';
 
+import { PassoAPassoAutomacao } from './PassoAPassoAutomacao';
 import { Botao, CAMPO, CARTAO, chamar, Copiavel, Passos, ROTULO, Selo, type PropsDaAba, Info } from './ui';
 
 // Integrações da Área Médica (sub-projeto 101): WhatsApp, e-mail e avisos fora
@@ -83,7 +84,7 @@ export function ConexaoWhatsapp({ alvo, aoConectar }: { alvo: 'medico' | 'avisos
   );
 }
 
-export function Integracoes({ estado, enviar, recarregar }: PropsDaAba) {
+export function Integracoes({ estado, enviar, recarregar, irPara }: PropsDaAba) {
   const { integracoes, config } = estado;
   const [form, setForm] = useState({
     medico_email: config.medico_email,
@@ -119,6 +120,9 @@ export function Integracoes({ estado, enviar, recarregar }: PropsDaAba) {
 
   return (
     <div className="grid gap-5 lg:grid-cols-2">
+      <div className="lg:col-span-2">
+        <PassoAPassoAutomacao estado={estado} irPara={irPara} compacto />
+      </div>
       <section className={CARTAO}>
         <h2 className="flex items-center gap-2 text-base font-semibold">
           <MessageCircle className="h-5 w-5 text-medico" aria-hidden /> Seu WhatsApp <Selo>Opcional</Selo>
@@ -194,12 +198,63 @@ export function Integracoes({ estado, enviar, recarregar }: PropsDaAba) {
             <h3 id="recebimento-de-email" tabIndex={-1} className="scroll-mt-5 font-medium">Recebimento automático {integracoes.email_entrada ? <Selo cor="verde">Ligado</Selo> : <Selo cor="amarelo">Desligado no servidor</Selo>}</h3>
             <h4 id="encaminhamento-de-email" tabIndex={-1} className="mt-2 scroll-mt-5 font-medium">Encaminhamento de e-mails dos hospitais</h4>
             {integracoes.email_entrada ? (
-              <EncaminharDoGmail endereco={integracoes.email_entrada} hospitais={estado.hospitais.filter((h) => !h.exemplo)} />
+              <EncaminharDoGmail endereco={integracoes.email_entrada} hospitais={estado.hospitais.filter((h) => !h.exemplo)} recebido={!!integracoes.email_recebido} />
             ) : (
-              <p className="mt-0.5 text-muted-foreground">A 2B Supply precisa habilitar o endereço de entrada para que você possa configurar o encaminhamento. Enquanto isso, cole o texto do e-mail ou importe o arquivo em &quot;Novo demonstrativo&quot;.</p>
+              <p className="mt-0.5 text-muted-foreground">
+                A 2B Supply está ligando o recebimento; você não precisa fazer nada agora. Quando ligar, o passo a passo aparece aqui. Enquanto isso, cole o texto do e-mail ou importe o arquivo em &quot;Novo demonstrativo&quot;.
+              </p>
             )}
           </div>
         </div>
+      </section>
+
+      <section className={`${CARTAO} lg:col-span-2`}>
+        <h2 className="flex flex-wrap items-center gap-2 text-base font-semibold">
+          <Landmark className="h-5 w-5 text-medico" aria-hidden /> Banco (BTG Empresas)
+          {estado.conta && !estado.conta.erro ? (
+            <Selo cor="verde">Ligado</Selo>
+          ) : estado.conta?.erro ? (
+            <Selo cor="amarelo">Conectar de novo</Selo>
+          ) : integracoes.btg ? (
+            <Selo cor="azul">Pronto para ligar</Selo>
+          ) : (
+            <Selo cor="amarelo">Aguardando o BTG</Selo>
+          )}
+        </h2>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Com a conta ligada, cada pagamento do hospital que cair no BTG com o valor da nota marca a nota como paga sozinho. A permissão é só de leitura: o sistema não paga, não transfere e não vê a sua senha.
+        </p>
+        <div className="mt-3 grid gap-4 text-sm md:grid-cols-2">
+          <div>
+            <p className="font-medium">Antes de começar, tenha à mão</p>
+            <ul className="mt-1 list-disc space-y-1 pl-5 text-muted-foreground">
+              <li>O CNPJ da conta PJ que recebe dos hospitais.</li>
+              <li>O login do BTG Empresas de quem é administrador da conta.</li>
+              <li>O celular com o aplicativo do BTG, caso o banco peça confirmação.</li>
+            </ul>
+          </div>
+          <div>
+            <p className="font-medium">{integracoes.btg || estado.conta ? 'Como ligar (1 minuto)' : 'Enquanto o BTG libera'}</p>
+            {integracoes.btg || estado.conta ? (
+              <ol className="mt-1 list-decimal space-y-1 pl-5 text-muted-foreground">
+                <li>Abra a aba Banco, digite o CNPJ e clique em Conectar BTG.</li>
+                <li>Entre com o login do BTG Empresas na página do próprio banco.</li>
+                <li>Autorize a leitura da conta. Você volta para cá com a conta Ligada.</li>
+              </ol>
+            ) : (
+              <p className="mt-1 text-muted-foreground">
+                A ligação direta está pronta e espera o BTG liberar o aplicativo da 2B Supply; você não precisa fazer nada. Até lá, confira os pagamentos pelo extrato: baixe o extrato em OFX no BTG e abra na aba Banco. O sistema mostra quais notas foram pagas.
+              </p>
+            )}
+          </div>
+        </div>
+        {irPara && (
+          <div className="mt-4">
+            <Botao onClick={() => irPara('banco')}>
+              Abrir a aba Banco <ArrowRight className="h-4 w-4" aria-hidden />
+            </Botao>
+          </div>
+        )}
       </section>
 
     </div>
@@ -209,7 +264,7 @@ export function Integracoes({ estado, enviar, recarregar }: PropsDaAba) {
 type Confirmacao = { codigo: string | null; link: string | null; recebido_em: string | null };
 
 /** Passo a passo para o médico encaminhar do Gmail só os e-mails dos hospitais. */
-function EncaminharDoGmail({ endereco, hospitais }: { endereco: string; hospitais: { nome: string; email: string }[] }) {
+function EncaminharDoGmail({ endereco, hospitais, recebido }: { endereco: string; hospitais: { nome: string; email: string }[]; recebido: boolean }) {
   const [confirmacao, setConfirmacao] = useState<Confirmacao | null>(null);
   const [buscando, setBuscando] = useState(false);
   const filtro = filtroDosHospitais(hospitais.map((h) => h.email));
@@ -286,6 +341,7 @@ function EncaminharDoGmail({ endereco, hospitais }: { endereco: string; hospitai
           },
           {
             titulo: 'Encaminhe só os e-mails dos hospitais',
+            feito: recebido,
             children: filtro ? (
               <>
                 <p>
@@ -302,9 +358,33 @@ function EncaminharDoGmail({ endereco, hospitais }: { endereco: string; hospitai
               <p>Cadastre o e-mail de cada hospital em Cadastros. O texto do filtro aparece aqui.</p>
             ),
           },
+          {
+            titulo: 'Faça um teste',
+            feito: recebido,
+            children: recebido ? (
+              <p>Funcionando: os e-mails já estão chegando. Cada demonstrativo novo aparece na aba Demonstrativos para você conferir.</p>
+            ) : (
+              <p>
+                Do seu Gmail, mande um e-mail qualquer para o seu endereço de entrada (o do passo 1). Em até 1 minuto ele aparece na aba Demonstrativos, em &quot;mensagens novas&quot;, e este passo fica marcado.
+              </p>
+            ),
+          },
         ]}
       />
-      <p className="mt-3 text-xs text-muted-foreground">Usa Outlook ou outro e-mail? Crie uma regra que encaminhe os e-mails dos hospitais para o mesmo endereço.</p>
+      <details className="mt-3 text-sm text-muted-foreground">
+        <summary className="cursor-pointer font-medium text-foreground">Usa Outlook ou outro e-mail?</summary>
+        <p className="mt-1">
+          No Outlook: Configurações › E-mail › Regras › Adicionar nova regra. Condição: <strong>De</strong>, com o e-mail de cada hospital. Ação: <strong>Encaminhar para</strong>, com o seu endereço de entrada. Salve. Em outros provedores, procure por &quot;regra&quot; ou &quot;filtro&quot; de encaminhamento.
+        </p>
+      </details>
+      <details className="mt-2 text-sm text-muted-foreground">
+        <summary className="cursor-pointer font-medium text-foreground">O código não apareceu?</summary>
+        <ul className="mt-1 list-disc space-y-1 pl-5">
+          <li>Confira se colou o endereço inteiro no Gmail, sem espaço no começo ou no fim.</li>
+          <li>Espere 2 minutos e clique em Verificar de novo.</li>
+          <li>Se ainda assim não vier, fale com a 2B Supply pelo botão de ajuda: a equipe confere do lado do servidor.</li>
+        </ul>
+      </details>
     </div>
   );
 }

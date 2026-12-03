@@ -29,10 +29,52 @@ function quemPaga(estado: EstadoMedico, demonstrativoId: string): string {
 }
 
 const PASSOS_BTG = [
-  { titulo: 'Digite o CNPJ da conta no BTG e clique em Conectar BTG' },
-  { titulo: 'Entre com o login do BTG Empresas', children: <p>Abre a página do próprio BTG. É o mesmo login do aplicativo do banco; a senha fica com o BTG, o sistema não vê.</p> },
-  { titulo: 'Autorize a leitura da conta', children: <p>A permissão é só para ler o extrato e receber o aviso de cada crédito. O sistema não faz pagamento nem transferência.</p> },
+  { titulo: 'Digite o CNPJ da conta e clique em Conectar BTG', children: <p>É o CNPJ da conta PJ que recebe dos hospitais.</p> },
+  {
+    titulo: 'Entre com o login do BTG Empresas',
+    children: <p>Abre a página do próprio BTG. Use o login de quem é administrador da conta. A senha fica com o banco; o sistema não vê.</p>,
+  },
+  {
+    titulo: 'Autorize a leitura da conta',
+    children: <p>Se o banco pedir, confirme no aplicativo do BTG no celular. A permissão é só para ler o extrato e receber o aviso de cada crédito: o sistema não faz pagamento nem transferência.</p>,
+  },
   { titulo: 'Pronto', children: <p>Você volta para cá com a conta Ligada. Cada pagamento que cair com o valor da nota é marcado como pago sozinho.</p> },
+];
+
+/** Antes de ligar: o que ter à mão. */
+function Requisitos() {
+  return (
+    <div className="mt-3 rounded-2xl bg-neutral-50 p-3 text-sm ring-1 ring-black/[0.05]">
+      <p className="font-medium text-neutral-900">Tenha à mão</p>
+      <ul className="mt-1 list-disc space-y-0.5 pl-5 text-neutral-600">
+        <li>O CNPJ da conta PJ que recebe dos hospitais.</li>
+        <li>O login do BTG Empresas de quem é administrador da conta.</li>
+        <li>O celular com o aplicativo do BTG, caso o banco peça confirmação.</li>
+      </ul>
+    </div>
+  );
+}
+
+/** O que fazer se a ligação não completar. Instrução, não erro. */
+function SeNaoDerCerto() {
+  return (
+    <details className="mt-3 text-sm text-neutral-600">
+      <summary className="cursor-pointer font-medium text-neutral-900">A conta não ficou Ligada?</summary>
+      <ul className="mt-1 list-disc space-y-1 pl-5">
+        <li>Clique em Conectar BTG de novo: a autorização vale por 15 minutos depois do clique.</li>
+        <li>Confira se o CNPJ digitado é o da conta em que você entrou no BTG.</li>
+        <li>Se o BTG não mostrar a tela de autorização, entre com o login do administrador da conta.</li>
+        <li>Continuou sem ligar? Fale com a 2B Supply pelo botão de ajuda. Enquanto isso, confira os pagamentos pelo extrato, aqui embaixo.</li>
+      </ul>
+    </details>
+  );
+}
+
+/** Como baixar o extrato para conferir pelo arquivo. */
+const PASSOS_EXTRATO = [
+  { titulo: 'No BTG Empresas, abra o extrato da conta', children: <p>Pelo computador é mais fácil. Escolha o período, por exemplo o mês passado.</p> },
+  { titulo: 'Exporte em OFX', children: <p>Use a opção de exportar ou baixar o extrato e escolha OFX. Se não houver OFX, escolha CSV.</p> },
+  { titulo: 'Clique em Conferir extrato e escolha o arquivo', children: <p>O sistema mostra quais créditos pagam quais notas. Nada é marcado sem você confirmar.</p> },
 ];
 
 export function Banco({ estado, hoje, enviar }: PropsDaAba) {
@@ -92,7 +134,7 @@ export function Banco({ estado, hoje, enviar }: PropsDaAba) {
   async function abrirArquivo(arquivo: File | undefined) {
     if (!arquivo) return;
     const lidos = lerExtrato(await arquivo.text());
-    if (lidos.length === 0) return void toast.error('Não encontrei créditos nesse arquivo. Exporte o extrato em OFX ou CSV.');
+    if (lidos.length === 0) return void toast.message('Não encontrei créditos nesse arquivo. No BTG, exporte o extrato em OFX (ou CSV) e tente de novo.');
     setFeitas(new Set());
     setDoArquivo(lidos);
   }
@@ -132,7 +174,7 @@ export function Banco({ estado, hoje, enviar }: PropsDaAba) {
             <p>
               {conta.erro ? <Selo cor="vermelho">Precisa conectar de novo</Selo> : <Selo cor="verde">Ligada</Selo>} <span className="ml-1">CNPJ {cnpjFormatado(conta.cnpj)}</span>
               <span className="text-muted-foreground"> · desde {dataBr(diaDe(conta.conectado_em))}</span>
-              {conta.erro && <span className="mt-1 block text-red-700 dark:text-red-300">{conta.erro}</span>}
+              {conta.erro && <span className="mt-1 block text-amber-800">O banco pediu uma nova autorização (acontece se a conta ficar muitos dias sem renovar). Clique em Desligar e conecte de novo: leva 1 minuto.</span>}
             </p>
             <Botao
               tipo="secundario"
@@ -148,8 +190,9 @@ export function Banco({ estado, hoje, enviar }: PropsDaAba) {
             <p>
               <Selo cor="amarelo">Aguardando o banco</Selo> A ligação direta está pronta e aguarda a liberação do aplicativo da 2B Supply pelo BTG. Quando liberar, você liga a conta aqui em 1 minuto:
             </p>
+            <Requisitos />
             <Passos itens={PASSOS_BTG} />
-            <p className="mt-3">Enquanto isso, confira os pagamentos pelo arquivo do extrato, logo abaixo.</p>
+            <p className="mt-3">Você não precisa fazer nada agora: a 2B Supply avisa quando liberar. Enquanto isso, confira os pagamentos pelo arquivo do extrato, logo abaixo.</p>
           </div>
         ) : (
           <div className="mt-2 text-sm">
@@ -165,9 +208,11 @@ export function Banco({ estado, hoje, enviar }: PropsDaAba) {
                 Conectar BTG
               </Botao>
             </div>
+            <Requisitos />
             <div className="text-muted-foreground">
               <Passos itens={PASSOS_BTG} />
             </div>
+            <SeNaoDerCerto />
           </div>
         )}
       </section>
@@ -237,6 +282,11 @@ export function Banco({ estado, hoje, enviar }: PropsDaAba) {
 
       <section className={CARTAO}>
         <h2 className="text-base font-semibold">Conferir pelo arquivo do extrato <Info>Serve para qualquer banco: exporte o extrato (OFX ou CSV) e o sistema acha os depósitos que pagam as notas em aberto. Nada é marcado sem você confirmar. O arquivo é lido no seu navegador e não é guardado.</Info></h2>
+        {!doArquivo && (
+          <div className="text-sm text-muted-foreground">
+            <Passos itens={PASSOS_EXTRATO} />
+          </div>
+        )}
         <label className="mt-3 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-border px-3 text-sm font-medium hover:bg-muted">
           <FileUp className="h-4 w-4" aria-hidden /> Conferir extrato
           <input type="file" accept=".ofx,.csv,.txt" className="hidden" onChange={(e) => void abrirArquivo(e.target.files?.[0])} />

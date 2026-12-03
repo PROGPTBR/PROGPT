@@ -15,7 +15,7 @@ export default function PreviaDoApp({ searchParams }: { searchParams: { aba?: st
   if (process.env.NODE_ENV === 'production') notFound();
   const hoje = hojeEmBrasilia();
   const base = estadoDeExemplo(hoje);
-  const integracoes = { whatsapp: true, email_envio: true, email_entrada: 'medico-exemplo@entrada.2bsupply.ia.br', super_admin: false, btg: true } as const;
+  const integracoes = { whatsapp: true, email_envio: true, email_entrada: 'medico-exemplo@entrada.2bsupply.ia.br', super_admin: false, btg: false, email_recebido: false } as const;
   const estado = { ...base, hospitais: base.hospitais.map((h) => ({ ...h, exemplo: false })), integracoes };
   return (
     <ShellDoMedico>

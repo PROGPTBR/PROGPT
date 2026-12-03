@@ -78,6 +78,8 @@ export type Integracoes = {
   super_admin: boolean;
   /** A ligação com o BTG está liberada no servidor (aplicativo cadastrado no banco). */
   btg: boolean;
+  /** Já chegou ao menos um e-mail no endereço de entrada (o encaminhamento funciona). */
+  email_recebido?: boolean;
 };
 
 /** Um crédito ou débito que o banco avisou. */
@@ -128,7 +130,11 @@ export type AutomationFlow = {
   descricao: string;
   operacional: boolean;
   dependencia: string | null;
+  /** Onde o médico resolve a pendência. */
+  destino?: DestinoDaAutomacao | null;
 };
+
+export type DestinoDaAutomacao = 'cadastros' | 'integracoes' | 'banco';
 
 export type AutomationActivity = {
   id: string;

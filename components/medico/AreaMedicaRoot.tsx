@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Bot, CalendarDays, Compass, ChevronDown, CircleHelp, Copy, Eye, EyeOff, FileText, Home, Landmark, LayoutGrid, LogOut, MessageCircle, MoreHorizontal, Paperclip, Plug, Plus, Send, Settings2, Sparkles, Stethoscope, UserPlus, Zap } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -99,12 +99,6 @@ export function AreaMedicaRoot({
     setMais(false);
     window.scrollTo?.({ top: 0 });
   }, []);
-  function abrirIntegracoes(evento: MouseEvent<HTMLAnchorElement>) {
-    // Só é preciso trocar a aba local quando a URL já aponta para Integrações.
-    if (abaInicial !== 'integracoes') return;
-    if (evento.defaultPrevented || evento.button !== 0 || evento.metaKey || evento.ctrlKey || evento.shiftKey || evento.altKey) return;
-    irPara('integracoes');
-  }
   // O tour pede a aba de cada passo; fora do cockpit, para a tela aparecer.
   useEffect(() => {
     const aoPedir = (e: Event) => {
@@ -163,6 +157,7 @@ export function AreaMedicaRoot({
       return;
     }
     setEstado((atual) => ({ ...atual, automacao: r.dados }));
+    if (acao !== 'pausar' && r.dados.status === 'erro') return void toast.message(r.dados.ultimo_erro);
     toast.success(acao === 'pausar' ? 'Automação pausada.' : acao === 'ativar' ? 'Automação ativada.' : 'Verificação concluída.');
   }, []);
 
@@ -172,7 +167,7 @@ export function AreaMedicaRoot({
   }
 
   const temExemplo = estado.hospitais.some((h) => h.exemplo);
-  const props: PropsDaAba = { estado, hoje, enviar, recarregar };
+  const props: PropsDaAba = { estado, hoje, enviar, recarregar, irPara: (a) => irPara(a) };
   const nPendentes = useMemo(() => pendencias(estado.cirurgias, estado.hospitais, hoje, estado.demonstrativos).filter((p) => p.atrasada).length, [estado, hoje]);
   const novas = { cirurgias: estado.entradas.filter((e) => e.canal === 'whatsapp').length, demonstrativos: estado.entradas.filter((e) => e.canal === 'email').length };
 
@@ -281,7 +276,7 @@ export function AreaMedicaRoot({
       {aba === 'banco' && <Banco {...props} />}
       {aba === 'cadastros' && <Cadastros {...props} />}
       {aba === 'integracoes' && <Integracoes {...props} />}
-      {aba === 'automacoes' && <Automacoes automacao={estado.automacao} ocupado={automacaoOcupada} gerenciar={(acao) => void gerenciarAutomacao(acao)} aoAbrirIntegracoes={abrirIntegracoes} />}
+      {aba === 'automacoes' && <Automacoes {...props} ocupado={automacaoOcupada} gerenciar={(acao) => void gerenciarAutomacao(acao)} />}
       </div>
 
       {temExemplo && (

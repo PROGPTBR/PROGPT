@@ -127,49 +127,53 @@ describe('Área Médica (tela)', () => {
     expect(screen.queryByText(/Número que envia os avisos/)).toBeNull();
   });
 
-  it('aponta as automações de e-mail pendentes para as seções reais e revalida ao voltar de Integrações', async () => {
+  it('automações: pendência vira instrução com botão para a tela certa e revalida ao voltar de Integrações', async () => {
     const base = estadoDeExemplo();
     const estado = {
       ...base,
       hospitais: base.hospitais.map((hospital) => ({ ...hospital, exemplo: false })),
-      integracoes: { ...INTEGRACOES, whatsapp: false, email_entrada: null },
+      integracoes: { ...INTEGRACOES, whatsapp: false, email_entrada: 'medico-abc@inbound.exemplo.com', email_recebido: false },
     };
     const pendente = { ...estado.automacao, fluxos: fluxosDaAutomacao(estado) };
-    const configurada = { ...pendente, fluxos: fluxosDaAutomacao({ ...estado, integracoes: INTEGRACOES }) };
+    const configurada = { ...pendente, fluxos: fluxosDaAutomacao({ ...estado, integracoes: { ...estado.integracoes, email_recebido: true } }) };
     const buscar = vi.mocked(fetch);
-    buscar.mockImplementationOnce(async () => Response.json(pendente));
-    buscar.mockImplementationOnce(async () => Response.json(configurada));
+    // Integrações consulta o código do Gmail; Automações revalida o painel.
+    let consultasDoPainel = 0;
+    buscar.mockImplementation(async (url) => {
+      if (String(url).includes('/email/confirmacao')) return Response.json({ codigo: null, link: null, recebido_em: null });
+      consultasDoPainel += 1;
+      return Response.json(consultasDoPainel === 1 ? pendente : configurada);
+    });
 
     render(<AreaMedicaRoot estadoInicial={{ ...estado, automacao: pendente }} hoje={HOJE} abaInicial="automacoes" />);
     const card = (nome: string) => within(screen.getByRole('heading', { name: nome }).closest('li')!);
-    const emails = card('E-mails dos hospitais');
-    const anexos = card('Anexos e demonstrativos');
-    for (const pendencia of [emails, anexos]) {
-      expect(pendencia.getByText('Pendente')).toBeTruthy();
-      expect(pendencia.getByRole('link', { name: 'Abrir Integrações' }).getAttribute('href')).toBe('/area-medica?aba=integracoes');
+    await waitFor(() => expect(consultasDoPainel).toBe(1));
+    for (const nome of ['E-mails dos hospitais', 'Anexos e demonstrativos']) {
+      expect(card(nome).getByText('Falta um passo')).toBeTruthy();
+      expect(card(nome).getByText(/Encaminhe os e-mails dos hospitais/)).toBeTruthy();
+      expect(card(nome).getByRole('button', { name: /Abrir Integrações/ })).toBeTruthy();
     }
-    expect(emails.getByRole('link', { name: 'Ir para configuração' }).getAttribute('href')).toBe('/area-medica?aba=integracoes#encaminhamento-de-email');
-    expect(anexos.getByRole('link', { name: 'Configurar entrada de e-mail' }).getAttribute('href')).toBe('/area-medica?aba=integracoes#recebimento-de-email');
-    expect(card('Pagamentos pendentes').queryByRole('link')).toBeNull();
+    expect(card('Pagamentos pendentes').queryByRole('button')).toBeNull();
+    // Nenhum texto técnico de erro na tela.
+    expect(screen.queryByText(/violates|null value|\[medico/)).toBeNull();
 
-    const menu = within(screen.getByRole('navigation', { name: 'Menu da Área Médica' }));
-    fireEvent.click(menu.getByRole('button', { name: 'Integrações' }));
+    fireEvent.click(card('E-mails dos hospitais').getByRole('button', { name: /Abrir Integrações/ }));
     expect(screen.getByRole('heading', { name: /Recebimento automático/ }).id).toBe('recebimento-de-email');
     expect(screen.getByRole('heading', { name: 'Encaminhamento de e-mails dos hospitais' }).id).toBe('encaminhamento-de-email');
-    expect(screen.getByText(/precisa habilitar o endereço de entrada/)).toBeTruthy();
+    expect(screen.getByText('Faça um teste')).toBeTruthy();
 
+    const menu = within(screen.getByRole('navigation', { name: 'Menu da Área Médica' }));
     fireEvent.click(menu.getByRole('button', { name: 'Automações' }));
-    await waitFor(() => expect(screen.queryByRole('link', { name: 'Abrir Integrações' })).toBeNull());
+    await waitFor(() => expect(card('E-mails dos hospitais').getByText('Funcionando')).toBeTruthy());
     expect(buscar).toHaveBeenLastCalledWith('/api/medico/automacoes', expect.objectContaining({ method: 'GET' }));
-    expect(card('E-mails dos hospitais').getByText('Operacional')).toBeTruthy();
-    expect(card('Anexos e demonstrativos').getByText('Operacional')).toBeTruthy();
+    expect(card('Anexos e demonstrativos').getByText('Funcionando')).toBeTruthy();
   });
 
   it('banco: liga a conta do BTG, mostra o que entrou e saiu e sugere o pagamento com imposto retido', () => {
     const estado = estadoDeExemplo();
     render(<AreaMedicaRoot estadoInicial={estado} hoje={HOJE} abaInicial="banco" />);
     expect(screen.getByRole('button', { name: 'Conectar BTG' })).toBeTruthy();
-    expect(screen.getByText(/Conferir extrato/)).toBeTruthy();
+    expect(screen.getAllByText(/Conferir extrato/).length).toBeGreaterThan(0);
     cleanup();
 
     const enviada = estado.demonstrativos.find((d) => d.nota_enviada_em && !d.pago_em)!;

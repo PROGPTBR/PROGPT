@@ -14,17 +14,17 @@ type Cor = 'emerald' | 'amber' | 'blue' | 'red';
 const conteudo = (automacao: AutomationOverview): { cor: Cor; rotulo: string; titulo: string; descricao: string } => {
   switch (automacao.status) {
     case 'ativa':
-      return { cor: 'emerald', rotulo: 'Ativa', titulo: `Automação ativada — próxima verificação${horario(automacao.proxima_execucao_em) ? ` às ${horario(automacao.proxima_execucao_em)}` : ' em breve'}.`, descricao: 'O sistema vai verificar e-mails, anexos e pendências automaticamente.' };
+      return { cor: 'emerald', rotulo: 'Ligada', titulo: `Automação ligada, próxima verificação${horario(automacao.proxima_execucao_em) ? ` às ${horario(automacao.proxima_execucao_em)}` : ' em breve'}.`, descricao: 'O sistema vai verificar e-mails, anexos e pendências automaticamente.' };
     case 'pausada':
       return { cor: 'amber', rotulo: 'Pausada', titulo: 'Sua automação está pausada.', descricao: 'As verificações automáticas estão temporariamente suspensas.' };
     case 'executando':
       return { cor: 'blue', rotulo: 'Executando', titulo: 'Automação em execução.', descricao: 'O sistema está verificando seus dados e pendências.' };
     case 'erro':
-      return { cor: 'red', rotulo: 'Atenção', titulo: 'A automação precisa da sua atenção.', descricao: automacao.ultimo_erro || 'Não foi possível concluir a última verificação.' };
+      return { cor: 'amber', rotulo: 'Tentando de novo', titulo: 'A última verificação não terminou.', descricao: automacao.ultimo_erro || 'O sistema tenta de novo sozinho na próxima rodada.' };
     case 'incompleta':
-      return { cor: 'amber', rotulo: 'Configuração', titulo: 'Falta pouco para ativar sua automação.', descricao: 'Conclua as configurações necessárias para iniciar as verificações automáticas.' };
+      return { cor: 'amber', rotulo: 'Configuração', titulo: 'Falta pouco para deixar tudo no automático.', descricao: 'Siga o passo a passo: cada passo abre a tela certa.' };
     default:
-      return { cor: 'red', rotulo: 'Inativa', titulo: 'Sua automação ainda não está ativada.', descricao: 'Ative a automação para que o sistema faça as verificações automaticamente, mesmo quando você estiver offline.' };
+      return { cor: 'red', rotulo: 'Desligada', titulo: 'Sua automação está desligada.', descricao: 'Ative a automação para que o sistema faça as verificações automaticamente, mesmo quando você estiver offline.' };
   }
 };
 
@@ -37,7 +37,7 @@ const classes = {
 
 export function AutomationStatusCard({ automacao, ocupado, gerenciar, verAutomacoes }: { automacao: AutomationOverview; ocupado: boolean; gerenciar: (acao: 'ativar' | 'pausar' | 'executar') => void; verAutomacoes: () => void }) {
   const c = conteudo(automacao);
-  const primaria = automacao.status === 'pausada' ? 'Reativar automação' : automacao.status === 'inativa' ? 'Ativar automação' : automacao.status === 'incompleta' ? 'Concluir configuração' : automacao.status === 'erro' ? 'Tentar novamente' : null;
+  const primaria = automacao.status === 'pausada' ? 'Reativar automação' : automacao.status === 'inativa' ? 'Ligar automação' : automacao.status === 'incompleta' ? 'Concluir configuração' : automacao.status === 'erro' ? 'Verificar agora' : null;
   return (
     <section aria-labelledby="automacao-card-titulo" className="order-2 mx-4 mt-4 rounded-[1.75rem] border border-blue-200 bg-gradient-to-r from-blue-50 to-indigo-50/70 p-4 shadow-[0_12px_30px_rgba(30,64,175,0.06)] sm:mx-6 sm:p-5 lg:mx-0 lg:mt-6">
       <div className="flex flex-col gap-4 xl:flex-row xl:items-center">
@@ -60,7 +60,7 @@ export function AutomationStatusCard({ automacao, ocupado, gerenciar, verAutomac
               {ocupado ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : automacao.status === 'erro' ? <RotateCw className="h-4 w-4" aria-hidden /> : <Play className="h-4 w-4" aria-hidden />}{primaria}
             </button>
           )}
-          <button type="button" onClick={verAutomacoes} className="inline-flex h-10 items-center gap-2 rounded-full px-3 text-sm font-semibold text-medico hover:bg-blue-100"><Settings2 className="h-4 w-4" aria-hidden />{automacao.status === 'incompleta' ? 'Concluir configuração' : 'Ver automações'}</button>
+          <button type="button" onClick={verAutomacoes} className="inline-flex h-10 items-center gap-2 rounded-full px-3 text-sm font-semibold text-medico hover:bg-blue-100"><Settings2 className="h-4 w-4" aria-hidden />{automacao.status === 'incompleta' ? 'Ver o passo a passo' : 'Ver automações'}</button>
           {automacao.status === 'ativa' && <button type="button" disabled={ocupado} onClick={() => gerenciar('pausar')} className="inline-flex h-10 items-center gap-2 rounded-full px-3 text-sm font-semibold text-medico hover:bg-blue-100 disabled:opacity-60"><Pause className="h-4 w-4" aria-hidden /> Pausar</button>}
         </div>
       </div>

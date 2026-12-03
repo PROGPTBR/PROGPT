@@ -43,6 +43,8 @@ export type PropsDaAba = {
   /** Chama a API, avisa o erro na tela e recarrega os dados. Devolve a resposta ou null. */
   enviar: <T = unknown>(metodo: 'POST' | 'PATCH' | 'PUT' | 'DELETE', caminho: string, corpo?: unknown, sucesso?: string) => Promise<T | null>;
   recarregar: () => Promise<void>;
+  /** Leva a outra aba (botões "Fazer agora" dos passos a passo). */
+  irPara?: (aba: 'cadastros' | 'integracoes' | 'banco' | 'automacoes') => void;
 };
 
 /** Envio automático pelo sistema (e-mail, ou WhatsApp ao paciente). */

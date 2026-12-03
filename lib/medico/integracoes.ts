@@ -1,4 +1,5 @@
 import { getProfile } from '@/lib/auth';
+import { getServerSupabase } from '@/lib/db/supabase';
 import { getEmailConfigStatus } from '@/lib/email/client';
 import { inboundDomain } from '@/lib/email/inbound';
 
@@ -36,13 +37,25 @@ export function userIdDoAliasMedico(destinatarios: string[] | undefined): string
 }
 
 export async function integracoesDe(userId: string): Promise<Integracoes> {
-  const profile = await getProfile(userId).catch(() => null);
+  const [profile, recebidos] = await Promise.all([
+    getProfile(userId).catch(() => null),
+    // Já chegou algum e-mail (tratado ou não)? É o sinal de que o encaminhamento funciona.
+    getServerSupabase()
+      .from('medico_entradas')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', userId)
+      .eq('canal', 'email')
+      // A confirmação do Gmail chega antes de o encaminhamento valer: não conta.
+      .not('remetente', 'ilike', '%forwarding-noreply@google.com%')
+      .then((r) => r.count ?? 0, () => 0),
+  ]);
   return {
     whatsapp: whatsappConfigurado(),
     email_envio: getEmailConfigStatus().hasKey,
     email_entrada: aliasDoMedico(userId),
     super_admin: profile?.super_admin === true,
     btg: btgConfigurado(),
+    email_recebido: recebidos > 0,
   };
 }
 

@@ -22,6 +22,10 @@ const erroSeguro = (erro: unknown) => {
 
 type EstadoBase = Omit<EstadoMedico, 'automacao'>;
 
+/** O que o médico lê quando uma verificação falha. O texto técnico fica só no banco e no log. */
+export const ERRO_PARA_O_MEDICO =
+  'A última verificação não terminou. O sistema tenta de novo sozinho na próxima rodada, e os seus dados não foram alterados. Se continuar assim, fale com a 2B Supply.';
+
 export async function obterAutomacao(userId: string, estado: EstadoBase, integracoes: Integracoes): Promise<AutomationOverview> {
   const db = getServerSupabase();
   const [config, atividades] = await Promise.all([
@@ -51,9 +55,15 @@ export async function obterAutomacao(userId: string, estado: EstadoBase, integra
     ultima_execucao_em: (c?.ultima_execucao_em as string | null) ?? null,
     ultimo_resultado: (c?.ultimo_resultado as 'sucesso' | 'erro' | null) ?? null,
     ultimo_resumo: typeof c?.ultimo_resumo === 'object' && c.ultimo_resumo ? (c.ultimo_resumo as Record<string, number>) : {},
-    ultimo_erro: status === 'erro' && !agendador_disponivel ? 'O agendador do servidor não está disponível.' : ((c?.ultimo_erro as string) ?? ''),
+    ultimo_erro:
+      status === 'erro' && !agendador_disponivel
+        ? 'As verificações automáticas estão desligadas no servidor. A 2B Supply já foi avisada; enquanto isso, tudo continua funcionando quando você abre o app.'
+        : c?.ultimo_erro
+          ? ERRO_PARA_O_MEDICO
+          : '',
     fluxos,
-    historico: (atividades.data ?? []) as AutomationActivity[],
+    // Linha de erro do histórico também não mostra o texto técnico.
+    historico: ((atividades.data ?? []) as AutomationActivity[]).map((a) => (a.status === 'erro' ? { ...a, descricao: 'A verificação não terminou.', resultado: 'O sistema tentou de novo na rodada seguinte.' } : a)),
   };
 }
 
@@ -97,16 +107,17 @@ export async function executarAutomacao(userId: string, origem: 'manual' | 'agen
     const { integracoesDe } = await import('./integracoes');
     const [base, integracoes] = await Promise.all([carregarEstado(userId), integracoesDe(userId)]);
     const atividades = verificarFluxos({ ...base, integracoes }, hojeEmBrasilia());
-    if (atividades.length === 0) throw new Error('Nenhum fluxo configurado e autorizado está disponível.');
     const agora = new Date().toISOString();
-    const linhas = atividades.map(({ automacao, descricao, resultado, status }) => ({
-      execucao_id: execucao.id, user_id: userId, automacao, descricao, resultado, status, created_at: agora,
-    }));
-    const { error: erroAtividades } = await db.from('medico_automacao_atividades').insert(linhas, { defaultToNull: false });
-    if (erroAtividades) throw new Error(`[medico/automacao] atividades falharam: ${erroAtividades.message}`);
+    // O id é gerado pelo banco. Mandar a chave "id" vazia (mesmo undefined) faz o
+    // PostgREST inserir null e o banco recusar a linha: era o erro que aparecia na tela.
+    const linhas = atividades.map(({ automacao, descricao, resultado, status }) => ({ automacao, descricao, resultado, status, execucao_id: execucao.id, user_id: userId, created_at: agora }));
+    if (linhas.length > 0) {
+      const { error: erroAtividades } = await db.from('medico_automacao_atividades').insert(linhas, { defaultToNull: false });
+      if (erroAtividades) throw new Error(`[medico/automacao] atividades falharam: ${erroAtividades.message}`);
+    }
     const atencoes = atividades.filter((a) => a.status === 'atencao').length;
     const resumo = { verificacoes: atividades.length, atencoes };
-    const texto = atencoes ? `${atencoes} item(ns) precisam de atenção.` : 'Nenhuma pendência nova encontrada.';
+    const texto = atividades.length === 0 ? 'Nada para verificar ainda: conclua o passo a passo.' : atencoes ? `${atencoes} item(ns) precisam de atenção.` : 'Nenhuma pendência nova encontrada.';
     const [execucaoAtualizada, configAtualizada] = await Promise.all([
       db.from('medico_automacao_execucoes').update({ status: 'sucesso', finalizada_em: agora, resumo: texto }).eq('id', execucao.id).eq('user_id', userId),
       db.from('medico_automacao_config').update({ ultima_execucao_em: agora, proxima_execucao_em: isoDepois(INTERVALO_MS), ultimo_resultado: 'sucesso', ultimo_resumo: resumo, ultimo_erro: '', lock_token: null, lock_expira_em: null, updated_at: agora }).eq('user_id', userId).eq('lock_token', token),
