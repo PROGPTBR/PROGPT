@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { z } from 'zod';
 
 // Resend Inbound — verificação de assinatura (Svix) + busca de corpo/anexos.
 //
@@ -84,72 +85,98 @@ function stripHtml(html: string): string {
     .trim();
 }
 
-/**
- * Busca o corpo (texto) do e-mail recebido via API do Resend. Best-effort:
- * retorna '' em qualquer erro. (Confirmar o endpoint exato no 1º e-mail real.)
- */
-export async function fetchReceivedEmailText(emailId: string): Promise<string> {
-  const key = process.env.RESEND_API_KEY;
-  if (!key) return '';
-  try {
-    const res = await fetch(`https://api.resend.com/emails/${emailId}`, {
-      headers: { Authorization: `Bearer ${key}` },
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!res.ok) return '';
-    const data = (await res.json()) as { text?: string; html?: string };
-    if (data.text && data.text.trim()) return data.text.trim();
-    if (data.html) return stripHtml(data.html);
-    return '';
-  } catch {
-    return '';
-  }
+export class InboundContentError extends Error {}
+
+/** Mesma chave primária em entregas concorrentes, com escopo de módulo e usuário. */
+export function inboundRecordId(module: 'comprador' | 'proc2pay', userId: string, emailId: string): string {
+  const bytes = crypto.createHash('sha256').update(JSON.stringify([module, userId, emailId])).digest();
+  bytes[6] = (bytes[6]! & 0x0f) | 0x80; // UUID v8
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = bytes.subarray(0, 16).toString('hex');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
 
-type InboundAttachmentMeta = { id: string; filename?: string; content_type?: string };
+const AttachmentSchema = z.object({
+  id: z.string().min(1),
+  filename: z.string().nullish(),
+  content_type: z.string().nullish(),
+});
+const ReceivedEmailSchema = z.object({
+  text: z.string().nullable(),
+  html: z.string().nullable(),
+  attachments: z.array(AttachmentSchema).optional(),
+});
+const AttachmentDownloadSchema = z.object({
+  download_url: z.string().startsWith('https://').url(),
+  filename: z.string().nullish(),
+  content_type: z.string().nullish(),
+});
+type InboundAttachmentMeta = z.infer<typeof AttachmentSchema>;
+
+async function inboundFetch(url: string, etapa: string, options: RequestInit): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(url, options);
+  } catch {
+    throw new InboundContentError(`${etapa}: falha de rede ou timeout`);
+  }
+  if (!res.ok) throw new InboundContentError(`${etapa}: HTTP ${res.status}`);
+  return res;
+}
+
+async function resendJson<T>(path: string, etapa: string, schema: z.ZodType<T>): Promise<T> {
+  const key = process.env.RESEND_API_KEY;
+  if (!key) throw new InboundContentError(`${etapa}: API do Resend indisponível`);
+  const res = await inboundFetch(`https://api.resend.com/emails/receiving/${path}`, etapa, {
+    headers: { Authorization: `Bearer ${key}` },
+    signal: AbortSignal.timeout(15000),
+  });
+  const parsed = schema.safeParse(await res.json().catch(() => null));
+  if (!parsed.success) throw new InboundContentError(`${etapa}: resposta inválida`);
+  return parsed.data;
+}
+
+/** Texto simples tem precedência sobre HTML. Confirmações só precisam do corpo. */
+export async function fetchInboundEmailContent(
+  emailId: string,
+  { attachments = [], bodyOnly = false }: { attachments?: InboundAttachmentMeta[]; bodyOnly?: boolean } = {},
+): Promise<{ text: string; html: string | null }> {
+  const path = encodeURIComponent(emailId);
+  const email = await resendJson(path, 'corpo do e-mail', ReceivedEmailSchema);
+  const body = email.text?.trim() || (email.html ? stripHtml(email.html) : '');
+  if (bodyOnly) return { text: body, html: email.html };
+
+  const byId = new Map((email.attachments ?? attachments).map((attachment) => [attachment.id, attachment]));
+  const attachmentText = await fetchInboundAttachmentsText(path, [...byId.values()]);
+  return { text: [body, attachmentText].filter(Boolean).join('\n\n'), html: email.html };
+}
 
 /**
- * Baixa e extrai texto dos anexos do e-mail recebido (PDF/DOCX/XLSX/imagem),
- * via API de anexos do Resend + o parser de attachments do chat. Best-effort.
+ * Usa a URL assinada fornecida pelo Resend, sem enviar a chave ao host do download.
  */
-export async function fetchInboundAttachmentsText(
-  emailId: string,
+async function fetchInboundAttachmentsText(
+  emailPath: string,
   attachments: InboundAttachmentMeta[],
 ): Promise<string> {
-  const key = process.env.RESEND_API_KEY;
-  if (!key || attachments.length === 0) return '';
+  if (attachments.length === 0) return '';
 
-  const { parseChatAttachment } = await import('@/lib/chat-attachments');
+  const { ACCEPTED_MIMES, mimeDoArquivo, parseChatAttachment } = await import('@/lib/chat-attachments');
   const parts: string[] = [];
 
   for (const att of attachments.slice(0, 8)) {
+    const mimeInformado = att.content_type ?? 'application/octet-stream';
+    if (att.filename && mimeInformado !== 'application/octet-stream' && !ACCEPTED_MIMES.has(mimeDoArquivo(att.filename, mimeInformado))) continue;
+    const meta = await resendJson(`${emailPath}/attachments/${encodeURIComponent(att.id)}`, 'metadados do anexo', AttachmentDownloadSchema);
+    const filename = meta.filename ?? att.filename ?? 'anexo';
+    const mime = mimeDoArquivo(filename, meta.content_type ?? mimeInformado);
+    if (!ACCEPTED_MIMES.has(mime)) continue;
+    const dl = await inboundFetch(meta.download_url, 'download do anexo', { signal: AbortSignal.timeout(20000) });
     try {
-      const metaRes = await fetch(
-        `https://api.resend.com/emails/${emailId}/attachments/${att.id}`,
-        { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(15000) },
-      );
-      if (!metaRes.ok) continue;
-      const meta = (await metaRes.json()) as { download_url?: string; content?: string };
-
-      let buf: Buffer | null = null;
-      if (meta.content) {
-        buf = Buffer.from(meta.content, 'base64');
-      } else if (meta.download_url) {
-        const dl = await fetch(meta.download_url, { signal: AbortSignal.timeout(20000) });
-        if (dl.ok) buf = Buffer.from(await dl.arrayBuffer());
-      }
-      if (!buf) continue;
-
-      const parsed = await parseChatAttachment({
-        buf,
-        mime: att.content_type ?? 'application/octet-stream',
-        filename: att.filename ?? 'anexo',
-      });
-      if (parsed.parsedText.trim()) {
-        parts.push(`--- ${att.filename ?? 'anexo'} ---\n${parsed.parsedText.trim()}`);
-      }
+      const buf = Buffer.from(await dl.arrayBuffer());
+      const parsed = await parseChatAttachment({ buf, mime, filename });
+      parts.push(`--- ${filename} ---\n${parsed.parsedText.trim()}`);
     } catch {
-      /* ignora anexo que falhar */
+      throw new InboundContentError('anexo: falha ao ler ou extrair conteúdo');
     }
   }
   return parts.join('\n\n');

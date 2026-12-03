@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { AreaMedicaRoot } from '@/components/medico/AreaMedicaRoot';
+import { fluxosDaAutomacao } from '@/lib/medico/automacao-fluxos';
 import { casarItens, totalDosItens } from '@/lib/medico/conciliacao';
 import { dadosDeExemplo } from '@/lib/medico/exemplo';
 import { AUTOMACAO_VAZIA, CONFIG_VAZIA, type Cirurgia, type Demonstrativo, type EstadoMedico, type Hospital, type Integracoes } from '@/lib/medico/types';
@@ -124,6 +125,44 @@ describe('Área Médica (tela)', () => {
     expect(screen.getByText('medico-abc@inbound.exemplo.com')).toBeTruthy();
     // O quadro do número de avisos da 2B Supply é só para super admin.
     expect(screen.queryByText(/Número que envia os avisos/)).toBeNull();
+  });
+
+  it('aponta as automações de e-mail pendentes para as seções reais e revalida ao voltar de Integrações', async () => {
+    const base = estadoDeExemplo();
+    const estado = {
+      ...base,
+      hospitais: base.hospitais.map((hospital) => ({ ...hospital, exemplo: false })),
+      integracoes: { ...INTEGRACOES, whatsapp: false, email_entrada: null },
+    };
+    const pendente = { ...estado.automacao, fluxos: fluxosDaAutomacao(estado) };
+    const configurada = { ...pendente, fluxos: fluxosDaAutomacao({ ...estado, integracoes: INTEGRACOES }) };
+    const buscar = vi.mocked(fetch);
+    buscar.mockImplementationOnce(async () => Response.json(pendente));
+    buscar.mockImplementationOnce(async () => Response.json(configurada));
+
+    render(<AreaMedicaRoot estadoInicial={{ ...estado, automacao: pendente }} hoje={HOJE} abaInicial="automacoes" />);
+    const card = (nome: string) => within(screen.getByRole('heading', { name: nome }).closest('li')!);
+    const emails = card('E-mails dos hospitais');
+    const anexos = card('Anexos e demonstrativos');
+    for (const pendencia of [emails, anexos]) {
+      expect(pendencia.getByText('Pendente')).toBeTruthy();
+      expect(pendencia.getByRole('link', { name: 'Abrir Integrações' }).getAttribute('href')).toBe('/area-medica?aba=integracoes');
+    }
+    expect(emails.getByRole('link', { name: 'Ir para configuração' }).getAttribute('href')).toBe('/area-medica?aba=integracoes#encaminhamento-de-email');
+    expect(anexos.getByRole('link', { name: 'Configurar entrada de e-mail' }).getAttribute('href')).toBe('/area-medica?aba=integracoes#recebimento-de-email');
+    expect(card('Pagamentos pendentes').queryByRole('link')).toBeNull();
+
+    const menu = within(screen.getByRole('navigation', { name: 'Menu da Área Médica' }));
+    fireEvent.click(menu.getByRole('button', { name: 'Integrações' }));
+    expect(screen.getByRole('heading', { name: /Recebimento automático/ }).id).toBe('recebimento-de-email');
+    expect(screen.getByRole('heading', { name: 'Encaminhamento de e-mails dos hospitais' }).id).toBe('encaminhamento-de-email');
+    expect(screen.getByText(/precisa habilitar o endereço de entrada/)).toBeTruthy();
+
+    fireEvent.click(menu.getByRole('button', { name: 'Automações' }));
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Abrir Integrações' })).toBeNull());
+    expect(buscar).toHaveBeenLastCalledWith('/api/medico/automacoes', expect.objectContaining({ method: 'GET' }));
+    expect(card('E-mails dos hospitais').getByText('Operacional')).toBeTruthy();
+    expect(card('Anexos e demonstrativos').getByText('Operacional')).toBeTruthy();
   });
 
   it('banco: liga a conta do BTG, mostra o que entrou e saiu e sugere o pagamento com imposto retido', () => {

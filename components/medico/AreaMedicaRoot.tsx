@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type MouseEvent } from 'react';
 import { ArrowRight, Bot, CalendarDays, Compass, ChevronDown, CircleHelp, Copy, Eye, EyeOff, FileText, Home, Landmark, LayoutGrid, LogOut, MessageCircle, MoreHorizontal, Paperclip, Plug, Plus, Send, Settings2, Sparkles, Stethoscope, UserPlus, Zap } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -99,6 +99,12 @@ export function AreaMedicaRoot({
     setMais(false);
     window.scrollTo?.({ top: 0 });
   }, []);
+  function abrirIntegracoes(evento: MouseEvent<HTMLAnchorElement>) {
+    // Só é preciso trocar a aba local quando a URL já aponta para Integrações.
+    if (abaInicial !== 'integracoes') return;
+    if (evento.defaultPrevented || evento.button !== 0 || evento.metaKey || evento.ctrlKey || evento.shiftKey || evento.altKey) return;
+    irPara('integracoes');
+  }
   // O tour pede a aba de cada passo; fora do cockpit, para a tela aparecer.
   useEffect(() => {
     const aoPedir = (e: Event) => {
@@ -117,6 +123,22 @@ export function AreaMedicaRoot({
     const r = await chamar<EstadoMedico>('GET', '');
     if (r.ok) setEstado(r.dados);
   }, []);
+
+  useEffect(() => {
+    if (aba !== 'automacoes' || automacaoOcupada) return;
+    let consulta = 0;
+    async function revalidar() {
+      const atual = ++consulta;
+      const r = await chamar<EstadoMedico['automacao']>('GET', '/automacoes');
+      if (r.ok && atual === consulta) setEstado((anterior) => ({ ...anterior, automacao: r.dados }));
+    }
+    void revalidar();
+    window.addEventListener('focus', revalidar);
+    return () => {
+      consulta++;
+      window.removeEventListener('focus', revalidar);
+    };
+  }, [aba, automacaoOcupada]);
 
   const enviar = useCallback<PropsDaAba['enviar']>(
     async (metodo, caminho, corpo, sucesso) => {
@@ -259,7 +281,7 @@ export function AreaMedicaRoot({
       {aba === 'banco' && <Banco {...props} />}
       {aba === 'cadastros' && <Cadastros {...props} />}
       {aba === 'integracoes' && <Integracoes {...props} />}
-      {aba === 'automacoes' && <Automacoes automacao={estado.automacao} ocupado={automacaoOcupada} gerenciar={(acao) => void gerenciarAutomacao(acao)} />}
+      {aba === 'automacoes' && <Automacoes automacao={estado.automacao} ocupado={automacaoOcupada} gerenciar={(acao) => void gerenciarAutomacao(acao)} aoAbrirIntegracoes={abrirIntegracoes} />}
       </div>
 
       {temExemplo && (

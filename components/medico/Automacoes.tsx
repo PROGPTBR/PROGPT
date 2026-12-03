@@ -1,13 +1,43 @@
 'use client';
 
-import { AlertCircle, Bot, CheckCircle2, Loader2, Pause, Play, RotateCw, XCircle } from 'lucide-react';
+import { AlertCircle, ArrowRight, Bot, CheckCircle2, ExternalLink, Loader2, Pause, Play, RotateCw, XCircle } from 'lucide-react';
+import Link from 'next/link';
+import type { MouseEventHandler } from 'react';
 
 import type { AutomationOverview } from '@/lib/medico/types';
 import { CARTAO } from './ui';
 
 const dataHora = (iso: string | null) => iso ? new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }).format(new Date(iso)) : 'Ainda não executada';
 
-export function Automacoes({ automacao, ocupado, gerenciar }: { automacao: AutomationOverview; ocupado: boolean; gerenciar: (acao: 'ativar' | 'pausar' | 'executar') => void }) {
+const INTEGRACOES = '/area-medica?aba=integracoes';
+type AcaoDeConfiguracao = { href: string; rotulo: string };
+
+const ACOES_DE_CONFIGURACAO: Readonly<Partial<Record<string, AcaoDeConfiguracao>>> = {
+  emails_hospitais: { href: `${INTEGRACOES}#encaminhamento-de-email`, rotulo: 'Ir para configuração' },
+  anexos_demonstrativos: { href: `${INTEGRACOES}#recebimento-de-email`, rotulo: 'Configurar entrada de e-mail' },
+};
+
+function RodapeDeConfiguracao({ acao, aoAbrirIntegracoes }: { acao: AcaoDeConfiguracao; aoAbrirIntegracoes: MouseEventHandler<HTMLAnchorElement> }) {
+  return (
+    <footer className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-neutral-200 pt-2">
+      <Link href={INTEGRACOES} onClick={aoAbrirIntegracoes} className="inline-flex min-h-9 items-center gap-2 px-2 text-sm font-medium text-medico underline-offset-2 hover:underline">
+        <ExternalLink className="h-4 w-4 shrink-0" aria-hidden />
+        Abrir Integrações
+      </Link>
+      <Link href={acao.href} onClick={aoAbrirIntegracoes} className="ml-auto inline-flex min-h-9 items-center gap-2 rounded-full bg-medico px-4 py-1.5 text-sm font-semibold text-white transition hover:bg-medico-escuro">
+        {acao.rotulo}
+        <ArrowRight className="h-4 w-4 shrink-0" aria-hidden />
+      </Link>
+    </footer>
+  );
+}
+
+export function Automacoes({ automacao, ocupado, gerenciar, aoAbrirIntegracoes }: {
+  automacao: AutomationOverview;
+  ocupado: boolean;
+  gerenciar: (acao: 'ativar' | 'pausar' | 'executar') => void;
+  aoAbrirIntegracoes: MouseEventHandler<HTMLAnchorElement>;
+}) {
   const ativa = automacao.status === 'ativa' || automacao.status === 'executando';
   const podeAtivar = automacao.agendador_disponivel && automacao.fluxos.some((f) => f.operacional);
   return (
@@ -46,12 +76,14 @@ export function Automacoes({ automacao, ocupado, gerenciar }: { automacao: Autom
         <ul className="mt-5 grid gap-3 md:grid-cols-2">
           {automacao.fluxos.map((fluxo) => {
             const ultima = automacao.historico.find((item) => item.automacao === fluxo.nome);
+            const acao = !fluxo.operacional && ACOES_DE_CONFIGURACAO[fluxo.id];
             return (
-            <li key={fluxo.id} className="rounded-2xl border border-neutral-200 p-4">
+            <li key={fluxo.id} className="flex flex-col rounded-2xl border border-neutral-200 p-4">
               <div className="flex items-start gap-3">
                 {fluxo.operacional ? <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" aria-hidden /> : <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-neutral-400" aria-hidden />}
                 <div><div className="flex flex-wrap items-center gap-2"><h3 className="font-semibold">{fluxo.nome}</h3><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${fluxo.operacional ? 'bg-emerald-100 text-emerald-800' : 'bg-neutral-100 text-neutral-600'}`}>{fluxo.operacional ? 'Operacional' : 'Pendente'}</span></div><p className="mt-1 text-sm text-neutral-600">{fluxo.descricao}</p><p className="mt-2 text-xs text-neutral-500">Última execução: {ultima ? dataHora(ultima.created_at) : 'ainda não executada'}</p>{fluxo.dependencia && <p className="mt-2 text-xs font-medium text-amber-700">{fluxo.dependencia}</p>}</div>
               </div>
+              {acao && <div className="mt-auto"><RodapeDeConfiguracao acao={acao} aoAbrirIntegracoes={aoAbrirIntegracoes} /></div>}
             </li>
           )})}
         </ul>

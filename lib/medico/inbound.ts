@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
 
 import { getServerSupabase } from '@/lib/db/supabase';
-import { fetchInboundAttachmentsText, fetchReceivedEmailText } from '@/lib/email/inbound';
+import { fetchInboundEmailContent } from '@/lib/email/inbound';
 
-import { ehConfirmacaoDoGmail } from './gmail';
+import { ehConfirmacaoDoGmail, textoDaConfirmacaoGmail } from './gmail';
 import { userIdDoAliasMedico } from './integracoes';
 import { registrarEntrada } from './service';
 
@@ -25,41 +25,36 @@ export async function tratarEmailDaAreaMedica(data: DadosDoEmail | undefined): P
   const userId = userIdDoAliasMedico(data?.to);
   if (!userId || !data?.email_id) return null;
 
-  // Só grava para quem já usa a Área Médica (tem configuração ou hospital).
-  const { data: hospital } = await getServerSupabase().from('medico_hospitais').select('id').eq('user_id', userId).limit(1).maybeSingle();
+  const db = getServerSupabase();
+  const { data: hospital, error: erroHospital } = await db.from('medico_hospitais').select('id').eq('user_id', userId).limit(1).maybeSingle();
+  if (erroHospital) {
+    console.error('[medico/inbound] consulta do hospital falhou:', erroHospital.code);
+    return NextResponse.json({ error: 'lookup_failed' }, { status: 500 });
+  }
   if (!hospital) return NextResponse.json({ ok: true, no_user: true });
 
-  const corpo = await fetchReceivedEmailText(data.email_id);
-
-  // Confirmação de encaminhamento do Gmail: guardada já como tratada, para não
-  // aparecer como demonstrativo. O código aparece na tela de Integrações.
-  if (ehConfirmacaoDoGmail(data.from)) {
-    await getServerSupabase()
-      .from('medico_entradas')
-      .upsert(
-        {
-          user_id: userId,
-          canal: 'email',
-          origem_id: data.email_id,
-          remetente: data.from ?? '',
-          assunto: data.subject ?? 'Confirmação de encaminhamento do Gmail',
-          texto: corpo.slice(0, 4000) || '(sem texto)',
-          tratado_em: new Date().toISOString(),
-        },
-        { onConflict: 'user_id,canal,origem_id', ignoreDuplicates: true },
-      );
-    return NextResponse.json({ ok: true, area_medica: true, gmail_confirmation: true });
+  const { data: existente, error: erroEntrada } = await db.from('medico_entradas').select('id')
+    .eq('user_id', userId).eq('canal', 'email').eq('origem_id', data.email_id).maybeSingle();
+  if (erroEntrada) {
+    console.error('[medico/inbound] consulta da entrada falhou:', erroEntrada.code);
+    return NextResponse.json({ error: 'lookup_failed' }, { status: 500 });
   }
-  const anexos = await fetchInboundAttachmentsText(data.email_id, data.attachments ?? []);
-  const texto = [corpo, anexos].filter((s) => s && s.trim()).join('\n\n').trim();
+  if (existente) return NextResponse.json({ ok: true, deduped: true });
+
+  const confirmacao = ehConfirmacaoDoGmail(data.from);
+  const { text, html } = await fetchInboundEmailContent(data.email_id, { bodyOnly: confirmacao, attachments: data.attachments });
+  const texto = confirmacao ? textoDaConfirmacaoGmail(text, html).slice(0, 4000) : text;
   if (!texto) return NextResponse.json({ ok: true, empty: true });
 
-  await registrarEntrada(userId, {
+  const gravada = await registrarEntrada(userId, {
     canal: 'email',
     origem_id: data.email_id,
     remetente: data.from ?? '',
-    assunto: data.subject ?? '',
+    assunto: data.subject ?? (confirmacao ? 'Confirmação de encaminhamento do Gmail' : ''),
     texto,
+    // A confirmação aparece em Integrações e já entra tratada na caixa médica.
+    ...(confirmacao ? { tratado_em: new Date().toISOString() } : {}),
   });
-  return NextResponse.json({ ok: true, area_medica: true });
+  if (!gravada) return NextResponse.json({ error: 'persist_failed' }, { status: 500 });
+  return NextResponse.json({ ok: true, area_medica: true, ...(confirmacao ? { gmail_confirmation: true } : {}) });
 }

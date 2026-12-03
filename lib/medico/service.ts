@@ -98,8 +98,8 @@ export async function salvarConfig(userId: string, config: Partial<MedicoConfig>
 
 export async function registrarEntrada(
   userId: string,
-  e: { canal: 'whatsapp' | 'email'; origem_id: string; remetente: string; assunto?: string; texto: string; recebido_em?: string },
-): Promise<void> {
+  e: { canal: 'whatsapp' | 'email'; origem_id: string; remetente: string; assunto?: string; texto: string; recebido_em?: string; tratado_em?: string },
+): Promise<boolean> {
   const { error } = await getServerSupabase()
     .from('medico_entradas')
     .upsert(
@@ -111,10 +111,12 @@ export async function registrarEntrada(
         assunto: (e.assunto ?? '').slice(0, 300),
         texto: e.texto.slice(0, 60_000),
         ...(e.recebido_em ? { recebido_em: e.recebido_em } : {}),
+        ...(e.tratado_em ? { tratado_em: e.tratado_em } : {}),
       },
       { onConflict: 'user_id,canal,origem_id', ignoreDuplicates: true },
     );
-  if (error) console.error('[medico] registrar entrada falhou:', error.message);
+  if (error) console.error('[medico] registrar entrada falhou:', error.code);
+  return !error;
 }
 
 export async function marcarEntradasTratadas(userId: string, ids: string[]): Promise<boolean> {

@@ -4,9 +4,11 @@ import { getServerSupabase } from '@/lib/db/supabase';
 import { recordApiUsage } from '@/lib/observability/api-usage';
 import {
   verifyResendSignature,
-  fetchReceivedEmailText,
-  fetchInboundAttachmentsText,
+  fetchInboundEmailContent,
+  inboundRecordId,
+  InboundContentError,
 } from '@/lib/email/inbound';
+import { ehConfirmacaoDoGmail, textoDaConfirmacaoGmail } from '@/lib/medico/gmail';
 import { analyzeComprador } from '@/lib/assistants/comprador';
 import { draftSupplierReply, normalizeSettings } from '@/lib/assistants/comprador-inbox';
 
@@ -62,23 +64,33 @@ export async function POST(req: Request) {
   if (payload.type !== 'email.received' || !payload.data?.email_id) {
     return NextResponse.json({ ok: true, ignored: true });
   }
+  try {
+    return await processarEmail({ ...payload.data, email_id: payload.data.email_id });
+  } catch (error) {
+    if (!(error instanceof InboundContentError)) throw error;
+    console.error('[comprador/inbound] recuperação do conteúdo falhou:', error.message);
+    return NextResponse.json({ error: 'content_fetch_failed' }, { status: 502 });
+  }
+}
 
+async function processarEmail(data: NonNullable<InboundPayload['data']> & { email_id: string }) {
   // E-mail endereçado à Área Médica (medico-<id>@): vira entrada do médico.
-  const daAreaMedica = await tratarEmailDaAreaMedica(payload.data);
+  const daAreaMedica = await tratarEmailDaAreaMedica(data);
   if (daAreaMedica) return daAreaMedica;
 
-  const { email_id, from, to, subject, attachments } = payload.data;
+  const { email_id, from, to, subject, attachments } = data;
   const fromParsed = parseFrom(from);
   const svc = getServerSupabase();
 
   // 2) Mapeia o alias de destino → usuário
   const aliases = (to ?? []).map((t) => t.toLowerCase().trim());
   if (aliases.length === 0) return NextResponse.json({ ok: true, no_recipient: true });
-  const { data: settingsRow } = await svc
+  const { data: settingsRow, error: settingsError } = await svc
     .from('comprador_settings')
     .select('*')
     .in('inbound_alias', aliases)
     .maybeSingle();
+  if (settingsError) return NextResponse.json({ error: 'lookup_failed' }, { status: 500 });
   if (!settingsRow?.user_id) {
     // Nenhum usuário com esse alias — ignora silenciosamente (200 pro Resend).
     return NextResponse.json({ ok: true, no_match: true });
@@ -88,35 +100,39 @@ export async function POST(req: Request) {
   // 2b) Confirmação de encaminhamento do Gmail (forwarding-noreply@google.com)
   // cai aqui em vez de na caixa do usuário — guardamos o código/link pra exibir
   // no painel, e NÃO criamos cotação.
-  if (fromParsed.email?.toLowerCase() === 'forwarding-noreply@google.com') {
-    const confirmText = await fetchReceivedEmailText(email_id);
+  if (ehConfirmacaoDoGmail(from)) {
+    const { text, html } = await fetchInboundEmailContent(email_id, { bodyOnly: true });
+    const confirmText = textoDaConfirmacaoGmail(text, html);
+    if (!confirmText) return NextResponse.json({ ok: true, empty: true });
     const hint = [subject ?? 'Confirmação de encaminhamento do Gmail', confirmText.slice(0, 1500)]
       .filter(Boolean)
       .join('\n\n');
-    await svc
+    const { error } = await svc
       .from('comprador_settings')
       .update({ inbound_confirm: hint, updated_at: new Date().toISOString() })
       .eq('user_id', userId);
+    if (error) return NextResponse.json({ error: 'persist_failed' }, { status: 500 });
     return NextResponse.json({ ok: true, gmail_confirmation: true });
   }
 
   // 3) Idempotência — Resend re-entrega webhooks.
-  const { data: dup } = await svc
+  const { data: dup, error: dupError } = await svc
     .from('comprador_quotes')
     .select('id')
+    .eq('user_id', userId)
     .eq('inbound_email_id', email_id)
-    .maybeSingle();
+    .limit(1).maybeSingle();
+  if (dupError) return NextResponse.json({ error: 'lookup_failed' }, { status: 500 });
   if (dup) return NextResponse.json({ ok: true, deduped: true });
 
   // 4) Busca corpo + anexos
-  const bodyText = await fetchReceivedEmailText(email_id);
-  const attachText = await fetchInboundAttachmentsText(email_id, attachments ?? []);
-  const propostas = [bodyText, attachText].filter((s) => s && s.trim()).join('\n\n').trim();
+  const { text: propostas } = await fetchInboundEmailContent(email_id, { attachments });
 
-  // 5) Cria a cotação (idempotência garantida pelo inbound_email_id)
+  // 5) Cria a cotação e registra o ID da origem para as próximas entregas.
   const { data: quote, error: insErr } = await svc
     .from('comprador_quotes')
     .insert({
+      id: inboundRecordId('comprador', userId, email_id),
       user_id: userId,
       title: subject?.trim() || `Cotação · ${fromParsed.name ?? fromParsed.email ?? 'e-mail'}`,
       supplier_name: fromParsed.name,
@@ -129,6 +145,7 @@ export async function POST(req: Request) {
     .select()
     .single();
   if (insErr) {
+    if (insErr.code === '23505') return NextResponse.json({ ok: true, deduped: true });
     console.error('[comprador/inbound] insert failed:', insErr.message);
     return NextResponse.json({ error: 'persist_failed' }, { status: 500 });
   }

@@ -53,6 +53,7 @@ describe('e-mail de entrada', () => {
     const alias = aliasDoMedico(UID)!;
     expect(alias).toBe('medico-5efba61c6b3649d1b443b235b003ad54@entrada.exemplo.com');
     expect(userIdDoAliasMedico(['outro@x.com', `Dr <${alias.toUpperCase()}>`])).toBe(UID);
+    expect(userIdDoAliasMedico([alias.replace('entrada.exemplo.com', 'fora.exemplo.com')])).toBeNull();
     expect(userIdDoAliasMedico(['proc2pay-5efba61c6b3649d1b443b235b003ad54@entrada.exemplo.com'])).toBeNull();
     expect(userIdDoAliasMedico(undefined)).toBeNull();
   });

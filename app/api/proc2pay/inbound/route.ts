@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { tratarEmailDaAreaMedica } from '@/lib/medico/inbound';
 import { getServerSupabase } from '@/lib/db/supabase';
-import { verifyResendSignature, fetchReceivedEmailText, fetchInboundAttachmentsText } from '@/lib/email/inbound';
+import { verifyResendSignature, fetchInboundEmailContent, InboundContentError } from '@/lib/email/inbound';
 import { userIdFromRecipients } from '@/lib/proc2pay/inbound-alias';
 import { structureRequisicaoFromText } from '@/lib/proc2pay/intake';
 import { createProcess, processExistsForInboundEmail } from '@/lib/proc2pay/process';
@@ -52,12 +52,21 @@ export async function POST(req: Request) {
   if (payload.type !== 'email.received' || !payload.data?.email_id) {
     return NextResponse.json({ ok: true, ignored: true });
   }
+  try {
+    return await processarEmail({ ...payload.data, email_id: payload.data.email_id });
+  } catch (error) {
+    if (!(error instanceof InboundContentError)) throw error;
+    console.error('[proc2pay/inbound] recuperação do conteúdo falhou:', error.message);
+    return NextResponse.json({ error: 'content_fetch_failed' }, { status: 502 });
+  }
+}
 
+async function processarEmail(data: NonNullable<InboundPayload['data']> & { email_id: string }) {
   // E-mail endereçado à Área Médica (medico-<id>@): vira entrada do médico.
-  const daAreaMedica = await tratarEmailDaAreaMedica(payload.data);
+  const daAreaMedica = await tratarEmailDaAreaMedica(data);
   if (daAreaMedica) return daAreaMedica;
 
-  const { email_id, to, subject, attachments } = payload.data;
+  const { email_id, to, subject, attachments } = data;
 
   // Mapeia o alias → usuário (determinístico, sem tabela).
   const userId = userIdFromRecipients(to);
@@ -65,7 +74,8 @@ export async function POST(req: Request) {
 
   // Confirma que o usuário existe (e está apto). Proc2Pay é Pro.
   const svc = getServerSupabase();
-  const { data: profile } = await svc.from('profiles').select('id').eq('id', userId).maybeSingle();
+  const { data: profile, error } = await svc.from('profiles').select('id').eq('id', userId).maybeSingle();
+  if (error) return NextResponse.json({ error: 'lookup_failed' }, { status: 500 });
   if (!profile) return NextResponse.json({ ok: true, no_user: true });
   if (!(await isPro(userId))) return NextResponse.json({ ok: true, not_pro: true });
 
@@ -75,10 +85,9 @@ export async function POST(req: Request) {
   }
 
   // Corpo + anexos → texto.
-  const bodyText = await fetchReceivedEmailText(email_id);
-  const attachText = await fetchInboundAttachmentsText(email_id, attachments ?? []);
-  const text = [subject, bodyText, attachText].filter((s) => s && s.trim()).join('\n\n').trim();
-  if (!text) return NextResponse.json({ ok: true, empty: true });
+  const { text: content } = await fetchInboundEmailContent(email_id, { attachments });
+  if (!content) return NextResponse.json({ ok: true, empty: true });
+  const text = [subject?.trim(), content].filter(Boolean).join('\n\n');
 
   const { requisicao, titulo } = await structureRequisicaoFromText(text, userId);
   const created = await createProcess({
@@ -88,7 +97,12 @@ export async function POST(req: Request) {
     origem: 'email',
     inboundEmailId: email_id,
   });
-  if (!created) return NextResponse.json({ error: 'persist_failed' }, { status: 500 });
+  if (!created) {
+    if (await processExistsForInboundEmail(userId, email_id)) {
+      return NextResponse.json({ ok: true, deduped: true });
+    }
+    return NextResponse.json({ error: 'persist_failed' }, { status: 500 });
+  }
 
   return NextResponse.json({ ok: true, processId: created.id });
 }

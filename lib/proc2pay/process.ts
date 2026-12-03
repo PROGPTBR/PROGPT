@@ -2,6 +2,7 @@
 // defesa em profundidade, padrão getRunForOwner). Owner-scoped.
 
 import { getServerSupabase } from '@/lib/db/supabase';
+import { inboundRecordId } from '@/lib/email/inbound';
 import { getStage } from './stages';
 import type {
   Proc2PayApproval,
@@ -32,6 +33,7 @@ export async function createProcess(input: {
   const context: Record<string, unknown> = { requisicao: input.requisicao };
   if (input.inboundEmailId) context.inbound_email_id = input.inboundEmailId;
   const row = {
+    ...(input.inboundEmailId ? { id: inboundRecordId('proc2pay', input.userId, input.inboundEmailId) } : {}),
     user_id: input.userId,
     numero: genNumero(),
     titulo,
@@ -56,12 +58,13 @@ export async function processExistsForInboundEmail(
   emailId: string,
 ): Promise<boolean> {
   const sb = getServerSupabase();
-  const { data } = await sb
+  const { data, error } = await sb
     .from('proc2pay_processes')
     .select('id')
     .eq('user_id', userId)
     .eq('context->>inbound_email_id', emailId)
-    .maybeSingle();
+    .limit(1).maybeSingle();
+  if (error) throw new Error('[proc2pay/inbound] consulta da origem falhou');
   return !!data;
 }
 

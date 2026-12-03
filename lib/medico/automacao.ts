@@ -99,8 +99,10 @@ export async function executarAutomacao(userId: string, origem: 'manual' | 'agen
     const atividades = verificarFluxos({ ...base, integracoes }, hojeEmBrasilia());
     if (atividades.length === 0) throw new Error('Nenhum fluxo configurado e autorizado está disponível.');
     const agora = new Date().toISOString();
-    const linhas = atividades.map((a) => ({ ...a, id: undefined, execucao_id: execucao.id, user_id: userId, created_at: agora }));
-    const { error: erroAtividades } = await db.from('medico_automacao_atividades').insert(linhas);
+    const linhas = atividades.map(({ automacao, descricao, resultado, status }) => ({
+      execucao_id: execucao.id, user_id: userId, automacao, descricao, resultado, status, created_at: agora,
+    }));
+    const { error: erroAtividades } = await db.from('medico_automacao_atividades').insert(linhas, { defaultToNull: false });
     if (erroAtividades) throw new Error(`[medico/automacao] atividades falharam: ${erroAtividades.message}`);
     const atencoes = atividades.filter((a) => a.status === 'atencao').length;
     const resumo = { verificacoes: atividades.length, atencoes };

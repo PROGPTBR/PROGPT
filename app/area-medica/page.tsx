@@ -36,6 +36,7 @@ export default async function AreaMedicaPage({ searchParams }: { searchParams: {
   const { data: tour } = await getServerSupabase().from('medico_config').select('tour_visto_em').eq('user_id', user.id).maybeSingle();
   const conteudo = (
     <AreaMedicaRoot
+      key={searchParams.aba}
       mostrarTour={!tour?.tour_visto_em}
       estadoInicial={estado}
       hoje={hojeEmBrasilia()}

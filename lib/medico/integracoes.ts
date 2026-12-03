@@ -22,9 +22,13 @@ export function aliasDoMedico(userId: string): string | null {
 }
 
 export function userIdDoAliasMedico(destinatarios: string[] | undefined): string | null {
+  const dominio = inboundDomain()?.toLowerCase();
+  if (!dominio) return null;
   for (const addr of destinatarios ?? []) {
-    const m = /medico-([0-9a-f]{32})@/i.exec(addr);
-    if (!m) continue;
+    const valor = addr.trim();
+    const email = /<([^<>]+)>$/.exec(valor)?.[1]?.trim() ?? valor;
+    const m = /^medico-([0-9a-f]{32})@([^@\s]+)$/i.exec(email);
+    if (!m || m[2]?.toLowerCase() !== dominio) continue;
     const h = m[1]!.toLowerCase();
     return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
   }

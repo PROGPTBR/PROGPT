@@ -9,7 +9,9 @@
 export const REMETENTE_CONFIRMACAO_GMAIL = 'forwarding-noreply@google.com';
 
 export function ehConfirmacaoDoGmail(remetente: string | null | undefined): boolean {
-  return (remetente ?? '').toLowerCase().includes(REMETENTE_CONFIRMACAO_GMAIL);
+  const valor = remetente?.trim() ?? '';
+  const email = /<([^<>]+)>$/.exec(valor)?.[1] ?? valor;
+  return email.trim().toLowerCase() === REMETENTE_CONFIRMACAO_GMAIL;
 }
 
 export type ConfirmacaoGmail = { codigo: string | null; link: string | null };
@@ -22,6 +24,13 @@ export function lerConfirmacaoGmail(texto: string): ConfirmacaoGmail {
     null;
   const link = /https:\/\/mail(?:-settings)?\.google\.com\/mail\/[^\s"'<>)]+/i.exec(texto)?.[0] ?? null;
   return { codigo, link };
+}
+
+/** O link pode estar só no href da versão HTML. */
+export function textoDaConfirmacaoGmail(texto: string, html: string | null): string {
+  if (!html || lerConfirmacaoGmail(texto).link) return texto;
+  const { link } = lerConfirmacaoGmail(html.replace(/&amp;/gi, '&'));
+  return [link, texto].filter(Boolean).join('\n\n');
 }
 
 /** Busca do Gmail que pega só os e-mails dos hospitais cadastrados (para o filtro de encaminhamento). */

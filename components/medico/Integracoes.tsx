@@ -126,7 +126,7 @@ export function Integracoes({ estado, enviar, recarregar }: PropsDaAba) {
         </h2>
         <p className="mt-2 text-sm text-muted-foreground">Não precisa de outro celular nem de outro chip. Funciona como o WhatsApp Web: você lê um QR code com o seu celular e pronto.</p>
         {!integracoes.whatsapp ? (
-          <p className="mt-3 rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">O WhatsApp ainda não foi ligado no servidor. Fale com a 2B Supply.</p>
+          <p className="mt-3 rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">O WhatsApp ainda não foi ligado no servidor. Fale com a 2BSUPPLY.</p>
         ) : (
           <div className="mt-3">
             <ConexaoWhatsapp alvo="medico" aoConectar={() => void recarregar()} />
@@ -139,7 +139,7 @@ export function Integracoes({ estado, enviar, recarregar }: PropsDaAba) {
           <BellRing className="h-5 w-5 text-medico" aria-hidden /> Avisos fora da tela
          <Info>Toda manhã, se houver algo parado (nota para pedir, nota para enviar, pagamento atrasado, cirurgia sem pagamento), você recebe um resumo. O aviso não leva nome de paciente.</Info></h2>
         <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-          Número de avisos da 2B Supply:{' '}
+          Número de avisos da 2BSUPPLY:{' '}
           {avisosLigado === null ? <Selo>Verificando</Selo> : avisosLigado ? <Selo cor="verde">Ligado</Selo> : <Selo cor="amarelo">Ainda não ligado</Selo>}
         </p>
         {avisosLigado === false && (
@@ -191,11 +191,12 @@ export function Integracoes({ estado, enviar, recarregar }: PropsDaAba) {
             </p>
           </div>
           <div>
-            <p className="font-medium">Recebimento automático {integracoes.email_entrada ? <Selo cor="verde">Ligado</Selo> : <Selo cor="amarelo">Desligado no servidor</Selo>}</p>
+            <h3 id="recebimento-de-email" tabIndex={-1} className="scroll-mt-5 font-medium">Recebimento automático {integracoes.email_entrada ? <Selo cor="verde">Ligado</Selo> : <Selo cor="amarelo">Desligado no servidor</Selo>}</h3>
+            <h4 id="encaminhamento-de-email" tabIndex={-1} className="mt-2 scroll-mt-5 font-medium">Encaminhamento de e-mails dos hospitais</h4>
             {integracoes.email_entrada ? (
               <EncaminharDoGmail endereco={integracoes.email_entrada} hospitais={estado.hospitais.filter((h) => !h.exemplo)} />
             ) : (
-              <p className="mt-0.5 text-muted-foreground">Enquanto isso, cole o texto do e-mail ou importe o arquivo em &quot;Novo demonstrativo&quot;.</p>
+              <p className="mt-0.5 text-muted-foreground">A 2B Supply precisa habilitar o endereço de entrada para que você possa configurar o encaminhamento. Enquanto isso, cole o texto do e-mail ou importe o arquivo em &quot;Novo demonstrativo&quot;.</p>
             )}
           </div>
         </div>
