@@ -38,7 +38,7 @@ export function Automacoes({
         <p className="text-sm font-semibold text-medico">Área Médica</p>
         <h1 className="mt-1 text-3xl font-semibold tracking-tight text-neutral-950">Automações</h1>
         <p className="mt-2 max-w-3xl text-sm text-neutral-600">
-          Com a automação ligada, o sistema confere tudo de hora em hora, mesmo com o app fechado: e-mails dos hospitais, notas, pagamentos e pendências. O que precisar de você aparece no aviso da manhã.
+          Com a automação ligada, o sistema confere notas, pagamentos e pendências mesmo com o app fechado.
         </p>
       </header>
 
@@ -94,6 +94,7 @@ export function Automacoes({
             </button>
           </div>
         </div>
+        {ativa && <p className="mt-4 text-sm text-white/80">Os documentos recebidos por e-mail são processados na próxima rodada automática.</p>}
         {!ativa && !podeAtivar && automacao.agendador_disponivel && (
           <p className="mt-5 rounded-2xl bg-white/10 px-4 py-3 text-sm ring-1 ring-white/15">Para ligar, conclua pelo menos o primeiro passo abaixo (cadastrar um hospital).</p>
         )}

@@ -1,25 +1,11 @@
 import ExcelJS from 'exceljs';
 import { inflateRawSync } from 'node:zlib';
 import { readXlsxXml } from '@/lib/chat-attachments/xlsx-xml';
-import { classificarDocumento, dataDocumento, normalizarDocumento, pacienteValido, procedimentoValido, valorDocumento, type LeituraDocumento, type LinhaDocumento, type TipoEntrada } from './documento-leitura';
+import { CAMPOS_TABELA_DOCUMENTO as CAMPOS, classificarDocumento, dataDocumento, normalizarDocumento, pacienteValido, procedimentoValido, valorDocumento, type LeituraDocumento, type LinhaDocumento, type TipoEntrada } from './documento-leitura';
 
 type Celula = string | number | Date | null;
 type Aba = { nome: string; linhas: Celula[][] };
 
-const CAMPOS = {
-  hospital: /^(hospital|nome (do )?hospital|unidade( hospitalar)?|estabelecimento|prestador hospitalar)$/,
-  competencia: /^(competencia( de faturamento)?|referencia|mes (de referencia|competencia)|periodo)$/,
-  paciente: /^(paciente|nome (do )?paciente|beneficiario|nome do beneficiario|segurado)$/,
-  data: /^(data( (d[aeo] )?(cirurgia|procedimento|realizacao|atendimento|operacao))?|dt (cirurgia|procedimento|atendimento))$/,
-  procedimento: /^(procedimento( realizado| cirurgico| tuss)?|cirurgia|descricao( (do )?procedimento)?|servico|ato cirurgico)$/,
-  registro: /^(id( (do )?procedimento)?|identificador( do procedimento)?|registro|n (do )?(registro|guia)|numero (do |da )?(registro|guia)|guia|codigo da guia|atendimento|protocolo)$/,
-  convenio: /^(convenio|operadora|plano( de saude)?)$/,
-  previsto: /^valor (previsto|estimado|esperado|a receber)( r)?$/,
-  autorizado: /^(valor (autorizado( para faturamento)?|liberado( para faturamento)?|a faturar)|honorarios autorizados)( r)?$/,
-  pago: /^(valor (pago|recebido|creditado|efetivamente pago)|pagamento)( r)?$/,
-  generico: /^(valor( unitario| bruto| liquido| a repassar)?|honorarios)( r)?$/,
-  situacao: /^(situacao|status)$/,
-};
 type Campo = keyof typeof CAMPOS;
 
 const str = (c: Celula | undefined): string => c instanceof Date ? c.toISOString().slice(0, 10) : String(c ?? '').trim();

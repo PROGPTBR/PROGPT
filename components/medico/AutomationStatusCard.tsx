@@ -52,6 +52,9 @@ export function AutomationStatusCard({ automacao, ocupado, gerenciar, verAutomac
             </div>
             <p className="mt-1 font-semibold text-neutral-950">{c.titulo}</p>
             <p className="mt-0.5 text-sm text-neutral-600">{c.descricao}</p>
+            {automacao.status === 'erro' && automacao.agendador_disponivel && (
+              <p className="mt-0.5 text-sm text-neutral-600">Os documentos recebidos por e-mail são processados na próxima rodada automática.</p>
+            )}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 border-blue-200 xl:border-l xl:pl-5">

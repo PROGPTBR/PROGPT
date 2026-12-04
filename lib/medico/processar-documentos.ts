@@ -4,6 +4,7 @@ import { AnexoGrande, baixarAnexoRecebido, fetchInboundEmailEnvelope, listarAnex
 import { BUCKET, guardarOriginalRecebido, lerOriginalRecebido, OriginalDescartadoNoReset, retomarOriginalRecebido, TAMANHO_MAXIMO } from './documentos';
 import { classificarDocumento, normalizarDocumento, valorFiscalOuPago, type LeituraDocumento, type TipoEntrada } from './documento-leitura';
 import { lerDocumentoXlsx } from './documento-xlsx';
+import { lerDocumentoPdf } from './documento-pdf';
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 import { remetenteAutenticado } from './remetente';
 
@@ -42,18 +43,8 @@ async function interpretar(arquivo: { nome: string; mime: string; buf: Buffer })
       return revisar('Não foi possível abrir a planilha. Confira o arquivo original.');
     }
   }
-  let texto = '';
-  try {
-    if (/\.pdf$/i.test(arquivo.nome) || arquivo.mime === 'application/pdf') {
-      // @ts-expect-error O módulo interno evita a leitura de fixtures do entry point.
-      const pdf = (await import('pdf-parse/lib/pdf-parse.js')).default as (buf: Buffer, op: { max: number }) => Promise<{ text: string }>;
-      texto = (await pdf(arquivo.buf, { max: 5 })).text.slice(0, 20000);
-    } else if (/\.(xml|txt)$/i.test(arquivo.nome)) {
-      texto = arquivo.buf.toString('utf8').slice(0, 20000);
-    }
-  } catch {
-    return revisar('Não foi possível extrair o texto do arquivo original.');
-  }
+  if (/\.pdf$/i.test(arquivo.nome) || arquivo.mime === 'application/pdf') return lerDocumentoPdf(arquivo.buf);
+  const texto = /\.(xml|txt)$/i.test(arquivo.nome) ? arquivo.buf.toString('utf8').slice(0, 20000) : '';
   const tipo = classificarDocumento(texto);
   const valor = valorFiscalOuPago(texto, tipo);
   return {

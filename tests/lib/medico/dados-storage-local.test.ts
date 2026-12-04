@@ -12,6 +12,8 @@ import {
 import { BACKUPS_BUCKET, LIMITE_PARTE } from '@/lib/medico/backup-segmentado';
 import { retomarOriginalRecebido, limparOriginaisInterrompidos } from '@/lib/medico/documentos';
 import { processarDocumentosRecebidos } from '@/lib/medico/processar-documentos';
+import { executarAutomacoesAgendadas } from '@/lib/medico/automacao';
+import { gerarPdfDeTexto } from '../../fixtures/medico/pdf-texto';
 
 const estado = vi.hoisted(() => ({
   chave: process.env.MEDICO_TEST_LOCAL_SERVICE_ROLE,
@@ -173,6 +175,138 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
       expect(ok(await db.from('medico_entradas').select('tratado_em').eq('id', id).single()).tratado_em).toEqual(expect.any(String));
       await processarDocumentosRecebidos();
       expect(ok(await db.from('medico_cirurgias').select('id').eq('user_id', userId))).toHaveLength(5);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  }, 30_000);
+
+  it('concilia os PDFs originais no agendador sem sessão, inclusive entre competências', async () => {
+    const usuario = await novoMedico();
+    const outro = await novoMedico();
+    const hospital = randomUUID();
+    const remetente = 'autorizacoes@hospital.example.test';
+    const planilha = '01_planilha_cirurgias_teste.xlsx';
+    const novembro = '02_demonstrativo_novembro_teste.pdf';
+    const dezembro = '03_demonstrativo_complementar_dezembro_teste.pdf';
+    const originais = new Map(await Promise.all([planilha, novembro, dezembro].map(async (nome) =>
+      [nome, await readFile(`tests/fixtures/medico/${nome}`)] as const)));
+    const anexos = new Map<string, { nome: string; mime: string; bytes: Buffer }>();
+    const fetchLocal = globalThis.fetch;
+    let downloads = 0;
+    let apenasStorage = false;
+    const dados = (id: string) => db.from('medico_entradas').select('leitura, tratado_em, anexos_guardados').eq('id', id).single();
+    const exercitar = async (nome: string, op: { conta?: string; de?: string | null; bytes?: Buffer } = {}) => {
+      const conta = op.conta ?? usuario;
+      const mime = nome.endsWith('.pdf') ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      const id = randomUUID();
+      anexos.set(id, { nome, mime, bytes: op.bytes ?? originais.get(nome)! });
+      semErro(await db.from('medico_entradas').insert({
+        id, user_id: conta, canal: 'email', origem_id: id, texto: '',
+        processar_em: new Date(0).toISOString(), autenticacao_consultada: true,
+        remetente_verificado: op.de === undefined ? remetente : op.de,
+        anexos_listados: true, anexos_resend: [{ id, filename: nome, content_type: mime }],
+      }));
+      await executarAutomacoesAgendadas();
+      return { id, ...ok(await dados(id)) };
+    };
+    const cirurgias = async () => ok(await db.from('medico_cirurgias')
+      .select('registro, competencia, data, valor, demonstrativo_id').eq('user_id', usuario).order('registro'));
+    const demonstrativos = async () => ok(await db.from('medico_demonstrativos')
+      .select('referencia, valor_total, pago_em, itens').eq('user_id', usuario).order('referencia'));
+    const segundaVia = (data: string) => gerarPdfDeTexto([[
+      [770, [42, 'Hospital: Hospital Itaipu']],
+      [745, [42, 'Referência: 11/2026']],
+      [720, [42, 'Demonstrativo de honorários autorizados']],
+      [690, [42, 'Data de atendimento'], [130, 'Identificador'], [210, 'Beneficiário'], [340, 'Descrição'], [510, 'Valor autorizado']],
+      [630, [42, data], [130, 'TESTE-001'], [210, 'Paciente Teste 01'], [340, 'Artroscopia de joelho'], [510, 'R$ 2.500,00']],
+      [580, [340, 'Total geral'], [510, 'R$ 2.500,00']],
+    ]]);
+    try {
+      vi.stubEnv('APP_ENV', 'production');
+      vi.stubEnv('AREA_MEDICA_AUTOMACOES', 'true');
+      vi.stubEnv('AREA_MEDICA_DOCUMENTOS_AUTO', 'true');
+      vi.stubEnv('AREA_MEDICA_DOCUMENTOS_PILOTOS', [usuario, outro].join(','));
+      vi.stubEnv('RESEND_API_KEY', 'somente-teste');
+      vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        if (url.origin === 'http://127.0.0.1:54321') return fetchLocal(input, init);
+        if (apenasStorage) throw new Error('Não deveria consultar o Resend no reprocessamento.');
+        const id = url.pathname.split('/').at(-1)!;
+        const anexo = anexos.get(id);
+        if (!anexo) throw new Error('Anexo inesperado');
+        if (url.hostname === 'anexos.example.test') {
+          downloads++;
+          return Promise.resolve(new Response(Uint8Array.from(anexo.bytes)));
+        }
+        if (url.hostname !== 'api.resend.com') throw new Error('Host inesperado');
+        return Promise.resolve(Response.json({
+          id, filename: anexo.nome, content_type: anexo.mime, download_url: `https://anexos.example.test/${id}`,
+        }));
+      });
+      semErro(await db.from('medico_hospitais').insert({ id: hospital, user_id: usuario, nome: 'Hospital Itaipu', email: remetente }));
+      semErro(await db.from('medico_config').insert([usuario, outro].map((user_id) => ({ user_id, documentos_auto: true }))));
+      semErro(await db.from('medico_automacao_config').insert([usuario, outro].map((user_id) =>
+        ({ user_id, estado: 'ativa', proxima_execucao_em: '2099-01-01T00:00:00Z' }))));
+      expect((await exercitar(planilha)).tratado_em).toEqual(expect.any(String));
+      expect((await cirurgias()).map((c) => [c.registro, Number(c.valor), c.demonstrativo_id])).toEqual([
+        ['TESTE-001', 2500, null], ['TESTE-002', 2000, null], ['TESTE-003', 2500, null],
+        ['TESTE-004', 1800, null], ['TESTE-005', 1200, null],
+      ]);
+
+      const semAutorizacao = await exercitar(novembro, { de: 'outro@hospital.example.test' });
+      expect(semAutorizacao).toMatchObject({ tratado_em: null, leitura: { motivo: expect.stringContaining('não está autorizado') } });
+      const semAutenticacao = await exercitar(novembro, { de: null });
+      expect(semAutenticacao).toMatchObject({ tratado_em: null, leitura: { motivo: expect.stringContaining('não pôde ser autenticada') } });
+      const semHospital = await exercitar(novembro, { conta: outro });
+      expect(semHospital).toMatchObject({ tratado_em: null, leitura: { motivo: expect.stringContaining('cadastro único') } });
+      const duplicado = randomUUID();
+      semErro(await db.from('medico_hospitais').insert({ id: duplicado, user_id: usuario, nome: 'HOSPITAL ITAIPU', email: remetente }));
+      const hospitalAmbiguo = await exercitar(novembro);
+      expect(hospitalAmbiguo).toMatchObject({ tratado_em: null, leitura: { motivo: expect.stringContaining('cadastro único') } });
+      semErro(await db.from('medico_hospitais').delete().eq('id', duplicado).eq('user_id', usuario));
+      const dataDivergente = await exercitar(novembro, { bytes: segundaVia('04/11/2026') });
+      expect(dataDivergente).toMatchObject({ tratado_em: null, leitura: {
+        linhas: [{ registro: 'TESTE-001', data: '2026-11-04' }], motivo: expect.stringContaining('divergentes'),
+      } });
+      expect(await demonstrativos()).toHaveLength(0);
+
+      vi.stubEnv('AREA_MEDICA_DOCUMENTOS_AUTO', 'false');
+      const arquivado = await exercitar(novembro);
+      expect(arquivado.tratado_em).toBeNull();
+      const docs = ok(await db.from('medico_documentos').select('caminho').eq('user_id', usuario).eq('id', arquivado.anexos_guardados[0].id).single());
+      const original = ok(await db.storage.from('medico-documentos').download(docs.caminho));
+      expect(Buffer.from(await original.arrayBuffer())).toEqual(originais.get(novembro));
+      apenasStorage = true;
+      const downloadsAntes = downloads;
+      vi.stubEnv('AREA_MEDICA_DOCUMENTOS_AUTO', 'true');
+      semErro(await db.from('medico_entradas').update({ processar_em: new Date(0).toISOString() }).eq('id', arquivado.id));
+      await executarAutomacoesAgendadas();
+      expect(ok(await dados(arquivado.id)).tratado_em).toEqual(expect.any(String));
+      expect(downloads).toBe(downloadsAntes);
+      apenasStorage = false;
+      expect(await demonstrativos()).toMatchObject([{ referencia: '11/2026', valor_total: 7000, pago_em: null }]);
+      expect((await cirurgias()).filter((c) => !c.demonstrativo_id).map((c) => c.registro)).toEqual(['TESTE-004', 'TESTE-005']);
+
+      expect((await exercitar(novembro)).tratado_em).toBeNull();
+      const duplicidade = await exercitar(novembro, { bytes: segundaVia('03/11/2026') });
+      expect(duplicidade).toMatchObject({ tratado_em: null, leitura: {
+        linhas: [{ registro: 'TESTE-001', data: '2026-11-03' }], motivo: expect.stringContaining('já conciliados'),
+      } });
+      expect(await demonstrativos()).toHaveLength(1);
+      expect((await exercitar(dezembro)).tratado_em).toEqual(expect.any(String));
+      const autorizacoes = await demonstrativos();
+      expect(autorizacoes).toMatchObject([
+        { referencia: '11/2026', valor_total: 7000, pago_em: null },
+        { referencia: '12/2026', valor_total: 3000, pago_em: null },
+      ]);
+      expect(autorizacoes.map((d) => d.itens.map((l: { registro: string }) => l.registro)))
+        .toEqual([['TESTE-001', 'TESTE-002', 'TESTE-003'], ['TESTE-004', 'TESTE-005']]);
+      const finais = await cirurgias();
+      expect(finais.map((c) => [c.data, c.competencia, !!c.demonstrativo_id])).toEqual(
+        [3, 6, 12, 19, 25].map((dia) => [`2026-11-${String(dia).padStart(2, '0')}`, '11/2026', true]),
+      );
+      expect(ok(await db.from('medico_demonstrativos').select('id').eq('user_id', outro))).toHaveLength(0);
     } finally {
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();

@@ -9,6 +9,21 @@ export const TIPOS_ENTRADA = {
 
 export type TipoEntrada = keyof typeof TIPOS_ENTRADA;
 
+export const CAMPOS_TABELA_DOCUMENTO = {
+  hospital: /^(hospital|nome (do )?hospital|unidade( hospitalar)?|estabelecimento|prestador hospitalar)$/,
+  competencia: /^(competencia( de faturamento)?|referencia|mes (de referencia|competencia)|periodo)$/,
+  paciente: /^(paciente|nome (do )?paciente|beneficiario|nome do beneficiario|segurado)$/,
+  data: /^(data( (d[aeo] )?(cirurgia|procedimento|realizacao|atendimento|operacao))?|dt (cirurgia|procedimento|atendimento))$/,
+  procedimento: /^(procedimento( realizado| cirurgico| tuss)?|cirurgia|descricao( (do )?procedimento)?|servico|ato cirurgico)$/,
+  registro: /^(id( (do )?procedimento)?|identificador( do procedimento)?|registro|n (do )?(registro|guia)|numero (do |da )?(registro|guia)|guia|codigo da guia|atendimento|protocolo)$/,
+  convenio: /^(convenio|operadora|plano( de saude)?)$/,
+  previsto: /^valor (previsto|estimado|esperado|a receber)( r)?$/,
+  autorizado: /^(valor (autorizado( para faturamento)?|liberado( para faturamento)?|a faturar)|honorarios autorizados)( r)?$/,
+  pago: /^(valor (pago|recebido|creditado|efetivamente pago)|pagamento)( r)?$/,
+  generico: /^(valor( unitario| bruto| liquido| a repassar)?|honorarios)( r)?$/,
+  situacao: /^(situacao|status)$/,
+};
+
 export const normalizarDocumento = (texto: string) =>
   texto.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
