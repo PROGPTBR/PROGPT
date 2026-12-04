@@ -45,7 +45,10 @@ export async function POST(request: Request) {
       action: 'area_medica.data_reset',
       resourceType: 'medico_reinicializacao',
       resourceId: body.data.operacao_id,
-      metadata: { resultado: 'erro', codigo: ocupado ? 'em_andamento' : 'falha' },
+      metadata: {
+        resultado: 'erro',
+        codigo: ocupado ? 'em_andamento' : 'falha',
+      },
     });
     return NextResponse.json(
       {

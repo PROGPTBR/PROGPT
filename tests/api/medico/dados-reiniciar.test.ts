@@ -91,4 +91,19 @@ describe('POST /api/medico/dados/reiniciar', () => {
       expect.objectContaining({ metadata: { resultado: 'erro', codigo: 'falha' } }),
     );
   });
+
+  it('não anuncia sucesso se uma parte do backup foi corrompida', async () => {
+    mocks.reiniciarDados.mockRejectedValue(new Error('backup_parte_corrompida'));
+    const { POST } = await import('@/app/api/medico/dados/reiniciar/route');
+    const response = await POST(
+      request({ operacao_id: OPERACAO, confirmacao: 'REINICIAR', ciente: true }),
+    );
+    expect(response.status).toBe(500);
+    expect((await response.json()).error).toBe('reset_failed');
+    expect(mocks.recordAuditLog).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: { resultado: 'erro', codigo: 'falha' },
+      }),
+    );
+  });
 });

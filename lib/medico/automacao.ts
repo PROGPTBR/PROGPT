@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 
 import { getServerSupabase } from '@/lib/db/supabase';
-import { limparBackupsExpirados } from './dados';
+import { limparBackupsExpirados, retomarReinicializacoesPendentes } from './dados';
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 
 import { fluxosDaAutomacao, verificarFluxos } from './automacao-fluxos';
@@ -80,7 +80,7 @@ export async function definirEstadoAutomacao(userId: string, acao: 'ativar' | 'p
   if (error) throw new Error(`[medico/automacao] ativação falhou: ${error.message}`);
 }
 
-async function adquirirLease(userId: string): Promise<string | null> {
+async function adquirirLease(userId: string): Promise<{ token: string; geracao: number } | null> {
   const token = randomUUID();
   const agora = new Date().toISOString();
   const { data, error } = await getServerSupabase()
@@ -89,16 +89,17 @@ async function adquirirLease(userId: string): Promise<string | null> {
     .eq('user_id', userId)
     .eq('estado', 'ativa')
     .or(`lock_expira_em.is.null,lock_expira_em.lt.${agora}`)
-    .select('user_id');
+    .select('user_id, geracao');
   if (error) throw new Error(`[medico/automacao] reserva falhou: ${error.message}`);
-  return data?.length ? token : null;
+  return data?.length ? { token, geracao: Number(data[0]?.geracao ?? 0) } : null;
 }
 
 export async function executarAutomacao(userId: string, origem: 'manual' | 'agendada'): Promise<'executada' | 'ocupada'> {
-  const token = await adquirirLease(userId);
-  if (!token) return 'ocupada';
+  const lease = await adquirirLease(userId);
+  if (!lease) return 'ocupada';
+  const { token, geracao } = lease;
   const db = getServerSupabase();
-  const { data: execucao, error: erroExecucao } = await db.from('medico_automacao_execucoes').insert({ user_id: userId, origem, status: 'executando' }).select('id').single();
+  const { data: execucao, error: erroExecucao } = await db.from('medico_automacao_execucoes').insert({ user_id: userId, origem, status: 'executando', geracao }).select('id').single();
   if (erroExecucao || !execucao) {
     await db.from('medico_automacao_config').update({ lock_token: null, lock_expira_em: null }).eq('user_id', userId).eq('lock_token', token);
     throw new Error(`[medico/automacao] registro falhou: ${erroExecucao?.message}`);
@@ -111,7 +112,7 @@ export async function executarAutomacao(userId: string, origem: 'manual' | 'agen
     const agora = new Date().toISOString();
     // O id é gerado pelo banco. Mandar a chave "id" vazia (mesmo undefined) faz o
     // PostgREST inserir null e o banco recusar a linha: era o erro que aparecia na tela.
-    const linhas = atividades.map(({ automacao, descricao, resultado, status }) => ({ automacao, descricao, resultado, status, execucao_id: execucao.id, user_id: userId, created_at: agora }));
+    const linhas = atividades.map(({ automacao, descricao, resultado, status }) => ({ automacao, descricao, resultado, status, execucao_id: execucao.id, user_id: userId, geracao, created_at: agora }));
     if (linhas.length > 0) {
       const { error: erroAtividades } = await db.from('medico_automacao_atividades').insert(linhas, { defaultToNull: false });
       if (erroAtividades) throw new Error(`[medico/automacao] atividades falharam: ${erroAtividades.message}`);
@@ -129,7 +130,7 @@ export async function executarAutomacao(userId: string, origem: 'manual' | 'agen
     const agora = new Date().toISOString();
     const mensagem = erroSeguro(erro);
     await Promise.all([
-      db.from('medico_automacao_atividades').insert({ execucao_id: execucao.id, user_id: userId, automacao: 'Verificação geral', descricao: 'A execução não foi concluída.', resultado: mensagem, status: 'erro', created_at: agora }),
+      db.from('medico_automacao_atividades').insert({ execucao_id: execucao.id, user_id: userId, geracao, automacao: 'Verificação geral', descricao: 'A execução não foi concluída.', resultado: mensagem, status: 'erro', created_at: agora }),
       db.from('medico_automacao_execucoes').update({ status: 'erro', finalizada_em: agora, erro: mensagem }).eq('id', execucao.id).eq('user_id', userId),
       db.from('medico_automacao_config').update({ ultima_execucao_em: agora, proxima_execucao_em: isoDepois(INTERVALO_MS), ultimo_resultado: 'erro', ultimo_erro: mensagem, lock_token: null, lock_expira_em: null, updated_at: agora }).eq('user_id', userId).eq('lock_token', token),
     ]);
@@ -141,6 +142,7 @@ export async function executarAutomacoesAgendadas(): Promise<{ verificadas: numb
   // O mesmo cron já usado pela Área Médica aplica a retenção de 30 dias dos
   // backups privados, sem criar uma segunda dependência de infraestrutura.
   await limparBackupsExpirados().catch((error) => console.error('[medico/backup-retention]', error instanceof Error ? error.message : error));
+  await retomarReinicializacoesPendentes().catch((error) => console.error('[medico/reset-recovery]', error instanceof Error ? error.message : error));
   if (!agendadorDaAutomacaoDisponivel()) return { verificadas: 0, executadas: 0, falhas: 0 };
   const agora = new Date().toISOString();
   const { data, error } = await getServerSupabase().from('medico_automacao_config').select('user_id').eq('estado', 'ativa').lte('proxima_execucao_em', agora).limit(100);

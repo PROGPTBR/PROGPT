@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { Readable } from 'node:stream';
 
 import { medicoOuErro } from '@/lib/medico/acesso-servidor';
 import { criarPacoteDeDados } from '@/lib/medico/dados';
@@ -10,12 +11,11 @@ export async function GET() {
   const user = await medicoOuErro();
   if (user instanceof NextResponse) return user;
   try {
-    const { arquivo } = await criarPacoteDeDados(user.id);
+    const arquivo = criarPacoteDeDados(user.id);
     const data = new Date().toISOString().slice(0, 10);
-    const corpo = arquivo.buffer.slice(
-      arquivo.byteOffset,
-      arquivo.byteOffset + arquivo.byteLength,
-    ) as ArrayBuffer;
+    const corpo = Readable.toWeb(arquivo, {
+      strategy: { highWaterMark: 64 * 1024, size: (chunk: Uint8Array) => chunk.byteLength },
+    }) as ReadableStream<Uint8Array>;
     return new NextResponse(corpo, {
       headers: {
         'Content-Type': 'application/zip',
@@ -30,7 +30,10 @@ export async function GET() {
       error instanceof Error ? error.message : 'erro_desconhecido',
     );
     return NextResponse.json(
-      { error: 'export_failed', message: 'Não foi possível preparar a exportação agora.' },
+      {
+        error: 'export_failed',
+        message: 'Não foi possível preparar a exportação agora.',
+      },
       { status: 500 },
     );
   }

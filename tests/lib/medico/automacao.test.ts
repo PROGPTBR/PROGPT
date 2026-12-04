@@ -33,7 +33,7 @@ function transporte(falharAtividades = false) {
     const url = new URL(String(input));
     const prefer = new Headers(init?.headers).get('Prefer');
     if (url.pathname.endsWith('/medico_automacao_config') && prefer?.includes('return=representation')) {
-      return Response.json([{ user_id: medico }]);
+      return Response.json([{ user_id: medico, geracao: 7 }]);
     }
     if (url.pathname.endsWith('/medico_automacao_execucoes') && init?.method === 'POST') {
       return Response.json({ id: execucao });
@@ -57,7 +57,7 @@ describe('persistência das atividades da automação', () => {
     expect(linhas.length).toBeGreaterThan(1);
     for (const linha of linhas) {
       expect(linha).not.toHaveProperty('id');
-      expect(linha).toMatchObject({ user_id: medico, execucao_id: execucao });
+      expect(linha).toMatchObject({ user_id: medico, execucao_id: execucao, geracao: 7 });
     }
   });
 
@@ -67,7 +67,12 @@ describe('persistência das atividades da automação', () => {
     const inserts = request.mock.calls.filter(([url]) => String(url).includes('/medico_automacao_atividades'));
     expect(inserts).toHaveLength(2);
     const falha = JSON.parse(String(inserts[1]?.[1]?.body));
-    expect(falha).toMatchObject({ user_id: medico, execucao_id: execucao, status: 'erro' });
+    expect(falha).toMatchObject({
+      user_id: medico,
+      execucao_id: execucao,
+      status: 'erro',
+      geracao: 7,
+    });
     expect(falha).not.toHaveProperty('id');
   });
 });

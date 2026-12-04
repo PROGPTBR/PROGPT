@@ -71,11 +71,17 @@ export async function linkDoDocumento(userId: string, id: string): Promise<strin
 
 export async function apagarDocumento(userId: string, id: string): Promise<boolean> {
   const db = getServerSupabase();
-  const { data } = await db.from('medico_documentos').select('caminho').eq('user_id', userId).eq('id', id).maybeSingle();
-  if (!data) return false;
-  await db.storage.from(BUCKET).remove([data.caminho as string]);
-  const { error } = await db.from('medico_documentos').delete().eq('user_id', userId).eq('id', id);
-  return !error;
+  // O trigger pode bloquear o DELETE durante o snapshot. Só toque no objeto
+  // depois de o banco confirmar que a linha do médico foi removida.
+  const { data, error } = await db.from('medico_documentos').delete()
+    .eq('user_id', userId).eq('id', id).select('caminho').maybeSingle();
+  if (error || !data) return false;
+  const caminho = data.caminho as string;
+  if (caminho.startsWith(`${userId}/`)) {
+    const referencia = await db.from('medico_documentos').select('id').eq('caminho', caminho).limit(1);
+    if (!referencia.error && !referencia.data.length) await db.storage.from(BUCKET).remove([caminho]);
+  }
+  return true;
 }
 
 /** A nota mais recente guardada num recebimento, para ir anexada no envio automático. */
