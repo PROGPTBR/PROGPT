@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import { inflateRawSync } from 'node:zlib';
+import { readXlsxXml } from '@/lib/chat-attachments/xlsx-xml';
 import { classificarDocumento, dataDocumento, normalizarDocumento, pacienteValido, procedimentoValido, valorDocumento, type LeituraDocumento, type LinhaDocumento, type TipoEntrada } from './documento-leitura';
 
 type Celula = string | number | Date | null;
@@ -23,6 +24,10 @@ type Campo = keyof typeof CAMPOS;
 
 const str = (c: Celula | undefined): string => c instanceof Date ? c.toISOString().slice(0, 10) : String(c ?? '').trim();
 const chave = (c: Celula | undefined) => normalizarDocumento(str(c));
+const TOTALIZADOR = /^(sub ?total|soma|total(?: (?:geral|previsto|autorizado|pago|recebido|bruto|liquido|de procedimentos|a pagar|a receber))?)$/;
+const RODAPE = /^(simulacao|observacoes?|legenda|fonte|emitido em|gerado em)( |$)/;
+const MAX_LINHAS = 5000;
+const MAX_COLUNAS = 128;
 
 function cabecalho(row: Celula[]): Partial<Record<Campo, number>> {
   const mapa: Partial<Record<Campo, number>> = {};
@@ -73,7 +78,9 @@ export function lerAbas(abas: Aba[], date1904 = false): LeituraDocumento {
       const paciente = str(get('paciente'));
       const registro = str(get('registro'));
       const procedimento = str(get('procedimento'));
-      if (row.some((v) => /^(sub ?total|total( geral)?|soma)$/.test(chave(v))) && !pacienteValido(paciente)) continue;
+      const semPacienteOuData = !pacienteValido(paciente) && !str(get('data'));
+      if (semPacienteOuData && row.some((v) => TOTALIZADOR.test(chave(v)))) continue;
+      if (semPacienteOuData && !procedimento && RODAPE.test(chave(row.find((v) => str(v))))) continue;
       if (!paciente && !registro && !procedimento && !str(get('data'))) continue;
       if (/\b(cancelad[oa]|agendad[oa]|planejad[oa]|nao realizad[oa])\b/.test(chave(get('situacao')))) continue;
       const money = (campo: Campo) => {
@@ -121,22 +128,30 @@ function celula(value: ExcelJS.CellValue): Celula {
 export async function lerDocumentoXlsx(buf: Buffer): Promise<LeituraDocumento> {
   limitarExpansaoXlsx(buf);
   const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(Uint8Array.from(buf).buffer, {
-    ignoreNodes: ['drawing', 'legacyDrawing', 'picture'],
-  });
+  const peloXml = async () => {
+    const { sheets, date1904 } = await readXlsxXml(buf, { columns: MAX_COLUNAS, rows: MAX_LINHAS, strict: true });
+    return lerAbas(sheets.map((sheet) => ({ nome: sheet.name, linhas: sheet.rows })), date1904);
+  };
+  try {
+    await workbook.xlsx.load(Uint8Array.from(buf).buffer, {
+      ignoreNodes: ['drawing', 'legacyDrawing', 'picture'],
+    });
+  } catch {
+    return peloXml();
+  }
   const abas: Aba[] = [];
   let linhasLidas = 0;
   for (const sheet of workbook.worksheets) {
     if (sheet.state !== 'visible') continue;
     const linhas: Celula[][] = [];
     sheet.eachRow((row) => {
-      if (++linhasLidas > 5000 || row.cellCount > 128) throw new Error('A planilha excede o limite de leitura automática.');
+      if (++linhasLidas > MAX_LINHAS || row.cellCount > MAX_COLUNAS) throw new Error('A planilha excede o limite de leitura automática.');
       const cells = Array.from({ length: row.cellCount }, (_, i) => celula(row.getCell(i + 1).value));
       if (cells.some((c) => str(c))) linhas.push(cells);
     });
     if (linhas.length) abas.push({ nome: sheet.name, linhas });
   }
-  return lerAbas(abas, workbook.properties.date1904);
+  return abas.length ? lerAbas(abas, workbook.properties.date1904) : peloXml();
 }
 
 /** O tamanho do download não limita o XLSX descomprimido. A checagem do ZIP

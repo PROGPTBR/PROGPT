@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { createClient } from '@supabase/supabase-js';
 import JSZip from 'jszip';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,6 +11,7 @@ import {
 } from '@/lib/medico/dados';
 import { BACKUPS_BUCKET, LIMITE_PARTE } from '@/lib/medico/backup-segmentado';
 import { retomarOriginalRecebido, limparOriginaisInterrompidos } from '@/lib/medico/documentos';
+import { processarDocumentosRecebidos } from '@/lib/medico/processar-documentos';
 
 const estado = vi.hoisted(() => ({
   chave: process.env.MEDICO_TEST_LOCAL_SERVICE_ROLE,
@@ -120,6 +122,62 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
     }));
     return { id, lease };
   }
+
+  it('reprocessa o XLSX de produção já arquivado no Storage, sem baixar de novo do Resend', async () => {
+    const userId = await novoMedico();
+    const { id } = await entradaDoTeste(userId);
+    const hospitalId = randomUUID();
+    const bytes = await readFile('tests/fixtures/medico/01_planilha_cirurgias_teste.xlsx');
+    const anexo = { id: 'anexo-xlsx-teste', filename: '01_planilha_cirurgias_teste.xlsx', content_type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+    semErro(await db.from('medico_hospitais').insert({ id: hospitalId, user_id: userId, nome: 'Hospital Itaipu', email: 'teste@hospital.example.test' }));
+    semErro(await db.from('medico_config').insert({ user_id: userId, documentos_auto: true }));
+    semErro(await db.from('medico_automacao_config').insert({ user_id: userId, estado: 'ativa' }));
+    const reagendar = () => db.from('medico_entradas').update({ processar_em: new Date(0).toISOString() }).eq('id', id);
+    const realFetch = globalThis.fetch;
+    let consultasExternas = 0;
+    let offline = false;
+    try {
+      vi.stubEnv('RESEND_API_KEY', 'somente-teste');
+      vi.stubEnv('AREA_MEDICA_DOCUMENTOS_AUTO', 'false');
+      vi.stubEnv('AREA_MEDICA_DOCUMENTOS_PILOTOS', userId);
+      vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        if (url.origin === 'http://127.0.0.1:54321') return realFetch(input, init);
+        consultasExternas++;
+        if (offline) throw new Error('O reprocessamento deveria usar só o Storage local.');
+        if (url.hostname === 'anexos.example.test') return Promise.resolve(new Response(Uint8Array.from(bytes)));
+        if (url.hostname !== 'api.resend.com') throw new Error('Host inesperado no teste.');
+        if (url.pathname.endsWith('/attachments')) return Promise.resolve(Response.json({ data: [anexo] }));
+        return Promise.resolve(Response.json({ ...anexo, download_url: 'https://anexos.example.test/original' }));
+      });
+      semErro(await reagendar());
+      await processarDocumentosRecebidos();
+      const docs = ok(await db.from('medico_documentos').select('caminho').eq('user_id', userId));
+      expect(docs).toHaveLength(1);
+      const original = ok(await db.storage.from('medico-documentos').download(docs[0]!.caminho));
+      expect(Buffer.from(await original.arrayBuffer())).toEqual(bytes);
+      expect(consultasExternas).toBe(3);
+      expect(ok(await db.from('medico_cirurgias').select('id').eq('user_id', userId))).toHaveLength(0);
+
+      offline = true;
+      vi.stubEnv('AREA_MEDICA_DOCUMENTOS_AUTO', 'true');
+      semErro(await reagendar());
+      await processarDocumentosRecebidos();
+      const cirurgias = ok(await db.from('medico_cirurgias').select('registro, valor, hospital_id, competencia')
+        .eq('user_id', userId).order('registro'));
+      expect(cirurgias.map((c) => [c.registro, Number(c.valor)])).toEqual([
+        ['TESTE-001', 2500], ['TESTE-002', 2000], ['TESTE-003', 2500], ['TESTE-004', 1800], ['TESTE-005', 1200],
+      ]);
+      expect(cirurgias.every((c) => c.hospital_id === hospitalId && c.competencia === '11/2026')).toBe(true);
+      expect(consultasExternas).toBe(3);
+      expect(ok(await db.from('medico_entradas').select('tratado_em').eq('id', id).single()).tratado_em).toEqual(expect.any(String));
+      await processarDocumentosRecebidos();
+      expect(ok(await db.from('medico_cirurgias').select('id').eq('user_id', userId))).toHaveLength(5);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  }, 30_000);
 
   it('recupera um upload interrompido com o mesmo conteúdo antes de registrar o original', async () => {
     const userId = await novoMedico();

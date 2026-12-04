@@ -1,5 +1,7 @@
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { parseXlsxDireto, parseXlsxToMarkdown } from '@/lib/chat-attachments/xlsx';
 import { classificarDocumento, dataDocumento, valorDocumento } from '@/lib/medico/documento-leitura';
@@ -8,6 +10,58 @@ import { DemonstrativoSchema } from '@/lib/medico/types';
 import { linhaDemonstrativoComEvidencia } from '@/lib/medico/extrair';
 
 describe('leitura de documentos médicos', () => {
+  it('extrai exatamente os cinco procedimentos do original reproduzido em produção', async () => {
+    const bytes = await readFile('tests/fixtures/medico/01_planilha_cirurgias_teste.xlsx');
+    expect(bytes.length).toBe(4367);
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe('74b273b2e48996bb257ea1332be663e990b0a111717a15b7724ca2369a6db0dc');
+    const leitura = await lerDocumentoXlsx(bytes);
+    expect(leitura).toMatchObject({ tipo: 'cirurgias', motivo: null });
+    expect(leitura.linhas.map((l) => [l.registro, l.paciente, l.data, l.procedimento, l.previsto])).toEqual([
+      ['TESTE-001', 'Paciente Teste 01', '2026-11-03', 'Artroscopia de joelho', 2500],
+      ['TESTE-002', 'Paciente Teste 02', '2026-11-06', 'Artroscopia de ombro', 2000],
+      ['TESTE-003', 'Paciente Teste 03', '2026-11-12', 'Reconstrução ligamentar', 2500],
+      ['TESTE-004', 'Paciente Teste 04', '2026-11-19', 'Osteossíntese de rádio', 1800],
+      ['TESTE-005', 'Paciente Teste 05', '2026-11-25', 'Retirada de material de síntese', 1200],
+    ]);
+    expect(leitura.linhas.reduce((total, linha) => total + linha.previsto!, 0)).toBe(10_000);
+    expect(leitura.linhas.every((l) => l.hospital === 'Hospital Itaipu' && l.competencia === '11/2026')).toBe(true);
+    const markdown = await parseXlsxToMarkdown(bytes);
+    expect(markdown).toContain('| TOTAL PREVISTO |');
+    expect(markdown).toContain('SIMULAÇÃO');
+    expect(lerDocumentoTabular(markdown)).toEqual(leitura);
+  });
+
+  it('segue a ordem e a visibilidade das abas mesmo quando os caminhos são personalizados', async () => {
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet('Primeira & visível').addRow(['Texto', 'Valor']);
+    wb.addWorksheet('Oculta', { state: 'veryHidden' }).addRow(['Não exportar', 10]);
+    wb.addWorksheet('Segunda visível').addRow(['Outro', 200]);
+    const zip = await JSZip.loadAsync(Buffer.from(await wb.xlsx.writeBuffer()));
+    const relPath = 'xl/_rels/workbook.xml.rels';
+    const rel = (await zip.file(relPath)!.async('string'))
+      .replace('Target="worksheets/sheet1.xml"', 'Target="/xl/custom/z.xml"')
+      .replace('Target="worksheets/sheet3.xml"', 'Target="custom/a.xml"');
+    zip.file(relPath, rel);
+    zip.file('xl/custom/z.xml', await zip.file('xl/worksheets/sheet1.xml')!.async('string'));
+    zip.file('xl/custom/a.xml', await zip.file('xl/worksheets/sheet3.xml')!.async('string'));
+    zip.remove('xl/worksheets/sheet1.xml');
+    zip.remove('xl/worksheets/sheet3.xml');
+    const text = await parseXlsxDireto(await zip.generateAsync({ type: 'nodebuffer' }));
+    expect(text).toMatch(/# Primeira & visível[\s\S]*# Segunda visível/);
+    expect(text).toContain('| Outro | 200 |');
+    expect(text).not.toContain('Não exportar');
+  });
+
+  it('deixa incompleto para conferência um identificador sozinho após a totalização', async () => {
+    const wb = new ExcelJS.Workbook();
+    const a = wb.addWorksheet('Cirurgias realizadas');
+    a.addRows([['Guia', 'Paciente', 'Data', 'Procedimento', 'Valor previsto'],
+      ['G-10', 'Pessoa Exemplo', '03/11/2026', 'Ato A', 100], ['TOTAL PREVISTO', '', '', '', 100], ['G-11']]);
+    const leitura = await lerDocumentoXlsx(Buffer.from(await wb.xlsx.writeBuffer()));
+    expect(leitura.linhas.map((l) => l.registro)).toEqual(['G-10', 'G-11']);
+    expect(leitura.motivo).toContain('linhas sem dados');
+  });
+
   it('lê XLSX binário com capa, abas múltiplas, cabeçalhos alternativos e datas nativas', async () => {
     const wb = new ExcelJS.Workbook();
     wb.addWorksheet('Capa').addRow(['Relatório mensal']);

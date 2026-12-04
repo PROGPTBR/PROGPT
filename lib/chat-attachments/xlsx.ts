@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import JSZip from 'jszip';
+import { readXlsxXml } from './xlsx-xml';
 
 // Generic XLSX → Markdown converter for chat attachments.
 //
@@ -122,92 +122,16 @@ function escapeCell(s: string): string {
   return s.replace(/\r?\n/g, ' ').replace(/\|/g, '\\|').trim();
 }
 
-const desescapar = (t: string) =>
-  t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&amp;/g, '&');
-
-const textoDe = (xml: string) => desescapar([...xml.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((m) => m[1]).join(''));
-
-function colunaDe(ref: string): number {
-  let n = 0;
-  for (const ch of ref) n = n * 26 + (ch.charCodeAt(0) - 64);
-  return n - 1;
-}
-
-const FORMATOS_DATA_EXCEL = new Set([14, 15, 16, 17, 22, 27, 28, 29, 30, 31, 34, 35, 36, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
-function estilosDeData(xml: string): Set<number> {
-  const formatos = new Set(FORMATOS_DATA_EXCEL);
-  for (const m of xml.matchAll(/<numFmt\b([^>]+)>/g)) {
-    const atributos = m[1]!;
-    const id = /\bnumFmtId="(\d+)"/.exec(atributos)?.[1];
-    const formato = desescapar(/\bformatCode="([^"]*)"/.exec(atributos)?.[1] ?? '');
-    // Retira texto literal, cores, condições e caracteres escapados.
-    const limpo = formato.replace(/"[^"]*"|\[[^\]]*\]|[\\_*]./g, '');
-    if (id && /[yd]/i.test(limpo)) formatos.add(Number(id));
-  }
-  const cellXfs = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(xml)?.[1] ?? '';
-  const indices = new Set<number>();
-  for (const [indice, m] of [...cellXfs.matchAll(/<xf\b([^>]+)>/g)].entries()) {
-    const id = /\bnumFmtId="(\d+)"/.exec(m[1]!)?.[1];
-    if (id && formatos.has(Number(id))) indices.add(indice);
-  }
-  return indices;
-}
-
-function dataSerialExcel(valor: string, calendario1904: boolean): string {
-  if (!/^\d+(?:\.\d+)?$/.test(valor)) return valor;
-  const dias = Math.floor(Number(valor));
-  if (dias < (calendario1904 ? 0 : 1) || dias > 2_950_000 || (!calendario1904 && dias === 60)) return valor;
-  const epoca = calendario1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, dias < 60 ? 31 : 30);
-  return new Date(epoca + dias * 86_400_000).toISOString().slice(0, 10);
-}
-
-/**
- * Leitor mínimo de .xlsx (zip + XML), usado quando o ExcelJS não abre o
- * arquivo. Lê texto e número das células; data vem como o número de série do
- * Excel convertido para AAAA-MM-DD quando a célula tem cara de data.
- */
+/** Alternate reader for valid ZIP packages ExcelJS cannot decode. */
 export async function parseXlsxDireto(buf: Buffer, maxRows: number = MAX_ROWS_PER_SHEET): Promise<string> {
-  const zip = await JSZip.loadAsync(buf);
-  const ler = async (nome: string) => (await zip.file(nome)?.async('string')) ?? '';
-
-  const compartilhadas = [...(await ler('xl/sharedStrings.xml')).matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map((m) => textoDe(m[1]!));
-  const workbook = await ler('xl/workbook.xml');
-  const nomes = [...workbook.matchAll(/<sheet [^>]*name="([^"]+)"/g)].map((m) => desescapar(m[1]!));
-  const calendario1904 = /<workbookPr\b[^>]*\bdate1904="(?:1|true)"/.test(workbook);
-  const datas = estilosDeData(await ler('xl/styles.xml'));
-  const arquivos = Object.keys(zip.files)
-    .filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n))
-    .sort((a, b) => Number(a.match(/\d+/)![0]) - Number(b.match(/\d+/)![0]));
-
-  const secoes: string[] = [];
-  for (const [i, arquivo] of arquivos.entries()) {
-    const xml = await ler(arquivo);
-    const linhas: string[][] = [];
-    for (const linha of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
-      const celulas: string[] = [];
-      for (const c of linha[1]!.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-        const ref = /\br="([A-Z]+)\d+"/.exec(c[1]!)?.[1];
-        if (!ref || colunaDe(ref) >= MAX_COLS_PER_SHEET) continue;
-        const dentro = c[2] ?? '';
-        const tipo = /\bt="(\w+)"/.exec(c[1]!)?.[1];
-        const v = /<v>([\s\S]*?)<\/v>/.exec(dentro)?.[1];
-        let valor = tipo === 's' && v != null ? (compartilhadas[Number(v)] ?? '') : v != null ? desescapar(v) : textoDe(dentro);
-        const estilo = Number(/\bs="(\d+)"/.exec(c[1]!)?.[1] ?? 0);
-        if ((!tipo || tipo === 'n') && datas.has(estilo)) valor = dataSerialExcel(valor, calendario1904);
-        if (tipo === 'd' && /^\d{4}-\d{2}-\d{2}T/.test(valor)) valor = valor.slice(0, 10);
-        celulas[colunaDe(ref)] = valor;
-      }
-      const cheia = Array.from(celulas, (x) => x ?? '');
-      if (cheia.some((x) => x.trim())) linhas.push(cheia);
-    }
-    if (linhas.length === 0) continue;
-
-    const largura = Math.min(Math.max(...linhas.map((l) => l.length)), MAX_COLS_PER_SHEET);
-    const fmt = (l: string[]) => `| ${Array.from({ length: largura }, (_, k) => escapeCell(l[k] ?? '') || ' ').join(' | ')} |`;
-    const corpo = linhas.slice(1, maxRows + 1);
-    const out = [`# ${nomes[i] ?? `Planilha ${i + 1}`}`, fmt(linhas[0]!), `| ${Array.from({ length: largura }, () => '---').join(' | ')} |`, ...corpo.map(fmt)];
-    if (linhas.length - 1 > maxRows) out.push('', `_… ${linhas.length - 1 - maxRows} linha(s) adicional(is) omitida(s)_`);
-    secoes.push(out.join('\n'));
-  }
-  return secoes.length > 0 ? secoes.join('\n\n') : '_(planilha vazia ou sem células legíveis)_';
+  const { sheets } = await readXlsxXml(buf, { columns: MAX_COLS_PER_SHEET, rows: maxRows + 1 });
+  const sections = sheets.filter((sheet) => sheet.rows.length).map(({ name, rows, omitted }) => {
+    const width = Math.max(...rows.map((row) => row.length));
+    const format = (row: (string | number | null)[]) =>
+      `| ${Array.from({ length: width }, (_, i) => escapeCell(String(row[i] ?? '')) || ' ').join(' | ')} |`;
+    const out = [`# ${name}`, format(rows[0]!), `| ${Array.from({ length: width }, () => '---').join(' | ')} |`, ...rows.slice(1).map(format)];
+    if (omitted) out.push('', `_… ${omitted} linha(s) adicional(is) omitida(s)_`);
+    return out.join('\n');
+  });
+  return sections.join('\n\n') || '_(planilha vazia ou sem células legíveis)_';
 }
