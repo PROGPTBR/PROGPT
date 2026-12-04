@@ -32,12 +32,12 @@ import type {
 
 const HOSPITAL = 'id, nome, email, prazo_pagamento_dias, demonstrativo_meses, demonstrativo_dia, regua, exemplo';
 const CIRURGIA =
-  'id, hospital_id, data, paciente, procedimento, convenio, valor, origem, demonstrativo_id, cobrada_em, funcao, registro, atendimento, carteirinha, senha, tuss, hora, confirmar, cobrancas, observacao, exemplo';
+  'id, hospital_id, data, competencia, paciente, procedimento, convenio, valor, origem, demonstrativo_id, cobrada_em, funcao, registro, atendimento, carteirinha, senha, tuss, hora, confirmar, cobrancas, observacao, exemplo';
 const DEMONSTRATIVO =
   'id, hospital_id, referencia, recebido_em, valor_total, itens, nota_pedida_em, nota_numero, nota_emitida_em, nota_liquido, nota_enviada_em, pago_em, valor_pago, exemplo, tipo, pagador_nome, pagador_documento, pagador_contato';
 export const CONFIG =
-  'medico_nome, contador_nome, contador_email, medico_email, whatsapp_numero, chave_pix, avisos_email, avisos_whatsapp, lembretes_agenda, grupo_jid, grupo_nome, empresa_nome, empresa_cnpj, crm, especialidade, contato, banco_nome, secretaria_nome, secretaria_contato, inicio_status, inicio_em';
-const ENTRADA = 'id, canal, remetente, assunto, texto, recebido_em';
+  'medico_nome, contador_nome, contador_email, medico_email, whatsapp_numero, chave_pix, avisos_email, avisos_whatsapp, lembretes_agenda, grupo_jid, grupo_nome, empresa_nome, empresa_cnpj, crm, especialidade, contato, banco_nome, secretaria_nome, secretaria_contato, inicio_status, inicio_em, documentos_auto, encaminhadores_documentos';
+const ENTRADA = 'id, canal, remetente, assunto, texto, recebido_em, leitura, processar_em, anexos_guardados';
 
 const num = (v: unknown): number | null => (v == null ? null : Number(v));
 
@@ -98,7 +98,7 @@ export async function salvarConfig(userId: string, config: Partial<MedicoConfig>
 
 export async function registrarEntrada(
   userId: string,
-  e: { canal: 'whatsapp' | 'email'; origem_id: string; remetente: string; assunto?: string; texto: string; recebido_em?: string; tratado_em?: string },
+  e: { canal: 'whatsapp' | 'email'; origem_id: string; remetente: string; assunto?: string; texto: string; recebido_em?: string; tratado_em?: string; anexos_resend?: import('@/lib/email/inbound').InboundAttachmentMeta[]; processar_em?: string; remetente_verificado?: string | null },
 ): Promise<boolean> {
   const db = getServerSupabase();
   // O trigger classifica atomicamente entradas recebidas durante um reset e
@@ -115,6 +115,8 @@ export async function registrarEntrada(
         texto: e.texto.slice(0, 60_000),
         ...(e.recebido_em ? { recebido_em: e.recebido_em } : {}),
         ...(e.tratado_em ? { tratado_em: e.tratado_em } : {}),
+        ...(e.processar_em ? { processar_em: e.processar_em, anexos_resend: e.anexos_resend ?? [] } : {}),
+        ...(e.remetente_verificado !== undefined ? { remetente_verificado: e.remetente_verificado, autenticacao_consultada: true } : {}),
       },
       { onConflict: 'user_id,canal,origem_id', ignoreDuplicates: true },
     );
@@ -138,38 +140,11 @@ export async function marcarEntradasTratadas(userId: string, ids: string[]): Pro
  * da nota).
  */
 export async function criarDireto(userId: string, input: z.infer<typeof DiretoSchema>): Promise<string> {
-  if (!(await hospitalDoUsuario(userId, input.hospital_id))) throw new RegraMedica('Escolha um hospital cadastrado.');
-  const db = getServerSupabase();
-  const { data: cirurgia, error: erroC } = await db
-    .from('medico_cirurgias')
-    .insert({ user_id: userId, hospital_id: input.hospital_id, data: input.data, paciente: input.paciente, procedimento: input.procedimento, convenio: 'Particular', valor: input.valor, origem: 'manual' })
-    .select('id')
-    .single();
-  if (erroC || !cirurgia) throw new Error(`[medico] gravar cirurgia falhou: ${erroC?.message}`);
-
-  const item: ItemDemonstrativo = { data: input.data, paciente: input.paciente, procedimento: input.procedimento, convenio: 'Particular', valor: input.valor, cirurgia_id: cirurgia.id as string };
-  const { data: novo, error } = await db
-    .from('medico_demonstrativos')
-    .insert({
-      user_id: userId,
-      hospital_id: input.hospital_id,
-      tipo: 'direto',
-      referencia: input.paciente,
-      recebido_em: input.data,
-      valor_total: input.valor,
-      itens: [item],
-      pagador_nome: input.pagador_nome || input.paciente,
-      pagador_documento: input.pagador_documento,
-      pagador_contato: input.pagador_contato,
-    })
-    .select('id')
-    .single();
-  if (error || !novo) {
-    await db.from('medico_cirurgias').delete().eq('user_id', userId).eq('id', cirurgia.id);
-    throw new Error(`[medico] gravar cobrança direta falhou: ${error?.message}`);
-  }
-  await db.from('medico_cirurgias').update({ demonstrativo_id: novo.id }).eq('user_id', userId).eq('id', cirurgia.id);
-  return novo.id as string;
+  const { data, error } = await getServerSupabase().rpc('cadastrar_cobranca_direta_medica', { p_user_id: userId, p_item: input });
+  if (error?.code === 'P0001') throw new RegraMedica('Já existe uma cirurgia semelhante. Confira o registro antes de cadastrar a cobrança.');
+  if (error?.code === '22023') throw new RegraMedica('Confira o hospital e os dados da cirurgia.');
+  if (error || !data) throw new Error(`[medico] gravar cobrança direta falhou: ${error?.message}`);
+  return data as string;
 }
 
 async function hospitalDoUsuario(userId: string, hospitalId: string): Promise<boolean> {
@@ -200,14 +175,10 @@ export async function atualizarHospital(userId: string, id: string, h: Partial<z
 export class RegraMedica extends Error {}
 
 export async function criarCirurgias(userId: string, lista: z.infer<typeof CirurgiaSchema>[]): Promise<Cirurgia[]> {
-  const ids = [...new Set(lista.map((c) => c.hospital_id))];
-  for (const id of ids) {
-    if (!(await hospitalDoUsuario(userId, id))) throw new RegraMedica('Escolha um hospital cadastrado.');
-  }
   const { data, error } = await getServerSupabase()
-    .from('medico_cirurgias')
-    .insert(lista.map((c) => ({ user_id: userId, ...c })))
-    .select(CIRURGIA);
+    .rpc('cadastrar_cirurgias_medicas', { p_user_id: userId, p_linhas: lista });
+  if (error?.code === 'P0001') throw new RegraMedica('Já existe uma cirurgia semelhante. Confira a lista e informe uma guia, horário ou outro identificador se forem atos distintos.');
+  if (error?.code === '22023') throw new RegraMedica('Confira o hospital e os dados de cada cirurgia.');
   if (error) throw new Error(`[medico] gravar cirurgias falhou: ${error.message}`);
   return (data ?? []).map(cirurgiaDe);
 }
@@ -222,78 +193,23 @@ export async function atualizarCirurgia(userId: string, id: string, patch: z.inf
 
 /**
  * Grava o demonstrativo e faz o cruzamento com as cirurgias do médico:
- * cada linha que casa marca a cirurgia como incluída; linha sem cirurgia
- * correspondente vira cirurgia nova (o hospital pagou algo que o médico não
- * tinha anotado), se `criar_faltantes`.
+ * cada linha que casa marca a cirurgia como autorizada para faturamento.
+ * Cirurgias ausentes só são incluídas com `criar_faltantes`.
  */
 export async function criarDemonstrativo(
   userId: string,
   input: z.infer<typeof DemonstrativoSchema>,
 ): Promise<{ id: string; casadas: number; criadas: number; cobradas_pagas: number; cobradas_pendentes: number }> {
-  if (!(await hospitalDoUsuario(userId, input.hospital_id))) throw new RegraMedica('Escolha um hospital cadastrado.');
   const db = getServerSupabase();
-
-  const { data: abertas, error: erroAbertas } = await db
-    .from('medico_cirurgias')
-    .select(CIRURGIA)
-    .eq('user_id', userId)
-    .eq('hospital_id', input.hospital_id)
-    .is('demonstrativo_id', null);
-  if (erroAbertas) throw new Error(`[medico] leitura falhou: ${erroAbertas.message}`);
-
-  const emAberto = (abertas ?? []).map(cirurgiaDe);
-  const itens = casarItens(input.itens, emAberto, input.hospital_id);
-
-  const { data: novo, error } = await db
-    .from('medico_demonstrativos')
-    .insert({
-      user_id: userId,
-      hospital_id: input.hospital_id,
-      referencia: input.referencia,
-      recebido_em: input.recebido_em,
-      valor_total: input.valor_total ?? totalDosItens(input.itens),
-      itens,
-    })
-    .select('id')
-    .single();
+  const { data: novo, error } = await db.rpc('confirmar_demonstrativo_medico', {
+    p_user_id: userId, p_hospital_id: input.hospital_id, p_entrada_id: input.entrada_id ?? null,
+    p_referencia: input.referencia, p_recebido_em: input.recebido_em,
+    p_total: input.valor_total ?? totalDosItens(input.itens), p_itens: input.itens, p_criar_faltantes: input.criar_faltantes,
+  });
+  if (error?.code === 'P0001') throw new RegraMedica('Há procedimentos ambíguos ou já conciliados. Confira a guia, os dados da cirurgia e o histórico.');
+  if (error?.code === '22023') throw new RegraMedica('Confira os valores individuais e o total autorizado do demonstrativo.');
   if (error || !novo) throw new Error(`[medico] gravar demonstrativo falhou: ${error?.message}`);
-  const id = novo.id as string;
-
-  const casadas = itens.filter((i) => i.cirurgia_id).map((i) => i.cirurgia_id!) as string[];
-  if (casadas.length > 0) {
-    await db.from('medico_cirurgias').update({ demonstrativo_id: id }).eq('user_id', userId).in('id', casadas);
-  }
-
-  let criadas = 0;
-  const faltantes = itens.map((item, i) => ({ item, i })).filter(({ item }) => !item.cirurgia_id && item.data);
-  if (input.criar_faltantes && faltantes.length > 0) {
-    const { data: novas } = await db
-      .from('medico_cirurgias')
-      .insert(
-        faltantes.map(({ item }) => ({
-          user_id: userId,
-          hospital_id: input.hospital_id,
-          data: item.data,
-          paciente: item.paciente,
-          procedimento: item.procedimento,
-          convenio: item.convenio,
-          valor: item.valor,
-          origem: 'demonstrativo',
-          demonstrativo_id: id,
-        })),
-      )
-      .select('id');
-    if (novas && novas.length === faltantes.length) {
-      faltantes.forEach(({ i }, k) => (itens[i]!.cirurgia_id = novas[k]!.id as string));
-      await db.from('medico_demonstrativos').update({ itens }).eq('user_id', userId).eq('id', id);
-      criadas = novas.length;
-    }
-  }
-
-  // O hospital não responde às cobranças: é aqui que o médico fica sabendo o que entrou.
-  const jaCobradas = emAberto.filter((c) => c.cobrancas.length > 0);
-  const cobradas_pagas = jaCobradas.filter((c) => casadas.includes(c.id)).length;
-  return { id, casadas: casadas.length, criadas, cobradas_pagas, cobradas_pendentes: jaCobradas.length - cobradas_pagas };
+  return novo as Awaited<ReturnType<typeof criarDemonstrativo>>;
 }
 
 export async function atualizarDemonstrativo(

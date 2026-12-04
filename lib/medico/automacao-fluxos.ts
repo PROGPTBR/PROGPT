@@ -198,7 +198,7 @@ export function verificarFluxos(estado: EstadoBase, hoje: string): AutomationAct
 
   const emails = estado.entradas.filter((e) => e.canal === 'email').length;
   incluir('emails_hospitais', 'Caixa de entrada verificada.', emails ? `${emails} e-mail(s) esperando a sua conferência em Demonstrativos.` : 'Nenhum e-mail novo.', emails > 0);
-  incluir('anexos_demonstrativos', 'Anexos dos e-mails lidos.', emails ? `${emails} demonstrativo(s) pronto(s) para conferir.` : 'Nada novo para ler.', emails > 0);
+  incluir('anexos_demonstrativos', 'Fila de documentos verificada.', emails ? `${emails} e-mail(s) em processamento ou aguardando conferência.` : 'Nenhum documento pendente.', emails > 0);
 
   const pagamentos = pendencias(estado.cirurgias, estado.hospitais, hoje, estado.demonstrativos).filter((p) => p.atrasada).length;
   incluir('pagamentos_pendentes', 'Cirurgias e demonstrativos conferidos.', `${pagamentos} pagamento(s) pendente(s) encontrado(s).`, pagamentos > 0);

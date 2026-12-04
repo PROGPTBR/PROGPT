@@ -143,7 +143,11 @@ export async function executarAutomacoesAgendadas(): Promise<{ verificadas: numb
   // backups privados, sem criar uma segunda dependência de infraestrutura.
   await limparBackupsExpirados().catch((error) => console.error('[medico/backup-retention]', error instanceof Error ? error.message : error));
   await retomarReinicializacoesPendentes().catch((error) => console.error('[medico/reset-recovery]', error instanceof Error ? error.message : error));
+  const { limparOriginaisInterrompidos } = await import('./documentos');
+  await limparOriginaisInterrompidos().catch(() => console.error('[medico/documentos] falha ao limpar uploads interrompidos'));
   if (!agendadorDaAutomacaoDisponivel()) return { verificadas: 0, executadas: 0, falhas: 0 };
+  const { processarDocumentosRecebidos } = await import('./processar-documentos');
+  await processarDocumentosRecebidos().catch(() => console.error('[medico/documentos] falha ao consultar a fila'));
   const agora = new Date().toISOString();
   const { data, error } = await getServerSupabase().from('medico_automacao_config').select('user_id').eq('estado', 'ativa').lte('proxima_execucao_em', agora).limit(100);
   if (error) throw new Error(`[medico/automacao] fila falhou: ${error.message}`);

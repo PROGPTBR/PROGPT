@@ -7,7 +7,8 @@ import { toast } from 'sonner';
 import { CompradorImportDialog } from '@/components/assistants/CompradorImportDialog';
 import { casarItens, ETAPA_LABEL, ETAPA_LABEL_DIRETO, ETAPAS, etapaDe, PROXIMO_PASSO, PROXIMO_PASSO_DIRETO, totalDosItens, type Etapa } from '@/lib/medico/conciliacao';
 import { cobrancaAoPaciente, envioDaNota, pedidoDeNota, pedidoDeNotaDireto } from '@/lib/medico/mensagens';
-import type { Demonstrativo, Entrada } from '@/lib/medico/types';
+import { ItemDemonstrativoSchema, type Demonstrativo, type Entrada } from '@/lib/medico/types';
+import { TIPOS_ENTRADA } from '@/lib/medico/documento-leitura';
 import { hospitalPeloNome } from './Cirurgias';
 import { Anexar, ListaDeDocumentos } from './Documentos';
 import { Botao, brl, CAMPO, CARTAO, chamar, dataBr, Janela, JanelaDeMensagem, lerNumero, ROTULO, Selo, TD, TH, type PropsDaAba, Info } from './ui';
@@ -60,16 +61,42 @@ export function Demonstrativos(props: PropsDaAba & { abrir?: string | null }) {
 
       {emails.map((e) => (
         <div key={e.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-medico/40 bg-medico/5 px-4 py-3 text-sm">
-          <p className="min-w-0">
-            <Mail className="mr-1.5 inline h-4 w-4 text-medico" aria-hidden />
-            <strong>Chegou por e-mail:</strong> {e.assunto || 'sem assunto'}
-            <span className="text-muted-foreground"> · {e.remetente}</span>
-          </p>
+          <div className="min-w-0 space-y-1">
+            <p><Mail className="mr-1.5 inline h-4 w-4 text-medico" aria-hidden />
+              <strong>Chegou por e-mail:</strong> {e.assunto || 'sem assunto'}
+              <span className="text-muted-foreground"> · {e.remetente}</span>
+            </p>
+            {e.processar_em ? <p>Aguardando processamento automático.</p> : e.leitura && (
+              <p><strong>{TIPOS_ENTRADA[e.leitura.tipo]}.</strong> {e.leitura.motivo}
+                {e.leitura.valorDocumento !== undefined && <> Valor indicado no documento: {brl(e.leitura.valorDocumento)}.</>}
+              </p>
+            )}
+            {e.anexos_guardados?.map((a) => (
+              <a key={a.id} className="mr-3 inline-flex gap-1 underline" href={`/api/medico/documentos/${a.id}`} title={TIPOS_ENTRADA[a.tipo]}><Paperclip className="h-4 w-4" aria-hidden />{a.nome}</a>
+            ))}
+            {!!e.leitura?.linhas.length && (
+              <details>
+                <summary className="cursor-pointer">Dados identificados ({e.leitura.linhas.length})</summary>
+                <ul className="space-y-1">
+                  {e.leitura.linhas.map((linha, i) => (
+                    <li key={i} className="text-muted-foreground">
+                      {[linha.registro, linha.hospital, linha.competencia, linha.data && dataBr(linha.data), linha.paciente, linha.procedimento,
+                        linha.previsto !== null && `Previsto: ${brl(linha.previsto)}`,
+                        linha.autorizado !== null && `Autorizado: ${brl(linha.autorizado)}`,
+                        linha.pago !== null && `Pago no documento: ${brl(linha.pago)}`].filter(Boolean).join(' · ')}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
           <div className="flex flex-wrap gap-2">
             <Botao tipo="secundario" onClick={() => void enviar('POST', '/entradas', { ids: [e.id] }, 'E-mail descartado.')}>
               Descartar
             </Botao>
-            <Botao onClick={() => setConferindo(e)}>Conferir demonstrativo</Botao>
+            {!e.processar_em && <Botao tipo="secundario" onClick={() => void enviar('PATCH', '/entradas', { id: e.id }, 'Entrada reagendada.')}>Reprocessar</Botao>}
+            {!e.processar_em && (!e.leitura || ['autorizacao', 'complementar'].includes(e.leitura.tipo)) &&
+              <Botao onClick={() => setConferindo(e)}>Conferir demonstrativo</Botao>}
           </div>
         </div>
       ))}
@@ -312,17 +339,28 @@ function CartaoDoDemonstrativo({ d, estado, hoje, enviar, recarregar }: PropsDaA
   );
 }
 
-type ItemLido = { data: string | null; paciente: string; procedimento: string; convenio: string; valor: number | null };
+type ItemLido = { data: string | null; paciente: string; procedimento: string; convenio: string; valor: number | null; registro?: string };
 
 function NovoDemonstrativo({ estado, hoje, enviar, onFechar, entrada }: PropsDaAba & { onFechar: () => void; entrada?: Entrada }) {
-  const [hospitalId, setHospitalId] = useState(estado.hospitais.length === 1 ? estado.hospitais[0]!.id : '');
+  const [hospitalId, setHospitalId] = useState(() => {
+    const nomes = [...new Set(entrada?.leitura?.linhas.map((l) => l.hospital).filter(Boolean))];
+    return nomes.length === 1 ? hospitalPeloNome(nomes[0]!, estado) : estado.hospitais.length === 1 ? estado.hospitais[0]!.id : '';
+  });
   const [recebido, setRecebido] = useState(hoje);
-  const [referencia, setReferencia] = useState('');
+  const [referencia, setReferencia] = useState(() => {
+    const refs = [...new Set(entrada?.leitura?.linhas.map((l) => l.competencia).filter(Boolean))];
+    return refs.length === 1 ? refs[0]! : '';
+  });
   const [texto, setTexto] = useState(() => (entrada ? `${entrada.assunto}\n\n${entrada.texto}`.trim() : ''));
   const [importar, setImportar] = useState(false);
   const [lendo, setLendo] = useState(false);
   const [salvando, setSalvando] = useState(false);
-  const [itens, setItens] = useState<ItemLido[] | null>(null);
+  const [itens, setItens] = useState<ItemLido[] | null>(() => {
+    const linhas = entrada?.leitura?.linhas;
+    if (!linhas?.length || new Set(linhas.map((l) => l.hospital).filter(Boolean)).size > 1
+      || new Set(linhas.map((l) => l.competencia).filter(Boolean)).size > 1) return null;
+    return linhas.map((l) => ({ ...l, valor: l.autorizado }));
+  });
   const [total, setTotal] = useState<number | null>(null);
 
   async function ler() {
@@ -346,9 +384,10 @@ function NovoDemonstrativo({ estado, hoje, enviar, onFechar, entrada }: PropsDaA
   const idsCasados = new Set(casados.map((i) => i.cirurgia_id).filter(Boolean));
   const ultimaData = itens?.map((i) => i.data).filter(Boolean).sort().at(-1) ?? recebido;
   const deFora = hospitalId ? estado.cirurgias.filter((c) => c.hospital_id === hospitalId && !c.demonstrativo_id && !idsCasados.has(c.id) && c.data <= ultimaData!) : [];
+  const itensValidos = !!itens?.length && itens.every((item) => ItemDemonstrativoSchema.safeParse(item).success);
 
   async function salvar() {
-    if (!itens) return;
+    if (!itensValidos || !hospitalId || !recebido) return;
     setSalvando(true);
     const r = await enviar<{ casadas: number; criadas: number; cobradas_pagas: number; cobradas_pendentes: number }>('POST', '/demonstrativos', {
       hospital_id: hospitalId,
@@ -356,8 +395,8 @@ function NovoDemonstrativo({ estado, hoje, enviar, onFechar, entrada }: PropsDaA
       recebido_em: recebido,
       valor_total: total,
       itens,
+      entrada_id: entrada?.id,
     });
-    if (r && entrada) await enviar('POST', '/entradas', { ids: [entrada.id] });
     setSalvando(false);
     if (!r) return;
     toast.success(`Demonstrativo salvo: ${r.casadas} ${r.casadas === 1 ? 'cirurgia conferida' : 'cirurgias conferidas'}${r.criadas > 0 ? `, ${r.criadas} que você não tinha anotado` : ''}.`);
@@ -422,6 +461,7 @@ function NovoDemonstrativo({ estado, hoje, enviar, onFechar, entrada }: PropsDaA
               </button>
             </div>
             {!hospitalId && <p className="rounded-xl bg-amber-500/10 px-3 py-2 text-amber-900 dark:text-amber-200">Escolha o hospital para conferir com as suas cirurgias.</p>}
+            {!itensValidos && <p role="status" className="text-sm text-muted-foreground">Confira o original. Cada linha precisa de paciente, data, procedimento e valor autorizado.</p>}
             <div className="max-h-72 overflow-auto rounded-xl border border-border">
               <table className="w-full text-sm">
                 <thead className="sticky top-0 bg-muted text-left text-[11px] uppercase tracking-wider text-muted-foreground">
@@ -444,7 +484,7 @@ function NovoDemonstrativo({ estado, hoje, enviar, onFechar, entrada }: PropsDaA
                         {!hospitalId ? null : i.cirurgia_id ? (
                           <Selo cor="verde">Bate com a sua lista</Selo>
                         ) : i.data ? (
-                          <Selo cor="azul">Você não tinha anotado</Selo>
+                          <Selo cor="azul">Sem cirurgia correspondente</Selo>
                         ) : (
                           <Selo cor="amarelo">Sem data, não conferida</Selo>
                         )}
@@ -472,7 +512,7 @@ function NovoDemonstrativo({ estado, hoje, enviar, onFechar, entrada }: PropsDaA
               </div>
             )}
             <div className="flex justify-end">
-              <Botao ocupado={salvando} desabilitado={!hospitalId || !recebido} onClick={salvar}>
+              <Botao ocupado={salvando} desabilitado={!hospitalId || !recebido || !itensValidos} onClick={salvar}>
                 Salvar demonstrativo
               </Botao>
             </div>

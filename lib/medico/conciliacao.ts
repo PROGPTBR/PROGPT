@@ -1,4 +1,5 @@
 import { proximaCobranca, reguaDo, vencimentoDa } from './regua';
+import { normalizarDocumento } from './documento-leitura';
 import type { Cirurgia, Demonstrativo, Hospital, ItemDemonstrativo } from './types';
 
 // Regras da Área Médica (sub-projeto 100). PURO: roda no servidor (ao gravar)
@@ -63,13 +64,17 @@ export function pontosDoPaciente(a: string, b: string): number {
 /** Tolerância de data entre a lista do médico e o demonstrativo (cirurgia que vira a noite, digitação). */
 export const TOLERANCIA_DIAS = 2;
 
-function pontos(item: Pick<ItemDemonstrativo, 'data' | 'paciente'>, c: Cirurgia): number {
+type DadosParaCasar = Pick<ItemDemonstrativo, 'data' | 'paciente'> & Partial<Pick<ItemDemonstrativo, 'registro' | 'procedimento'>>;
+
+function pontos(item: DadosParaCasar, c: Cirurgia): number {
+  if (item.registro && c.registro && item.registro.trim().toLowerCase() !== c.registro.trim().toLowerCase()) return 0;
+  if (item.procedimento && c.procedimento && normalizarDocumento(item.procedimento) !== normalizarDocumento(c.procedimento)) return 0;
   const p = pontosDoPaciente(item.paciente, c.paciente);
   if (p < 2) return 0;
   if (!item.data) return p === 3 ? 3 : 0; // sem data, só nome idêntico
   const d = Math.abs(diasEntre(item.data, c.data));
   if (d > TOLERANCIA_DIAS) return 0;
-  return p * 2 + (d === 0 ? 2 : 1);
+  return p * 2 + (d === 0 ? 2 : 1) + (item.registro && c.registro ? 10 : 0);
 }
 
 /**
@@ -77,7 +82,7 @@ function pontos(item: Pick<ItemDemonstrativo, 'data' | 'paciente'>, c: Cirurgia)
  * cirurgias do mesmo hospital que ainda não estão em outro demonstrativo, e
  * cada cirurgia é usada uma vez (a de maior pontuação fica com a linha).
  */
-export function casarItens<T extends Pick<ItemDemonstrativo, 'data' | 'paciente'>>(
+export function casarItens<T extends DadosParaCasar>(
   itens: T[],
   cirurgias: Cirurgia[],
   hospitalId: string,
@@ -85,10 +90,8 @@ export function casarItens<T extends Pick<ItemDemonstrativo, 'data' | 'paciente'
   const livres = cirurgias.filter((c) => c.hospital_id === hospitalId && !c.demonstrativo_id);
   const pares: { i: number; c: Cirurgia; p: number }[] = [];
   itens.forEach((item, i) => {
-    for (const c of livres) {
-      const p = pontos(item, c);
-      if (p > 0) pares.push({ i, c, p });
-    }
+    const candidatos = livres.map((c) => ({ i, c, p: pontos(item, c) })).filter((par) => par.p > 0).sort((a, b) => b.p - a.p);
+    if (candidatos[0] && candidatos[0].p !== candidatos[1]?.p) pares.push(candidatos[0]);
   });
   pares.sort((a, b) => b.p - a.p);
 

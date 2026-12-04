@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import JSZip from 'jszip';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,6 +9,7 @@ import {
   criarPacoteDeDados,
 } from '@/lib/medico/dados';
 import { BACKUPS_BUCKET, LIMITE_PARTE } from '@/lib/medico/backup-segmentado';
+import { retomarOriginalRecebido, limparOriginaisInterrompidos } from '@/lib/medico/documentos';
 
 const estado = vi.hoisted(() => ({
   chave: process.env.MEDICO_TEST_LOCAL_SERVICE_ROLE,
@@ -110,12 +111,92 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
     estado.falharLimpeza = false;
   });
 
+  async function entradaDoTeste(userId: string, remetente = 'teste@hospital.example.test') {
+    const id = randomUUID();
+    const lease = new Date(Date.now() + 10 * 60_000).toISOString();
+    semErro(await db.from('medico_entradas').insert({
+      id, user_id: userId, canal: 'email', origem_id: randomUUID(), texto: '',
+      processar_em: lease, remetente_verificado: remetente, autenticacao_consultada: true,
+    }));
+    return { id, lease };
+  }
+
+  it('recupera um upload interrompido com o mesmo conteúdo antes de registrar o original', async () => {
+    const userId = await novoMedico();
+    const { id, lease } = await entradaDoTeste(userId);
+    const arquivo = { nome: 'original.xlsx', mime: 'application/octet-stream', buf: Buffer.from('original de teste') };
+    const doc = { id: randomUUID(), nome: arquivo.nome, tipo: 'desconhecido' as const };
+    const sha = createHash('sha256').update(arquivo.buf).digest('hex');
+    const path = ok(await db.rpc('reservar_original_medico', {
+      p_user_id: userId, p_entrada_id: id, p_lease: lease, p_id: doc.id, p_sha256: sha,
+    }));
+    ok(await db.storage.from('medico-documentos').upload(path, arquivo.buf));
+    expect(ok(await db.from('medico_documentos').select('id').eq('id', doc.id))).toHaveLength(0);
+    const novaLease = new Date(Date.parse(lease) + 10_000).toISOString();
+    semErro(await db.from('medico_entradas').update({ processar_em: novaLease }).eq('id', id));
+    await expect(retomarOriginalRecebido(userId, id, novaLease, doc, arquivo.mime)).resolves.toEqual(arquivo);
+    const salvo = ok(await db.from('medico_documentos').select('caminho').eq('id', doc.id).single());
+    expect(salvo.caminho).toBe(path);
+    expect((await db.from('medico_originais_upload').select('estado').eq('caminho', path).single()).data?.estado).toBe('gravado');
+  }, 30_000);
+
+  it('cancela o upload no reset e limpa um objeto que chegou depois da reinicialização', async () => {
+    const userId = await novoMedico();
+    const { id, lease } = await entradaDoTeste(userId);
+    const doc = randomUUID();
+    const bytes = Buffer.from('arquivo sintético anterior à reinicialização');
+    const sha = createHash('sha256').update(bytes).digest('hex');
+    const reserva = { p_user_id: userId, p_entrada_id: id, p_lease: lease, p_id: doc, p_sha256: sha };
+    const path = ok(await db.rpc('reservar_original_medico', reserva));
+    await reiniciarDados(userId, randomUUID());
+    expect((await db.rpc('reservar_original_medico', reserva)).data).toBeNull();
+    ok(await db.storage.from('medico-documentos').upload(path, bytes));
+    const registrar = await db.rpc('registrar_original_medico', {
+      p_user_id: userId, p_entrada_id: id, p_lease: lease, p_anexo: { id: doc, nome: 'original.xlsx' },
+      p_caminho: path, p_tamanho: bytes.length, p_mime: 'application/octet-stream',
+    });
+    semErro(registrar);
+    expect(registrar.data).toBe(false);
+    semErro(await db.from('medico_originais_upload').update({ limpar_em: new Date(0).toISOString() }).eq('caminho', path));
+    await limparOriginaisInterrompidos();
+    expect((await db.storage.from('medico-documentos').download(path)).error).not.toBeNull();
+    const nova = await entradaDoTeste(userId);
+    const reenvio = await db.rpc('reservar_original_medico', {
+      ...reserva, p_entrada_id: nova.id, p_lease: nova.lease, p_id: randomUUID(),
+    });
+    expect(reenvio.error?.message).toBe('original_descartado_em_reset');
+  }, 45_000);
+
+  it('serializa cadastro manual e automático em chamadas PostgREST concorrentes', async () => {
+    const userId = await novoMedico();
+    const hospitalId = randomUUID();
+    semErro(await db.from('medico_hospitais').insert({ id: hospitalId, user_id: userId, nome: 'Itaipu sintético', email: 'teste@hospital.example.test' }));
+    semErro(await db.from('medico_config').insert({ user_id: userId, documentos_auto: true }));
+    semErro(await db.from('medico_automacao_config').insert({ user_id: userId, estado: 'ativa' }));
+    const { id, lease } = await entradaDoTeste(userId);
+    const linha = { hospital_id: hospitalId, paciente: 'Pessoa Exemplo', procedimento: 'Ato de teste', registro: 'GUIA-1', data: '2025-08-02', valor: 900 };
+    const [manual, automatico] = await Promise.all([
+      db.rpc('cadastrar_cirurgias_medicas', { p_user_id: userId, p_linhas: [linha] }),
+      db.rpc('aplicar_documento_medico', {
+        p_user_id: userId, p_entrada_id: id, p_lease: lease, p_leitura: { tipo: 'cirurgias' },
+        p_linhas: [{ ...linha, previsto: linha.valor }],
+      }),
+    ]);
+    semErro(automatico);
+    expect(automatico.data).toBe(true);
+    expect([null, 'cirurgia_em_conferencia']).toContain(manual.error?.message ?? null);
+    expect(ok(await db.from('medico_cirurgias').select('id').eq('user_id', userId))).toHaveLength(1);
+  }, 30_000);
+
   it('exporta e recupera um ZIP íntegro, preserva outro médico e expira todos os objetos', async () => {
     const [medico, outro] = await Promise.all([novoMedico(), novoMedico()]);
     const op = randomUUID();
     const original = Buffer.from('%PDF-1.7 teste');
     const doc = await documento(medico, original);
     const vizinho = await documento(outro, Buffer.from('outro médico'));
+    semErro(await db.from('medico_config').insert({
+      user_id: medico, documentos_auto: true, encaminhadores_documentos: ['medico@gmail.com'], grupo_jid: 'grupo-de-teste',
+    }));
       semErro(
       await db.from('medico_entradas').insert(
         Array.from({ length: 105 }, (_, i) => ({
@@ -143,6 +224,8 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
       contagens: { documentos: 1, entradas: 105 },
     });
     await verificarZip(recuperarPacoteDeDados(medico, op));
+    expect(ok(await db.from('medico_config').select('documentos_auto, encaminhadores_documentos, grupo_jid').eq('user_id', medico).single()))
+      .toEqual({ documentos_auto: true, encaminhadores_documentos: ['medico@gmail.com'], grupo_jid: 'grupo-de-teste' });
     await expect(recuperarPacoteDeDados(outro, op).next()).rejects.toThrow('backup_indisponivel');
     expect(
       ok(await db.storage.from('medico-documentos').download(vizinho.caminho)).size,

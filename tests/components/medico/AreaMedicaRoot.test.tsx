@@ -108,6 +108,28 @@ describe('Área Médica (tela)', () => {
     expect((screen.getByLabelText('Texto do demonstrativo') as HTMLTextAreaElement).value).toContain('linhas...');
   });
 
+  it('bloqueia o salvamento de uma leitura incompleta e mantém o original disponível', () => {
+    const estado = estadoDeExemplo();
+    const hospital = estado.hospitais[0]!;
+    estado.entradas = [{
+      id: 'e4', canal: 'email', remetente: 'teste@exemplo.test', assunto: 'Arquivo de teste',
+      texto: 'Cinco cirurgias, total R$ 10.000,00', recebido_em: '2026-11-24T13:00:00Z',
+      anexos_guardados: [{ id: 'original', nome: 'original.xlsx', tipo: 'autorizacao' }],
+      leitura: {
+        tipo: 'autorizacao', motivo: 'Linha sem dados suficientes.',
+        linhas: [{
+          hospital: hospital.nome, competencia: '11/2026', paciente: 'null', data: null, procedimento: '',
+          registro: '', convenio: '', previsto: null, autorizado: null, pago: null,
+        }],
+      },
+    }];
+    render(<AreaMedicaRoot estadoInicial={estado} hoje={HOJE} abaInicial="demonstrativos" />);
+    expect(screen.getByRole('link', { name: 'original.xlsx' }).getAttribute('href')).toBe('/api/medico/documentos/original');
+    fireEvent.click(screen.getByRole('button', { name: 'Conferir demonstrativo' }));
+    expect((screen.getByRole('button', { name: 'Salvar demonstrativo' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole('status').textContent).toContain('Cada linha precisa');
+  });
+
   it('cobrança direta, envio automático e integrações estão na tela', () => {
     render(<AreaMedicaRoot estadoInicial={estadoDeExemplo()} hoje={HOJE} abaInicial="visao" />);
     const abas = screen.getByRole('navigation', { name: 'Seções da Área Médica' });

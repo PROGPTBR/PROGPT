@@ -6,13 +6,14 @@ import { toast } from 'sonner';
 
 import { CompradorImportDialog } from '@/components/assistants/CompradorImportDialog';
 import { partesDoNome, passouDoCiclo } from '@/lib/medico/conciliacao';
+import { dataDocumento, pacienteValido } from '@/lib/medico/documento-leitura';
 import { FUNCOES, type Cirurgia, type Entrada, type EstadoMedico } from '@/lib/medico/types';
 import { Botao, brl, CAMPO, CARTAO, chamar, dataBr, Janela, lerNumero, ROTULO, Selo, TD, TH, type PropsDaAba, Info } from './ui';
 
 // Cirurgias feitas: a lista que o médico mantinha no grupo de WhatsApp. É
 // contra ela que cada demonstrativo é conferido.
 
-type Linha = { hospital_id: string; data: string; paciente: string; procedimento: string; convenio: string; valor: string; funcao: string; registro: string; atendimento: string; carteirinha: string; senha: string; tuss: string };
+type Linha = { hospital_id: string; data: string; paciente: string; procedimento: string; convenio: string; valor: string; funcao: string; registro: string; atendimento: string; carteirinha: string; senha: string; tuss: string; competencia?: string };
 
 /** "2o auxiliar", "2º Auxiliar", "cirurgiao" → a grafia da lista; o que não for reconhecido fica em branco. */
 export function funcaoPadrao(v: string | null | undefined): string {
@@ -158,7 +159,7 @@ export function Cirurgias({ estado, hoje, enviar, abrir }: PropsDaAba & { abrir?
             <tbody className="divide-y divide-border">
               {lista.map(({ c, s }) => (
                 <tr key={c.id}>
-                  <td className={`${TD} whitespace-nowrap`}>{dataBr(c.data)}</td>
+                  <td className={`${TD} whitespace-nowrap`}>{dataBr(c.data)}{c.competencia && <div className="text-xs text-muted-foreground">{c.competencia}</div>}</td>
                   <td className={`${TD} whitespace-nowrap font-medium`}>{c.paciente}</td>
                   <td className={`${TD} min-w-[12rem]`}>{c.procedimento}</td>
                   <td className={`${TD} whitespace-nowrap`}>{nomeHospital(c.hospital_id)}</td>
@@ -221,7 +222,7 @@ function ColarDoWhatsApp({ estado, onFechar, enviar, entradas }: Pick<PropsDaAba
 
   async function ler() {
     setLendo(true);
-    const r = await chamar<{ leitura: { cirurgias: { data: string | null; paciente: string; procedimento: string | null; convenio: string | null; valor: number | null; hospital: string | null; funcao: string | null; registro: string | null; atendimento: string | null; carteirinha: string | null; senha: string | null; tuss: string | null }[] } }>(
+    const r = await chamar<{ leitura: { cirurgias: { data: string | null; paciente: string; procedimento: string | null; convenio: string | null; valor: number | null; hospital: string | null; funcao?: string | null; registro?: string | null; atendimento?: string | null; carteirinha?: string | null; senha?: string | null; tuss?: string | null; competencia?: string }[] } }>(
       'POST',
       '/extrair',
       { tipo: 'cirurgias', texto, hospitais: estado.hospitais.map((h) => h.nome) },
@@ -240,6 +241,7 @@ function ColarDoWhatsApp({ estado, onFechar, enviar, entradas }: Pick<PropsDaAba
         valor: c.valor == null ? '' : String(c.valor).replace('.', ','),
         funcao: funcaoPadrao(c.funcao),
         registro: c.registro ?? '',
+        competencia: c.competencia,
         atendimento: c.atendimento ?? '',
         carteirinha: c.carteirinha ?? '',
         senha: c.senha ?? '',
@@ -296,10 +298,11 @@ function EditorDeCirurgias({
   const [linhas, setLinhas] = useState(linhasIniciais);
   const [salvando, setSalvando] = useState(false);
   const mudar = (i: number, campo: keyof Linha, v: string) => setLinhas((l) => l.map((x, k) => (k === i ? { ...x, [campo]: v } : x)));
-  const incompleta = (l: Linha) => !l.hospital_id || !l.data || !l.paciente.trim();
+  const incompleta = (l: Linha) => !l.hospital_id || !dataDocumento(l.data) || !pacienteValido(l.paciente);
   const faltando = linhas.filter(incompleta).length;
 
   async function salvar() {
+    if (linhas.length === 0 || faltando) return;
     setSalvando(true);
     const ok = await enviar(
       'POST',

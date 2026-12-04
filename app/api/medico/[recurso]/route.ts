@@ -30,7 +30,7 @@ export async function POST(req: Request, { params }: { params: { recurso: string
       return NextResponse.json({ cirurgias: await criarCirurgias(u.id, body.data.cirurgias) });
     }
     const body = DemonstrativoSchema.safeParse(json);
-    if (!body.success) return invalido('O demonstrativo precisa de hospital, data de recebimento e pelo menos uma linha com paciente.');
+    if (!body.success) return invalido('Informe o hospital, a data de recebimento e, em cada linha, um paciente, a data da cirurgia, o procedimento e o valor autorizado.');
     return NextResponse.json(await criarDemonstrativo(u.id, body.data));
   } catch (err) {
     if (err instanceof RegraMedica) return invalido(err.message);

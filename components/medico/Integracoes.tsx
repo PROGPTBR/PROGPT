@@ -96,6 +96,20 @@ export function Integracoes({ estado, enviar, recarregar, irPara }: PropsDaAba) 
   });
   const [salvando, setSalvando] = useState(false);
   const [testando, setTestando] = useState(false);
+  const [documentosAuto, setDocumentosAuto] = useState(config.documentos_auto);
+  const [encaminhadores, setEncaminhadores] = useState(config.encaminhadores_documentos.join('\n'));
+  const [salvandoDocumentos, setSalvandoDocumentos] = useState(false);
+  async function salvarDocumentos() {
+    setSalvandoDocumentos(true);
+    try {
+      await enviar('PUT', '/config', {
+        documentos_auto: documentosAuto,
+        encaminhadores_documentos: encaminhadores.split(/[\n,;]+/).map((email) => email.trim().toLowerCase()).filter(Boolean),
+      }, 'Preferências de documentos salvas.');
+    } finally {
+      setSalvandoDocumentos(false);
+    }
+  }
   async function salvar() {
     setSalvando(true);
     await enviar('PUT', '/config', form, 'Dados salvos.');
@@ -196,6 +210,18 @@ export function Integracoes({ estado, enviar, recarregar, irPara }: PropsDaAba) 
           </div>
           <div>
             <h3 id="recebimento-de-email" tabIndex={-1} className="scroll-mt-5 font-medium">Recebimento automático {integracoes.email_entrada ? <Selo cor="verde">Ligado</Selo> : <Selo cor="amarelo">Desligado no servidor</Selo>}</h3>
+            <div className="my-3 grid gap-2 rounded-xl border border-border p-3">
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={documentosAuto} onChange={(e) => setDocumentosAuto(e.target.checked)} /> Registrar documentos conferidos automaticamente
+              </label>
+              <p className="text-muted-foreground">A preferência vale quando a 2B Supply libera o cadastro automático. Os endereços cadastrados valem para os respectivos hospitais. Documentos de origem incerta vão para conferência.</p>
+              <label>
+                <span className={ROTULO}>Seus e-mails de encaminhamento (um por linha)</span>
+                <textarea rows={2} value={encaminhadores} onChange={(e) => setEncaminhadores(e.target.value)} className={CAMPO}
+                  placeholder="Seu endereço no Gmail ou Outlook" />
+              </label>
+              <div><Botao ocupado={salvandoDocumentos} onClick={salvarDocumentos}>Salvar preferências de documentos</Botao></div>
+            </div>
             <h4 id="encaminhamento-de-email" tabIndex={-1} className="mt-2 scroll-mt-5 font-medium">Encaminhamento de e-mails dos hospitais</h4>
             {integracoes.email_entrada ? (
               <EncaminharDoGmail endereco={integracoes.email_entrada} hospitais={estado.hospitais.filter((h) => !h.exemplo)} recebido={!!integracoes.email_recebido} />

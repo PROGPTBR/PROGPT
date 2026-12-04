@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { requireEnv } from '@/lib/env';
 import { getOpenAIModel } from '@/lib/llm/openai';
 import { recordApiUsage } from '@/lib/observability/api-usage';
+import { dataDocumento, normalizarDocumento, pacienteValido, procedimentoValido, valorDocumento } from './documento-leitura';
 
 // Leitura por IA da Área Médica (sub-projeto 100):
 //  - a lista de cirurgias como o médico a tem (mensagens do grupo de WhatsApp,
@@ -17,7 +18,7 @@ import { recordApiUsage } from '@/lib/observability/api-usage';
 
 const Linha = z.object({
   data: z.string().nullable(),
-  paciente: z.string(),
+  paciente: z.string().nullable(),
   procedimento: z.string().nullable(),
   convenio: z.string().nullable(),
   valor: z.number().nullable(),
@@ -76,7 +77,7 @@ function systemDemonstrativo(hoje: string) {
 - hospital: o hospital que emitiu o demonstrativo.
 - referencia: o período ou a competência (ex.: "outubro/2026", "repasse 15/11").
 - valor_total: o total a pagar ao médico (valor líquido de repasse, se houver líquido e bruto).
-- itens: uma linha por cirurgia ou procedimento pago.
+- itens: somente linhas explícitas de honorários autorizados. Nunca derive linhas de quantidades ou totais. Ignore listas de cirurgias realizadas, notas e comprovantes.
 
 ${REGRAS}`;
 }
@@ -96,8 +97,26 @@ const MAX_TEXTO = 60_000;
 
 /** Só aceita data válida no formato certo; o resto vira null para o médico preencher. */
 export function dataLimpa(v: string | null): string | null {
-  if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
-  return Number.isNaN(Date.parse(`${v}T00:00:00Z`)) ? null : v;
+  return v ? dataDocumento(v) : null;
+}
+
+/** Só apresenta detalhes que aparecem juntos no documento de origem. */
+export function linhaDemonstrativoComEvidencia(item: z.infer<typeof Linha>, fonte: string): boolean {
+  const data = dataLimpa(item.data);
+  if (!data || !item.paciente || !pacienteValido(item.paciente) || !item.procedimento || !procedimentoValido(item.procedimento) || item.valor === null) return false;
+  const paciente = normalizarDocumento(item.paciente);
+  const procedimento = normalizarDocumento(item.procedimento);
+  if (!procedimento) return false;
+  const linhas = fonte.split(/\r?\n/);
+  return linhas.some((linha) => {
+    const t = ` ${normalizarDocumento(linha)} `;
+    if (!t.includes(` ${paciente} `) || !t.includes(` ${procedimento} `)) return false;
+    const datas = linha.match(/\b(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{4})\b/g) ?? [];
+    if (!datas.some((d) => dataDocumento(d) === data)) return false;
+    const semDatas = datas.reduce((text, d) => text.replaceAll(d, ''), linha);
+    return [...semDatas.matchAll(/R\$\s*\d+(?:[.,]\d+)*|\b\d+(?:[.,]\d{3})*[.,]\d{2}\b/g)]
+      .some(([v]) => valorDocumento(v.trim()) === item.valor);
+  });
 }
 
 export async function extrairCirurgias(
@@ -125,7 +144,7 @@ export async function extrairCirurgias(
   });
   return {
     cirurgias: out.object.cirurgias
-      .filter((c) => c.paciente.trim())
+      .filter((c) => c.paciente && pacienteValido(c.paciente) && normalizarDocumento(texto).includes(normalizarDocumento(c.paciente)))
       .map((c) => ({ ...c, data: dataLimpa(c.data) })),
   };
 }
@@ -148,8 +167,11 @@ export async function extrairDemonstrativo(texto: string, hoje: string, userId: 
     callCount: 1,
     userId,
   });
+  const completos = out.object.itens.every((i) => linhaDemonstrativoComEvidencia(i, texto.slice(0, MAX_TEXTO)));
+  const itens = completos ? out.object.itens.map((i) => ({ ...i, data: dataLimpa(i.data) })) : [];
   return {
     ...out.object,
-    itens: out.object.itens.filter((i) => i.paciente.trim()).map((i) => ({ ...i, data: dataLimpa(i.data) })),
+    itens,
+    valor_total: itens.length ? itens.reduce((centavos, i) => centavos + Math.round((i.valor ?? 0) * 100), 0) / 100 : null,
   };
 }

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import ExcelJS from 'exceljs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { POST as comprador } from '@/app/api/assistants/comprador/inbound/route';
@@ -6,6 +7,7 @@ import { POST as proc2pay } from '@/app/api/proc2pay/inbound/route';
 import { analyzeComprador } from '@/lib/assistants/comprador';
 import { structureRequisicaoFromText } from '@/lib/proc2pay/intake';
 import { lerConfirmacaoGmail } from '@/lib/medico/gmail';
+import { executarAutomacoesAgendadas } from '@/lib/medico/automacao';
 
 const dbFetch = vi.hoisted(() => vi.fn<typeof fetch>());
 vi.mock('@/lib/db/supabase', async () => {
@@ -46,6 +48,9 @@ const entradas = new Map<string, Row>();
 const procuras: URL[] = [];
 const cotacoes = new Map<string, Row>();
 const processos = new Map<string, Row>();
+const arquivos = new Map<string, Buffer>();
+const documentos = new Map<string, Row>();
+const aplicacoes: Row[] = [];
 const resendFetch = vi.fn<typeof fetch>();
 let erroDeGravacao = false;
 
@@ -57,20 +62,67 @@ function bancoFicticio() {
     const eq = (campo: string) => url.searchParams.get(campo)?.slice(3);
     const dono = eq('user_id');
     const method = init?.method;
-    if (tabela === 'medico_hospitais') return Response.json([{ id: 'hospital-' + dono }]);
+    if (url.pathname.includes('/storage/v1/object/')) {
+      const caminho = url.pathname.split('/medico-documentos/')[1]!;
+      if (method === 'POST') {
+        arquivos.set(caminho, Buffer.from(init!.body as Buffer));
+        return Response.json({ Key: caminho, Id: 'objeto-ficticio' });
+      }
+      const arquivo = arquivos.get(caminho);
+      return arquivo ? new Response(Uint8Array.from(arquivo)) : new Response(null, { status: 404 });
+    }
+    if (tabela === 'registrar_original_medico') {
+      const row = JSON.parse(String(init?.body)) as Row;
+      const anexo = row.p_anexo as Row;
+      documentos.set(String(anexo.id), { nome: anexo.nome, mime: row.p_mime, caminho: row.p_caminho, user_id: row.p_user_id });
+      return Response.json(true);
+    }
+    if (tabela === 'reservar_original_medico') {
+      const row = JSON.parse(String(init?.body)) as Row;
+      expect([...arquivos.keys()].some((path) => path.endsWith(String(row.p_id)))).toBe(false);
+      return Response.json(`${row.p_user_id}/inbound/${row.p_id}-ficticio`);
+    }
+    if (tabela === 'reservar_limpeza_originais_medicos') return Response.json([]);
+    if (tabela === 'aplicar_documento_medico') {
+      const row = JSON.parse(String(init?.body)) as Row;
+      aplicacoes.push(row);
+      const entrada = [...entradas.values()].find((e) => e.user_id === row.p_user_id && e.id === row.p_entrada_id)!;
+      Object.assign(entrada, { tratado_em: new Date().toISOString(), processar_em: null, leitura: row.p_leitura });
+      return Response.json(true);
+    }
+    if (tabela === 'medico_reinicializacoes' || tabela === 'medico_automacao_config') return Response.json([]);
+    if (tabela === 'medico_documentos') {
+      const doc = documentos.get(eq('id') ?? '');
+      return Response.json(doc?.user_id === dono && doc ? [doc] : []);
+    }
+    if (tabela === 'medico_hospitais') return Response.json([{ id: 'hospital-' + dono, nome: 'Hospital Exemplo' }]);
     if (tabela === 'comprador_settings') return Response.json([{ user_id: userA, auto_draft: false }]);
     if (tabela === 'profiles') return Response.json([{ id: eq('id') }]);
     if (tabela === 'medico_entradas') {
       if (method === 'GET') {
+        if (url.searchParams.get('processar_em') === 'is.null') {
+          return Response.json([...entradas.values()].filter((e) => !e.tratado_em && !e.processar_em && !e.autenticacao_consultada && !e.leitura));
+        }
+        if (url.searchParams.get('processar_em')?.startsWith('lte.')) {
+          const agora = url.searchParams.get('processar_em')!.slice(4);
+          return Response.json([...entradas.values()].filter((e) => !e.tratado_em && e.processar_em && String(e.processar_em) <= agora));
+        }
         const row = entradas.get([dono, eq('canal'), eq('origem_id')].join('/'));
         return Response.json(row ? [row] : []);
+      }
+      if (method === 'PATCH') {
+        const fila = url.searchParams.get('processar_em');
+        const row = [...entradas.values()].find((e) => e.id === eq('id') && e.user_id === dono && !e.tratado_em
+          && (fila === 'is.null' ? e.processar_em == null : e.processar_em === eq('processar_em')));
+        if (row) Object.assign(row, JSON.parse(String(init?.body)));
+        return url.searchParams.has('select') ? Response.json(row ? [row] : []) : new Response(null, { status: 204 });
       }
       if (erroDeGravacao) return Response.json({ code: 'XX000' }, { status: 400 });
       const row = JSON.parse(String(init?.body)) as Row;
       const key = [row.user_id, row.canal, row.origem_id].join('/');
       expect(url.searchParams.get('on_conflict')).toBe('user_id,canal,origem_id');
       expect(new Headers(init?.headers).get('Prefer')).toContain('resolution=ignore-duplicates');
-      if (!entradas.has(key)) entradas.set(key, { ...row, id: 'entrada-' + entradas.size });
+      if (!entradas.has(key)) entradas.set(key, { tentativas: 0, anexos_listados: false, ...row, id: 'entrada-' + entradas.size });
       return new Response(null, { status: 201 });
     }
     const rows = tabela === 'comprador_quotes' ? cotacoes : processos;
@@ -95,6 +147,9 @@ beforeEach(() => {
   entradas.clear();
   cotacoes.clear();
   processos.clear();
+  arquivos.clear();
+  documentos.clear();
+  aplicacoes.length = 0;
   procuras.length = 0;
   erroDeGravacao = false;
   vi.clearAllMocks();
@@ -114,6 +169,93 @@ afterEach(() => {
 });
 
 describe('e-mail médico nas duas rotas assinadas', () => {
+  it.each([
+    { caso: 'hospital com DKIM e DMARC válidos', from: 'contato@hospital.exemplo.test', dkim: 'pass', dmarc: 'pass', habilitado: 'true', grava: true },
+    { caso: 'encaminhamento legítimo pelo Gmail com SPF alterado', from: 'doutor@gmail.com', dkim: 'pass', dmarc: 'pass', habilitado: 'true', grava: true },
+    { caso: 'From falsificado sem autenticação de domínio', from: 'contato@hospital.exemplo.test', dkim: 'fail', dmarc: 'fail', habilitado: 'true', grava: false },
+    { caso: 'chave de publicação desligada', from: 'contato@hospital.exemplo.test', dkim: 'pass', dmarc: 'pass', habilitado: 'false', grava: false },
+  ])('preserva o XLSX e decide a gravação sem sessão para $caso', async ({ from, dkim, dmarc, habilitado, grava }) => {
+    vi.stubEnv('APP_ENV', 'production');
+    vi.stubEnv('AREA_MEDICA_AUTOMACOES', 'true');
+    vi.stubEnv('AREA_MEDICA_DOCUMENTOS_AUTO', habilitado);
+    vi.stubEnv('AREA_MEDICA_DOCUMENTOS_PILOTOS', userA);
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Cirurgias realizadas');
+    ws.addRow(['Paciente', 'Data da cirurgia', 'Hospital', 'Procedimento', 'ID procedimento', 'Valor previsto (R$)']);
+    [2500, 2500, 2000, 1500, 1500].forEach((valor, i) => ws.addRow([
+      `Pessoa Fictícia ${i}`, new Date('2025-08-01'), 'Hospital Exemplo', `Procedimento ${i}`, `G-${i}`, valor,
+    ]));
+    const bytes = Buffer.from(await wb.xlsx.writeBuffer());
+    const att = { id: 'xlsx-1', filename: 'cirurgias.xlsx', content_type: 'application/octet-stream' };
+    resendFetch.mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      if (url.hostname === 'anexos.exemplo.test') {
+        expect(new Headers(init?.headers).has('Authorization')).toBe(false);
+        return new Response(Uint8Array.from(bytes));
+      }
+      if (url.pathname.endsWith('/attachments/xlsx-1')) return Response.json({ ...att, download_url: 'https://anexos.exemplo.test/arquivo' });
+      if (url.pathname.endsWith('/attachments')) return Response.json({ data: [att] });
+      return Response.json({ text: 'São 5 procedimentos no total de R$ 10.000,00', html: null, attachments: [],
+        from, received_for: [alias('medico', userA)], authentication: { dkim, dmarc, spf: 'fail' } });
+    });
+    expect((await proc2pay(delivery(alias('medico', userA)))).status).toBe(200);
+    expect(arquivos.size).toBe(0);
+    await executarAutomacoesAgendadas();
+    expect(arquivos.size).toBe(1);
+    expect([...arquivos.values()][0]).toEqual(bytes);
+    expect(aplicacoes).toHaveLength(grava ? 1 : 0);
+    if (!grava) {
+      expect([...entradas.values()][0]).toMatchObject({ processar_em: null, leitura: { motivo: expect.any(String) } });
+      return;
+    }
+    const [aplicacao] = aplicacoes;
+    expect(aplicacao).toMatchObject({ p_user_id: userA, p_leitura: { tipo: 'cirurgias' } });
+    const linhas = aplicacao!.p_linhas as Row[];
+    expect(linhas.map((l) => l.previsto)).toEqual([2500, 2500, 2000, 1500, 1500]);
+    expect(linhas.reduce((n, l) => n + Number(l.previsto), 0)).toBe(10_000);
+    expect((await comprador(delivery(alias('medico', userA)))).status).toBe(200);
+    await executarAutomacoesAgendadas();
+    expect(aplicacoes).toHaveLength(1);
+  });
+
+  it('encaminha corpo com quantidades e totais para conferência, sem criar linhas', async () => {
+    vi.stubEnv('APP_ENV', 'production');
+    vi.stubEnv('AREA_MEDICA_AUTOMACOES', 'true');
+    resendFetch.mockImplementation(async (input) => String(input).endsWith('/attachments')
+      ? Response.json({ data: [] })
+      : Response.json({ text: 'São 5 procedimentos no total de R$ 10.000,00', html: null }));
+    expect((await comprador(delivery(alias('medico', userA)))).status).toBe(200);
+    await executarAutomacoesAgendadas();
+    expect(aplicacoes).toHaveLength(0);
+    expect([...entradas.values()][0]).toMatchObject({ processar_em: null, leitura: { tipo: 'desconhecido', linhas: [], motivo: expect.stringContaining('totais') } });
+  });
+
+  it('preserva um XLSX inválido e reprocessa os bytes arquivados sem baixar novamente', async () => {
+    vi.stubEnv('APP_ENV', 'production');
+    vi.stubEnv('AREA_MEDICA_AUTOMACOES', 'true');
+    const att = { id: 'xlsx-invalido', filename: 'invalido.xlsx', content_type: 'application/octet-stream' };
+    const bytes = 'um arquivo que não é um XLSX';
+    resendFetch.mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/arquivo')) return new Response(bytes);
+      if (url.endsWith('/attachments/xlsx-invalido')) return Response.json({ ...att, download_url: 'https://anexos.exemplo.test/arquivo' });
+      if (url.endsWith('/attachments')) return Response.json({ data: [att] });
+      return Response.json({ text: 'Cinco procedimentos.', html: null });
+    });
+    expect((await comprador(delivery(alias('medico', userA)))).status).toBe(200);
+    await executarAutomacoesAgendadas();
+    const [entrada] = [...entradas.values()];
+    expect(entrada).toMatchObject({ processar_em: null, leitura: { linhas: [], motivo: expect.stringContaining('original') } });
+    expect([...arquivos.values()][0]?.toString()).toBe(bytes);
+    entrada!.processar_em = new Date(0).toISOString();
+    resendFetch.mockClear();
+    resendFetch.mockRejectedValue(new Error('Resend indisponível'));
+    await executarAutomacoesAgendadas();
+    expect(resendFetch).not.toHaveBeenCalled();
+    expect(entrada).toMatchObject({ processar_em: null, leitura: { linhas: [] } });
+    expect(arquivos.size).toBe(1);
+    expect(aplicacoes).toHaveLength(0);
+  });
   it('registra a entrada uma vez para o mesmo evento e mantém os donos separados', async () => {
     resendFetch.mockImplementation(async () => Response.json({ text: 'Repasse fictício R$ 123,45', html: null }));
     const medicoA = alias('medico', userA);
@@ -131,12 +273,25 @@ describe('e-mail médico nas duas rotas assinadas', () => {
   it('mantém a confirmação do Gmail fora dos demonstrativos, com o link extraído do HTML', async () => {
     const link = 'https://mail-settings.google.com/mail/teste-ficticio';
     const html = '<a href="' + link + '">Confirmar</a><p>Código de confirmação: 123456789</p>';
-    resendFetch.mockResolvedValueOnce(Response.json({ text: null, html }));
+    resendFetch.mockResolvedValueOnce(Response.json({ text: null, html, from: 'forwarding-noreply@google.com',
+      to: [alias('medico', userA)], authentication: { dkim: 'pass', dmarc: 'pass' } }));
     const r = await comprador(delivery(alias('medico', userA), 'Gmail <forwarding-noreply@google.com>'));
     expect(await r.json()).toMatchObject({ gmail_confirmation: true });
     const [row] = [...entradas.values()];
     expect(row).toMatchObject({ user_id: userA, tratado_em: expect.any(String) });
     expect(lerConfirmacaoGmail(String(row?.texto))).toEqual({ codigo: '123456789', link });
+  });
+
+  it('recupera a autenticação de uma entrada aberta recebida durante rollback', async () => {
+    vi.stubEnv('APP_ENV', 'production');
+    vi.stubEnv('AREA_MEDICA_AUTOMACOES', 'true');
+    const legado = { id: 'legado', user_id: userA, canal: 'email', origem_id: emailId, texto: 'E-mail legado', tentativas: 0, processar_em: null };
+    entradas.set('legado', legado);
+    resendFetch.mockImplementation(async (input) => String(input).endsWith('/attachments') ? Response.json({ data: [] })
+      : Response.json({ text: 'legado', html: null, from: 'doutor@gmail.com',
+        received_for: [alias('medico', userA)], authentication: { dkim: 'pass', dmarc: 'pass', spf: 'fail' } }));
+    await executarAutomacoesAgendadas();
+    expect(legado).toMatchObject({ autenticacao_consultada: true, remetente_verificado: 'doutor@gmail.com', processar_em: null, leitura: { linhas: [] } });
   });
 
   it('propaga falha de gravação, permitindo uma nova entrega', async () => {

@@ -100,18 +100,66 @@ const AttachmentSchema = z.object({
   id: z.string().min(1),
   filename: z.string().nullish(),
   content_type: z.string().nullish(),
+  content_disposition: z.string().nullish(),
 });
 const ReceivedEmailSchema = z.object({
   text: z.string().nullable(),
   html: z.string().nullable(),
   attachments: z.array(AttachmentSchema).optional(),
+  from: z.string().nullish(),
+  to: z.array(z.string()).nullish(),
+  received_for: z.array(z.string()).nullish(),
+  authentication: z.object({
+    dmarc: z.string().nullish(),
+    dkim: z.string().nullish(),
+    spf: z.string().nullish(),
+  }).nullish(),
 });
 const AttachmentDownloadSchema = z.object({
   download_url: z.string().startsWith('https://').url(),
   filename: z.string().nullish(),
   content_type: z.string().nullish(),
 });
-type InboundAttachmentMeta = z.infer<typeof AttachmentSchema>;
+const AttachmentListSchema = z.object({ data: z.array(AttachmentSchema), has_more: z.boolean().optional() });
+export type InboundAttachmentMeta = z.infer<typeof AttachmentSchema>;
+
+export async function listarAnexosRecebidos(emailId: string) {
+  return resendJson(`${encodeURIComponent(emailId)}/attachments`, 'lista de anexos', AttachmentListSchema);
+}
+
+export class AnexoGrande extends Error {}
+
+export async function baixarAnexoRecebido(emailId: string, att: InboundAttachmentMeta, limite: number) {
+  const meta = await resendJson(`${encodeURIComponent(emailId)}/attachments/${encodeURIComponent(att.id)}`, 'metadados do anexo', AttachmentDownloadSchema);
+  const dl = await inboundFetch(meta.download_url, 'download do anexo', { signal: AbortSignal.timeout(20000) });
+  const reader = dl.body?.getReader();
+  const partes: Uint8Array[] = [];
+  let tamanho = 0;
+  if (reader) {
+    try {
+      let item = await reader.read();
+      while (!item.done) {
+        tamanho += item.value.byteLength;
+        if (tamanho > limite) {
+          await reader.cancel();
+          throw new AnexoGrande();
+        }
+        partes.push(item.value);
+        item = await reader.read();
+      }
+    } catch (error) {
+      if (error instanceof AnexoGrande) throw error;
+      throw new InboundContentError('anexo: download interrompido');
+    } finally {
+      reader.releaseLock();
+    }
+  }
+  return {
+    nome: meta.filename ?? att.filename ?? 'anexo',
+    mime: (meta.content_type ?? att.content_type ?? 'application/octet-stream').split(';')[0]!.trim().toLowerCase(),
+    buf: Buffer.concat(partes, tamanho),
+  };
+}
 
 async function inboundFetch(url: string, etapa: string, options: RequestInit): Promise<Response> {
   let res: Response;
@@ -137,18 +185,22 @@ async function resendJson<T>(path: string, etapa: string, schema: z.ZodType<T>):
 }
 
 /** Texto simples tem precedência sobre HTML. Confirmações só precisam do corpo. */
+export async function fetchInboundEmailEnvelope(emailId: string, attachments: InboundAttachmentMeta[] = []) {
+  const email = await resendJson(encodeURIComponent(emailId), 'corpo do e-mail', ReceivedEmailSchema);
+  const text = email.text?.trim() || (email.html ? stripHtml(email.html) : '');
+  const byId = new Map((email.attachments ?? attachments).map((attachment) => [attachment.id, attachment]));
+  return { text, html: email.html, attachments: [...byId.values()], from: email.from, to: email.to,
+    receivedFor: email.received_for, authentication: email.authentication };
+}
+
 export async function fetchInboundEmailContent(
   emailId: string,
   { attachments = [], bodyOnly = false }: { attachments?: InboundAttachmentMeta[]; bodyOnly?: boolean } = {},
 ): Promise<{ text: string; html: string | null }> {
-  const path = encodeURIComponent(emailId);
-  const email = await resendJson(path, 'corpo do e-mail', ReceivedEmailSchema);
-  const body = email.text?.trim() || (email.html ? stripHtml(email.html) : '');
-  if (bodyOnly) return { text: body, html: email.html };
-
-  const byId = new Map((email.attachments ?? attachments).map((attachment) => [attachment.id, attachment]));
-  const attachmentText = await fetchInboundAttachmentsText(path, [...byId.values()]);
-  return { text: [body, attachmentText].filter(Boolean).join('\n\n'), html: email.html };
+  const email = await fetchInboundEmailEnvelope(emailId, attachments);
+  if (bodyOnly) return { text: email.text, html: email.html };
+  const attachmentText = await fetchInboundAttachmentsText(encodeURIComponent(emailId), email.attachments);
+  return { text: [email.text, attachmentText].filter(Boolean).join('\n\n'), html: email.html };
 }
 
 /**

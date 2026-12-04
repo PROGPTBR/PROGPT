@@ -172,6 +172,14 @@ describe('recuperação de e-mails recebidos', () => {
     await expect(fetchInboundEmailContent('email-ficticio')).rejects.toThrow('download do anexo: HTTP 403');
   });
 
+  it('para Equalizador e Proc2Pay, respeita a lista atual mesmo quando está vazia', async () => {
+    const fetch = mockFetch(Response.json({ text: 'Corpo preservado', html: null, attachments: [] }));
+    await expect(fetchInboundEmailContent('email-ficticio', { attachments: [pdf] })).resolves.toEqual({
+      text: 'Corpo preservado', html: null,
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it('dá a mesma chave à reentrega e isola módulos e contas', () => {
     const id = inboundRecordId('comprador', 'conta-a', 'email-ficticio');
     expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { dataDocumento, pacienteValido, procedimentoValido, type LeituraDocumento, type TipoEntrada } from './documento-leitura';
 
 // Tipos da Área Médica (sub-projeto 100).
 
@@ -30,6 +31,8 @@ export type MedicoConfig = {
   secretaria_contato: string;
   inicio_status: '' | 'respondido' | 'pulado';
   inicio_em: string | null;
+  documentos_auto: boolean;
+  encaminhadores_documentos: string[];
 };
 
 export const CONFIG_VAZIA: MedicoConfig = {
@@ -54,6 +57,8 @@ export const CONFIG_VAZIA: MedicoConfig = {
   secretaria_contato: '',
   inicio_status: '',
   inicio_em: null,
+  documentos_auto: false,
+  encaminhadores_documentos: [],
 };
 
 /** Papel do médico na cirurgia, como o hospital pede na planilha de pendências. */
@@ -67,6 +72,9 @@ export type Entrada = {
   assunto: string;
   texto: string;
   recebido_em: string;
+  leitura?: LeituraDocumento | null;
+  processar_em?: string | null;
+  anexos_guardados?: { id: string; nome: string; tipo: TipoEntrada }[];
 };
 
 /** O que o servidor tem ligado, para a tela mostrar só o que funciona. */
@@ -187,6 +195,7 @@ export type Cirurgia = {
   id: string;
   hospital_id: string;
   data: string; // AAAA-MM-DD
+  competencia?: string;
   paciente: string;
   procedimento: string;
   convenio: string;
@@ -219,6 +228,7 @@ export type ItemDemonstrativo = {
   procedimento: string;
   convenio: string;
   valor: number | null;
+  registro?: string;
   /** Cirurgia da lista do médico que esta linha paga (null = não encontrada). */
   cirurgia_id: string | null;
 };
@@ -261,10 +271,13 @@ export type EstadoMedico = {
   automacao: AutomationOverview;
 };
 
-const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((s) => dataDocumento(s) === s);
 const texto = (max: number) => z.string().trim().max(max);
 
 export const ConfigSchema = z.object({
+  documentos_auto: z.boolean().optional(),
+  encaminhadores_documentos: z.array(z.string().trim().toLowerCase().max(254).email()).max(10)
+    .transform((emails) => [...new Set(emails)]).optional(),
   medico_nome: texto(120).default(''),
   contador_nome: texto(120).default(''),
   contador_email: texto(200).default(''),
@@ -288,7 +301,7 @@ export const ConfigSchema = z.object({
 export const DiretoSchema = z.object({
   hospital_id: z.string().uuid(),
   data: dia,
-  paciente: texto(120).min(1),
+  paciente: texto(120).refine(pacienteValido),
   procedimento: texto(200).default(''),
   valor: z.number().positive().max(10_000_000),
   pagador_nome: texto(160).default(''),
@@ -310,7 +323,8 @@ export const HospitalSchema = z.object({
 export const CirurgiaSchema = z.object({
   hospital_id: z.string().uuid(),
   data: dia,
-  paciente: texto(120).min(1),
+  competencia: texto(120).optional(),
+  paciente: texto(120).refine(pacienteValido),
   procedimento: texto(200).default(''),
   convenio: texto(120).default(''),
   valor: z.number().min(0).max(10_000_000).nullable().default(null),
@@ -333,21 +347,23 @@ export const CirurgiaPatchSchema = CirurgiaSchema.omit({ origem: true })
   .extend({ cobrada_em: dia.nullable().optional(), confirmar: z.boolean().optional() });
 
 export const ItemDemonstrativoSchema = z.object({
-  data: dia.nullable().default(null),
-  paciente: texto(120).min(1),
-  procedimento: texto(200).default(''),
+  data: dia,
+  paciente: texto(120).refine(pacienteValido),
+  procedimento: texto(200).refine(procedimentoValido),
   convenio: texto(120).default(''),
-  valor: z.number().min(0).max(10_000_000).nullable().default(null),
+  registro: texto(60).optional(),
+  valor: z.number().min(0).max(10_000_000),
 });
 
 export const DemonstrativoSchema = z.object({
+  entrada_id: z.string().uuid().optional(),
   hospital_id: z.string().uuid(),
   referencia: texto(120).default(''),
   recebido_em: dia,
   valor_total: z.number().min(0).max(100_000_000).nullable().default(null),
   itens: z.array(ItemDemonstrativoSchema).min(1).max(300),
-  /** Cria na lista do médico as cirurgias que o hospital pagou e ele não tinha anotado. */
-  criar_faltantes: z.boolean().default(true),
+  /** Inclui procedimentos autorizados fora da lista somente mediante escolha explícita. */
+  criar_faltantes: z.boolean().default(false),
 });
 
 export const DemonstrativoPatchSchema = z.object({

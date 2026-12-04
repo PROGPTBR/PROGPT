@@ -1,4 +1,4 @@
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 
 import { getServerSupabase } from '@/lib/db/supabase';
 
@@ -21,6 +21,93 @@ export function arquivoAceito(nome: string, mime: string): boolean {
 }
 
 const nomeSeguro = (n: string) => n.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80) || 'arquivo';
+export class OriginalDescartadoNoReset extends Error {}
+
+type MetadadosOriginal = { id: string; nome: string; tipo: import('./documento-leitura').TipoEntrada };
+type ArquivoOriginal = { nome: string; mime: string; buf: Buffer };
+const hashOriginal = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+
+async function reservarOriginal(userId: string, entradaId: string, lease: string, id: string, sha256: string) {
+  const reserva = await getServerSupabase().rpc('reservar_original_medico', {
+    p_user_id: userId, p_entrada_id: entradaId, p_lease: lease, p_id: id, p_sha256: sha256,
+  });
+  if (reserva.error?.message === 'original_descartado_em_reset') throw new OriginalDescartadoNoReset();
+  if (reserva.error || typeof reserva.data !== 'string') throw new Error('A reserva do original não está disponível.');
+  return reserva.data;
+}
+
+async function registrarOriginal(userId: string, entradaId: string, lease: string, anexo: MetadadosOriginal, arquivo: ArquivoOriginal, caminho: string) {
+  const { data, error } = await getServerSupabase().rpc('registrar_original_medico', {
+    p_user_id: userId, p_entrada_id: entradaId, p_lease: lease, p_anexo: anexo,
+    p_caminho: caminho, p_mime: arquivo.mime.slice(0, 120), p_tamanho: arquivo.buf.length,
+  });
+  if (error) throw new Error('Não foi possível registrar o anexo original.');
+  if (!data) throw new Error('A reserva do processamento expirou.');
+}
+
+export async function guardarOriginalRecebido(
+  userId: string, entradaId: string, lease: string, anexo: MetadadosOriginal, arquivo: ArquivoOriginal,
+): Promise<void> {
+  const sha256 = hashOriginal(arquivo.buf);
+  const caminho = await reservarOriginal(userId, entradaId, lease, anexo.id, sha256);
+  const storage = getServerSupabase().storage.from(BUCKET);
+  const up = await storage.upload(caminho, arquivo.buf, { contentType: 'application/octet-stream', upsert: false });
+  if (up.error) {
+    if (!['409', 'Duplicate'].includes(String(up.error.statusCode))) throw new Error('Não foi possível guardar o anexo original.');
+    const existente = await storage.download(caminho);
+    if (existente.error || !existente.data || existente.data.size !== arquivo.buf.length
+      || hashOriginal(Buffer.from(await existente.data.arrayBuffer())) !== sha256) {
+      throw new Error('O original da tentativa anterior não pôde ser validado.');
+    }
+  }
+  await registrarOriginal(userId, entradaId, lease, anexo, arquivo, caminho);
+}
+
+/** Se o upload terminou antes da interrupção, retoma do Storage sem o Resend. */
+export async function retomarOriginalRecebido(userId: string, entradaId: string, lease: string, anexo: MetadadosOriginal, mime: string) {
+  const db = getServerSupabase();
+  const { data, error } = await db.from('medico_originais_upload').select('caminho, sha256')
+    .eq('user_id', userId).eq('entrada_id', entradaId).eq('documento_id', anexo.id).eq('estado', 'pendente').maybeSingle();
+  if (error) throw new Error('Não foi possível consultar a reserva do original.');
+  if (!data) return null;
+  const caminho = await reservarOriginal(userId, entradaId, lease, anexo.id, data.sha256);
+  if (caminho !== data.caminho) return null;
+  const objeto = await db.storage.from(BUCKET).download(caminho);
+  if (objeto.error || !objeto.data) return null;
+  const buf = Buffer.from(await objeto.data.arrayBuffer());
+  if (hashOriginal(buf) !== data.sha256) throw new Error('O conteúdo não corresponde ao original reservado.');
+  const arquivo = { nome: anexo.nome, mime, buf };
+  await registrarOriginal(userId, entradaId, lease, anexo, arquivo, caminho);
+  return arquivo;
+}
+
+/** Mantém o cancelamento rastreável, inclusive se o Storage concluir um upload atrasado. */
+export async function limparOriginaisInterrompidos() {
+  const db = getServerSupabase();
+  const { data, error } = await db.rpc('reservar_limpeza_originais_medicos');
+  if (error) throw error;
+  for (const item of (data ?? []) as { caminho: string; reserva: string }[]) {
+    if (!/^[0-9a-f-]{36}\/inbound\/[0-9a-f-]{73}$/.test(item.caminho)) continue;
+    const removido = await db.storage.from(BUCKET).remove([item.caminho]);
+    if (removido.error) continue;
+    const { error: erro } = await db.from('medico_originais_upload')
+      .update({ limpar_em: new Date(Date.now() + 30 * 24 * 60 * 60_000).toISOString() })
+      .eq('caminho', item.caminho).eq('estado', 'cancelado').eq('limpar_em', item.reserva);
+    if (erro) throw erro;
+  }
+}
+
+export async function lerOriginalRecebido(userId: string, id: string) {
+  const db = getServerSupabase();
+  const { data, error } = await db.from('medico_documentos').select('caminho, nome, mime')
+    .eq('id', id).eq('user_id', userId).maybeSingle();
+  if (error) throw new Error('Não foi possível consultar o anexo original.');
+  if (!data) return null;
+  if (!String(data.caminho).startsWith(`${userId}/inbound/`)) return null;
+  const arquivo = await db.storage.from(BUCKET).download(data.caminho);
+  if (arquivo.error || !arquivo.data) throw new Error('Não foi possível ler o anexo original guardado.');
+  return { nome: data.nome as string, mime: data.mime as string, buf: Buffer.from(await arquivo.data.arrayBuffer()) };
+}
 
 export async function listarDocumentos(userId: string): Promise<Documento[]> {
   const { data, error } = await getServerSupabase().from('medico_documentos').select(COLUNAS).eq('user_id', userId).order('created_at', { ascending: false }).limit(500);

@@ -1,5 +1,17 @@
 # Área Médica: o que precisa para subir em produção
 
+## Publicação do processamento de documentos
+
+1. Faça backup e confirme que a migration anterior de gerenciamento de dados está aplicada. Aplique `20261204164507_area_medica_processamento_documentos.sql` antes da imagem nova. Ela adiciona a fila e o registro de uploads sem mudar as preferências dos médicos existentes.
+2. Suba a imagem com `AREA_MEDICA_DOCUMENTOS_AUTO=false` ou sem essa variável. O webhook continua recebendo e o agendador continua arquivando, preparando a conferência e executando as verificações já existentes. A variável `AREA_MEDICA_AUTOMACOES` continua controlando as verificações e a leitura agendada.
+3. Para o piloto, configure `AREA_MEDICA_DOCUMENTOS_PILOTOS` com o UUID da conta de teste (lista separada por vírgulas) e ligue `AREA_MEDICA_DOCUMENTOS_AUTO`. Mantenha a lista enquanto o piloto estiver restrito. Com a lista vazia, vale o opt-in por conta.
+4. Na conta `medico.teste@2bsupply.ia.br`, cadastre o Hospital Itaipu manualmente em **Cadastros**, com o endereço usado no teste. Em **Integrações → E-mail**, ligue o registro automático e, se for encaminhar, cadastre o endereço Gmail ou Outlook usado para encaminhar. Ative também as verificações da Área Médica. O remetente do hospital só autoriza linhas desse hospital. O encaminhador deve ter sido cadastrado pelo médico e passar na autenticação para o endereço que o Resend identifica como remetente.
+5. Envie o XLSX de cirurgias ao alias da conta de teste e aguarde a rodada com o médico deslogado. Confira os cinco procedimentos e o total de R$ 10.000,00. Envie um demonstrativo com autorizações de R$ 7.000,00 e, depois, um complementar de outra competência com os R$ 3.000,00 pendentes. Use a mesma guia, paciente, procedimento e data nos demonstrativos. Reenvie um arquivo e confirme que ele não foi lançado novamente. Envie também um documento de origem não autorizada e confira se ele fica em revisão.
+
+DMARC e DKIM precisam estar válidos segundo o Resend. Um encaminhamento automático pode conservar a assinatura DKIM do hospital, mesmo com SPF alterado. Se o provedor reescrever o remetente, o endereço autenticado precisa ser o encaminhador cadastrado. Encaminhamentos que perdem a autenticação, mensagens sem evidência e anexos ambíguos ficam em conferência. O painel permite reprocessar entradas abertas depois de ajustar a configuração.
+
+Para rollback, desligue `AREA_MEDICA_DOCUMENTOS_AUTO` e pare a imagem nova antes de subir a anterior. Mantenha o schema. Entradas abertas gravadas pela versão anterior voltam à fila quando a versão nova retorna e são reavaliadas com a autenticação do Resend, quando disponível. Se o original deixou de estar disponível no provedor, será necessário reencaminhá-lo. O reset bloqueia mensagens já descartadas e o reenvio de originais idênticos que passaram pelo novo fluxo. Os uploads cancelados mantêm uma referência técnica para limpeza, mesmo se o objeto chegar com atraso.
+
 Para quem cuida do servidor de produção da 2BSUPPLY.IA.
 
 **Atualização de 24/11/2026: publicado.** O `main` foi levado para a branch `deploy-hostinger`, a imagem foi reconstruída no VPS e as seções 1, 2 (Evolution e SMTP) e 3.1 a 3.3 estão feitas. Continuam pendentes as variáveis listadas como ausentes no container (ver `CLAUDE.md`, seção Stack) e o BTG.

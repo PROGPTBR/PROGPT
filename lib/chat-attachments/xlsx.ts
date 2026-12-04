@@ -20,7 +20,7 @@ const MAX_COLS_PER_SHEET = 30;    // wide sheets get clipped
 export async function parseXlsxToMarkdown(buf: Buffer, maxRows: number = MAX_ROWS_PER_SHEET): Promise<string> {
   const wb = new ExcelJS.Workbook();
   try {
-    await wb.xlsx.load(buf as unknown as ArrayBuffer);
+    await wb.xlsx.load(Uint8Array.from(buf).buffer);
   } catch (err) {
     // O ExcelJS quebra em planilhas com certos desenhos e logotipos (caso real:
     // a planilha de pendências de honorários de um hospital, com o logo no
@@ -49,12 +49,10 @@ function renderSheet(ws: ExcelJS.Worksheet, maxRows: number = MAX_ROWS_PER_SHEET
   const header = rows[0]!;
   const body = rows.slice(1, maxRows + 1);
   const truncated = rows.length - 1 > maxRows;
-  const colCount = Math.min(header.length, MAX_COLS_PER_SHEET);
+  const colCount = Math.min(rows.reduce((largura, row) => Math.max(largura, row.length), 0), MAX_COLS_PER_SHEET);
 
   const out: string[] = [`# ${ws.name}`];
-  const headerCells = header
-    .slice(0, colCount)
-    .map((c) => escapeCell(c) || ' ');
+  const headerCells = Array.from({ length: colCount }, (_, i) => escapeCell(header[i] ?? '') || ' ');
   out.push(`| ${headerCells.join(' | ')} |`);
   out.push(`| ${headerCells.map(() => '---').join(' | ')} |`);
 
@@ -82,6 +80,7 @@ function collectRows(ws: ExcelJS.Worksheet): string[][] {
     const arr: string[] = [];
     let maxCol = 0;
     row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+      if (colNumber > MAX_COLS_PER_SHEET) return;
       if (colNumber > maxCol) maxCol = colNumber;
       arr[colNumber - 1] = formatCell(cell);
     });
@@ -103,6 +102,7 @@ function formatCell(cell: ExcelJS.Cell): string {
   if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '';
   if (typeof v === 'boolean') return v ? 'true' : 'false';
   if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (typeof v === 'object' && 'richText' in v) return v.richText.map((r) => r.text).join('');
   // Formula cells expose `{ formula, result }`.
   const maybeResult = (v as { result?: unknown }).result;
   if (maybeResult !== undefined && maybeResult !== null) {
@@ -133,6 +133,34 @@ function colunaDe(ref: string): number {
   return n - 1;
 }
 
+const FORMATOS_DATA_EXCEL = new Set([14, 15, 16, 17, 22, 27, 28, 29, 30, 31, 34, 35, 36, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
+function estilosDeData(xml: string): Set<number> {
+  const formatos = new Set(FORMATOS_DATA_EXCEL);
+  for (const m of xml.matchAll(/<numFmt\b([^>]+)>/g)) {
+    const atributos = m[1]!;
+    const id = /\bnumFmtId="(\d+)"/.exec(atributos)?.[1];
+    const formato = desescapar(/\bformatCode="([^"]*)"/.exec(atributos)?.[1] ?? '');
+    // Retira texto literal, cores, condições e caracteres escapados.
+    const limpo = formato.replace(/"[^"]*"|\[[^\]]*\]|[\\_*]./g, '');
+    if (id && /[yd]/i.test(limpo)) formatos.add(Number(id));
+  }
+  const cellXfs = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(xml)?.[1] ?? '';
+  const indices = new Set<number>();
+  for (const [indice, m] of [...cellXfs.matchAll(/<xf\b([^>]+)>/g)].entries()) {
+    const id = /\bnumFmtId="(\d+)"/.exec(m[1]!)?.[1];
+    if (id && formatos.has(Number(id))) indices.add(indice);
+  }
+  return indices;
+}
+
+function dataSerialExcel(valor: string, calendario1904: boolean): string {
+  if (!/^\d+(?:\.\d+)?$/.test(valor)) return valor;
+  const dias = Math.floor(Number(valor));
+  if (dias < (calendario1904 ? 0 : 1) || dias > 2_950_000 || (!calendario1904 && dias === 60)) return valor;
+  const epoca = calendario1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, dias < 60 ? 31 : 30);
+  return new Date(epoca + dias * 86_400_000).toISOString().slice(0, 10);
+}
+
 /**
  * Leitor mínimo de .xlsx (zip + XML), usado quando o ExcelJS não abre o
  * arquivo. Lê texto e número das células; data vem como o número de série do
@@ -142,8 +170,11 @@ export async function parseXlsxDireto(buf: Buffer, maxRows: number = MAX_ROWS_PE
   const zip = await JSZip.loadAsync(buf);
   const ler = async (nome: string) => (await zip.file(nome)?.async('string')) ?? '';
 
-  const compartilhadas = [...(await ler('xl/sharedStrings.xml')).matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => textoDe(m[1]!));
-  const nomes = [...(await ler('xl/workbook.xml')).matchAll(/<sheet [^>]*name="([^"]+)"/g)].map((m) => desescapar(m[1]!));
+  const compartilhadas = [...(await ler('xl/sharedStrings.xml')).matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map((m) => textoDe(m[1]!));
+  const workbook = await ler('xl/workbook.xml');
+  const nomes = [...workbook.matchAll(/<sheet [^>]*name="([^"]+)"/g)].map((m) => desescapar(m[1]!));
+  const calendario1904 = /<workbookPr\b[^>]*\bdate1904="(?:1|true)"/.test(workbook);
+  const datas = estilosDeData(await ler('xl/styles.xml'));
   const arquivos = Object.keys(zip.files)
     .filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n))
     .sort((a, b) => Number(a.match(/\d+/)![0]) - Number(b.match(/\d+/)![0]));
@@ -152,18 +183,19 @@ export async function parseXlsxDireto(buf: Buffer, maxRows: number = MAX_ROWS_PE
   for (const [i, arquivo] of arquivos.entries()) {
     const xml = await ler(arquivo);
     const linhas: string[][] = [];
-    for (const linha of xml.matchAll(/<row [^>]*>([\s\S]*?)<\/row>/g)) {
+    for (const linha of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
       const celulas: string[] = [];
-      for (const c of linha[1]!.matchAll(/<c r="([A-Z]+)\d+"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-        const dentro = c[3] ?? '';
-        const tipo = /t="(\w+)"/.exec(c[2] ?? '')?.[1];
+      for (const c of linha[1]!.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+        const ref = /\br="([A-Z]+)\d+"/.exec(c[1]!)?.[1];
+        if (!ref || colunaDe(ref) >= MAX_COLS_PER_SHEET) continue;
+        const dentro = c[2] ?? '';
+        const tipo = /\bt="(\w+)"/.exec(c[1]!)?.[1];
         const v = /<v>([\s\S]*?)<\/v>/.exec(dentro)?.[1];
         let valor = tipo === 's' && v != null ? (compartilhadas[Number(v)] ?? '') : v != null ? desescapar(v) : textoDe(dentro);
-        // Número de série de data do Excel (entre 1990 e 2100), sem casas decimais.
-        if (!tipo && /^\d{5}$/.test(valor) && Number(valor) > 32874 && Number(valor) < 73051 && /s="\d+"/.test(c[2] ?? '')) {
-          valor = new Date(Date.UTC(1899, 11, 30) + Number(valor) * 86_400_000).toISOString().slice(0, 10);
-        }
-        celulas[colunaDe(c[1]!)] = valor;
+        const estilo = Number(/\bs="(\d+)"/.exec(c[1]!)?.[1] ?? 0);
+        if ((!tipo || tipo === 'n') && datas.has(estilo)) valor = dataSerialExcel(valor, calendario1904);
+        if (tipo === 'd' && /^\d{4}-\d{2}-\d{2}T/.test(valor)) valor = valor.slice(0, 10);
+        celulas[colunaDe(ref)] = valor;
       }
       const cheia = Array.from(celulas, (x) => x ?? '');
       if (cheia.some((x) => x.trim())) linhas.push(cheia);
