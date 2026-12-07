@@ -31,9 +31,8 @@ beforeEach(() => {
 function transporte(falharAtividades = false) {
   request.mockImplementation(async (input, init) => {
     const url = new URL(String(input));
-    const prefer = new Headers(init?.headers).get('Prefer');
-    if (url.pathname.endsWith('/medico_automacao_config') && prefer?.includes('return=representation')) {
-      return Response.json([{ user_id: medico, geracao: 7 }]);
+    if (url.pathname.endsWith('/rpc/reservar_automacao_medica')) {
+      return Response.json(7);
     }
     if (url.pathname.endsWith('/medico_automacao_execucoes') && init?.method === 'POST') {
       return Response.json({ id: execucao });

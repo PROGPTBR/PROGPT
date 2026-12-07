@@ -8,6 +8,7 @@ out
 
 # Local env / secrets / logs
 .env*
+.hml-tls
 *.log
 dev.log
 

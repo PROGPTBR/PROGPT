@@ -27,8 +27,9 @@ export async function POST(req: Request) {
     // hora em hora: cada médico recebe no máximo um aviso por dia.
     const btg = await renovarConexoes().catch(() => ({ renovadas: 0, falhas: 0 }));
     const automacoes = await executarAutomacoesAgendadas().catch(() => ({ verificadas: 0, executadas: 0, falhas: 1 }));
-    const avisos = horaDeAvisar() ? await enviarAvisosDoDia() : { medicos: 0, enviados: 0 };
-    const lembretes = horaDeLembrar() ? await enviarLembretesDaAgenda() : { enviados: 0 };
+    const avisosAtivos = process.env.AREA_MEDICA_AVISOS !== 'false';
+    const avisos = avisosAtivos && horaDeAvisar() ? await enviarAvisosDoDia() : { medicos: 0, enviados: 0 };
+    const lembretes = avisosAtivos && horaDeLembrar() ? await enviarLembretesDaAgenda() : { enviados: 0 };
     return NextResponse.json({ ...avisos, lembretes: lembretes.enviados, btg, automacoes });
   }
 

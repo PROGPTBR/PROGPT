@@ -30,11 +30,11 @@ import type {
 // segura o isolamento entre médicos. Remover o filtro vaza paciente de um
 // médico para outro.
 
-const HOSPITAL = 'id, nome, email, prazo_pagamento_dias, demonstrativo_meses, demonstrativo_dia, regua, exemplo';
+const HOSPITAL = 'id, nome, email, cnpj, razao_social, emails_demonstrativos, email_notas, email_cobrancas, email_financeiro, pedido_nota_automatico, encaminhar_nota_auto, cobrar_auto, cobrar_tolerancia, cobrar_intervalo, cobrar_limite, cobrar_modelo, contador_prazo, contador_intervalo, contador_limite, prazo_pagamento_dias, demonstrativo_meses, demonstrativo_dia, regua, exemplo';
 const CIRURGIA =
   'id, hospital_id, data, competencia, paciente, procedimento, convenio, valor, origem, demonstrativo_id, cobrada_em, funcao, registro, atendimento, carteirinha, senha, tuss, hora, confirmar, cobrancas, observacao, exemplo';
 const DEMONSTRATIVO =
-  'id, hospital_id, referencia, recebido_em, valor_total, itens, nota_pedida_em, nota_numero, nota_emitida_em, nota_liquido, nota_enviada_em, pago_em, valor_pago, exemplo, tipo, pagador_nome, pagador_documento, pagador_contato';
+  'id, hospital_id, referencia, recebido_em, valor_total, itens, nota_pedida_em, nota_numero, nota_emitida_em, nota_liquido, nota_enviada_em, vencimento_em, contestacao_aberta, chave_fiscal, pago_em, valor_pago, recebido_alocado, ultimo_credito_em, exemplo, tipo, pagador_nome, pagador_documento, pagador_contato';
 export const CONFIG =
   'medico_nome, contador_nome, contador_email, medico_email, whatsapp_numero, chave_pix, avisos_email, avisos_whatsapp, lembretes_agenda, grupo_jid, grupo_nome, empresa_nome, empresa_cnpj, crm, especialidade, contato, banco_nome, secretaria_nome, secretaria_contato, inicio_status, inicio_em, documentos_auto, encaminhadores_documentos';
 const ENTRADA = 'id, canal, remetente, assunto, texto, recebido_em, tratado_em, leitura, processar_em, anexos_guardados, contexto';
@@ -46,10 +46,15 @@ function cirurgiaDe(r: Record<string, unknown>): Cirurgia {
 }
 
 function demonstrativoDe(r: Record<string, unknown>): Demonstrativo {
+  const { medico_alocacoes, ...campos } = r;
   return {
-    ...(r as Demonstrativo),
+    ...(campos as Demonstrativo),
     valor_total: Number(r.valor_total ?? 0),
     valor_pago: num(r.valor_pago),
+    recebido_alocado: Number(r.recebido_alocado ?? 0),
+    creditos_alocados: Array.isArray(medico_alocacoes)
+      ? medico_alocacoes.filter((a) => !a.estornado_em).map((a) => ({ valor: Number(a.valor), data: a.creditado_em as string }))
+      : [],
     nota_liquido: num(r.nota_liquido),
     itens: Array.isArray(r.itens) ? (r.itens as ItemDemonstrativo[]) : [],
   };
@@ -62,7 +67,7 @@ export async function carregarEstado(userId: string): Promise<Omit<EstadoMedico,
     db.from('medico_config').select(CONFIG).eq('user_id', userId).maybeSingle(),
     db.from('medico_hospitais').select(HOSPITAL).eq('user_id', userId).order('nome'),
     db.from('medico_cirurgias').select(CIRURGIA).eq('user_id', userId).order('data', { ascending: false }).limit(2000),
-    db.from('medico_demonstrativos').select(DEMONSTRATIVO).eq('user_id', userId).order('recebido_em', { ascending: false }).limit(500),
+    db.from('medico_demonstrativos').select(`${DEMONSTRATIVO}, medico_alocacoes(valor, creditado_em, estornado_em)`).eq('user_id', userId).order('recebido_em', { ascending: false }).limit(500),
     db.from('medico_entradas').select(ENTRADA).eq('user_id', userId).is('tratado_em', null).order('recebido_em').limit(400),
     db.from('medico_entradas').select(ENTRADA).eq('user_id', userId).eq('canal', 'upload').order('recebido_em', { ascending: false }).limit(100),
     // Nunca seleciona o refresh token: ele só é lido em lib/medico/btg.ts.
@@ -100,7 +105,7 @@ export async function salvarConfig(userId: string, config: Partial<MedicoConfig>
 
 export async function registrarEntrada(
   userId: string,
-  e: { canal: 'whatsapp' | 'email'; origem_id: string; remetente: string; assunto?: string; texto: string; recebido_em?: string; tratado_em?: string; anexos_resend?: import('@/lib/email/inbound').InboundAttachmentMeta[]; processar_em?: string; remetente_verificado?: string | null },
+  e: { canal: 'whatsapp' | 'email'; origem_id: string; remetente: string; assunto?: string; texto: string; recebido_em?: string; tratado_em?: string; anexos_resend?: import('@/lib/email/inbound').InboundAttachmentMeta[]; processar_em?: string | null; remetente_verificado?: string | null; cabecalhos?: Record<string, string> },
 ): Promise<boolean> {
   const db = getServerSupabase();
   // O trigger classifica atomicamente entradas recebidas durante um reset e
@@ -117,8 +122,10 @@ export async function registrarEntrada(
         texto: e.texto.slice(0, 60_000),
         ...(e.recebido_em ? { recebido_em: e.recebido_em } : {}),
         ...(e.tratado_em ? { tratado_em: e.tratado_em } : {}),
-        ...(e.processar_em ? { processar_em: e.processar_em, anexos_resend: e.anexos_resend ?? [] } : {}),
+        ...(e.processar_em ? { processar_em: e.processar_em } : {}),
+        ...(e.anexos_resend ? { anexos_resend: e.anexos_resend } : {}),
         ...(e.remetente_verificado !== undefined ? { remetente_verificado: e.remetente_verificado, autenticacao_consultada: true } : {}),
+        ...(e.cabecalhos && Object.keys(e.cabecalhos).length ? { cabecalhos_medicos: e.cabecalhos } : {}),
       },
       { onConflict: 'user_id,canal,origem_id', ignoreDuplicates: true },
     );
@@ -165,11 +172,13 @@ export async function criarHospital(userId: string, h: z.infer<typeof HospitalSc
     .insert({ user_id: userId, ...h })
     .select(HOSPITAL)
     .single();
+  if (error?.code === 'P0001' || error?.code === '23505') throw new RegraMedica('Hospital já cadastrado. Atualize o cadastro existente ou confira o CNPJ.');
   return error ? null : (data as Hospital);
 }
 
 export async function atualizarHospital(userId: string, id: string, h: Partial<z.infer<typeof HospitalSchema>>): Promise<boolean> {
   const { error } = await getServerSupabase().from('medico_hospitais').update(h).eq('user_id', userId).eq('id', id);
+  if (error?.code === 'P0001' || error?.code === '23505') throw new RegraMedica('Já existe um cadastro com esse nome ou CNPJ.');
   return !error;
 }
 
@@ -220,6 +229,7 @@ export async function atualizarDemonstrativo(
   patch: z.infer<typeof DemonstrativoPatchSchema>,
 ): Promise<boolean> {
   const { error } = await getServerSupabase().from('medico_demonstrativos').update(patch).eq('user_id', userId).eq('id', id);
+  if (error?.code === 'P0001') throw new RegraMedica('Revise as alocações bancárias antes de alterar os valores da nota.');
   return !error;
 }
 
@@ -234,6 +244,8 @@ export const RECURSOS = Object.keys(TABELA) as Recurso[];
 export async function apagar(userId: string, recurso: Recurso, id: string): Promise<boolean> {
   const db = getServerSupabase();
   if (recurso === 'demonstrativos') {
+    const alocacoes = await db.from('medico_alocacoes').select('id').eq('user_id', userId).eq('demonstrativo_id', id).limit(1);
+    if (alocacoes.error || alocacoes.data?.length) return false;
     // Cirurgias que só existiam por causa deste demonstrativo saem junto; as
     // que o médico anotou voltam a ficar em aberto (o FK já zera o vínculo).
     await db.from('medico_cirurgias').delete().eq('user_id', userId).eq('demonstrativo_id', id).eq('origem', 'demonstrativo');

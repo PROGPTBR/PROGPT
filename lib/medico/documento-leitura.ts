@@ -88,6 +88,7 @@ export type LeituraDocumento = {
   linhas: LinhaDocumento[];
   motivo: string | null;
   valorDocumento?: number;
+  demonstrativoSugerido?: string;
 };
 
 /** Um valor de nota ou comprovante só sai de um rótulo explícito, sem somar números do documento. */

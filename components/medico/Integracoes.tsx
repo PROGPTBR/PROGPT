@@ -201,6 +201,11 @@ export function Integracoes({ estado, enviar, recarregar, irPara }: PropsDaAba) 
         <h2 className="flex items-center gap-2 text-base font-semibold">
           <Mail className="h-5 w-5 text-medico" aria-hidden /> E-mail
         </h2>
+        <ul className="mt-3 space-y-1 text-sm">
+          <li>Faturamento agendado · {integracoes.faturamento_auto && integracoes.email_envio && integracoes.email_entrada ? 'Disponível para hospitais autorizados' : 'Indisponível'}</li>
+          <li>Validação fiscal automática · {integracoes.validacao_fiscal && integracoes.faturamento_auto ? 'Verificador configurado' : 'Conferência manual'}</li>
+          <li>Cobranças automáticas · {integracoes.cobranca_auto && integracoes.email_envio && integracoes.email_entrada ? 'Disponíveis com autorização e evidência da pendência' : 'Desativadas ou sem configuração'}</li>
+        </ul>
         <div className="mt-2 space-y-3 text-sm">
           <div>
             <p className="font-medium">Envio automático {integracoes.email_envio ? <Selo cor="verde">Ligado</Selo> : <Selo cor="amarelo">Desligado no servidor</Selo>}</p>
@@ -219,6 +224,7 @@ export function Integracoes({ estado, enviar, recarregar, irPara }: PropsDaAba) 
                 <span className={ROTULO}>Seus e-mails de encaminhamento (um por linha)</span>
                 <textarea rows={2} value={encaminhadores} onChange={(e) => setEncaminhadores(e.target.value)} className={CAMPO}
                   placeholder="Seu endereço no Gmail ou Outlook" />
+                <span className="text-xs text-muted-foreground">Mensagens encaminhadas só seguem automaticamente quando o remetente passa em DKIM e DMARC. Se a regra reescrever ou invalidar a autenticação, confira o original em Demonstrativos.</span>
               </label>
               <div><Botao ocupado={salvandoDocumentos} onClick={salvarDocumentos}>Salvar preferências de documentos</Botao></div>
             </div>
@@ -244,11 +250,11 @@ export function Integracoes({ estado, enviar, recarregar, irPara }: PropsDaAba) 
           ) : integracoes.btg ? (
             <Selo cor="azul">Pronto para ligar</Selo>
           ) : (
-            <Selo cor="amarelo">Aguardando o BTG</Selo>
+            <Selo cor="amarelo">Homologação e validação pendentes</Selo>
           )}
         </h2>
         <p className="mt-2 text-sm text-muted-foreground">
-          Com a conta ligada, cada pagamento do hospital que cair no BTG com o valor da nota marca a nota como paga sozinho. A permissão é só de leitura: o sistema não paga, não transfere e não vê a sua senha.
+          Com a conta ligada, o BTG envia movimentos para conferência. A permissão bancária é de leitura.
         </p>
         <div className="mt-3 grid gap-4 text-sm md:grid-cols-2">
           <div>
@@ -260,7 +266,7 @@ export function Integracoes({ estado, enviar, recarregar, irPara }: PropsDaAba) 
             </ul>
           </div>
           <div>
-            <p className="font-medium">{integracoes.btg || estado.conta ? 'Como ligar (1 minuto)' : 'Enquanto o BTG libera'}</p>
+            <p className="font-medium">{integracoes.btg || estado.conta ? 'Como ligar' : 'Conferência por arquivo'}</p>
             {integracoes.btg || estado.conta ? (
               <ol className="mt-1 list-decimal space-y-1 pl-5 text-muted-foreground">
                 <li>Abra a aba Banco, digite o CNPJ e clique em Conectar BTG.</li>
@@ -269,7 +275,7 @@ export function Integracoes({ estado, enviar, recarregar, irPara }: PropsDaAba) 
               </ol>
             ) : (
               <p className="mt-1 text-muted-foreground">
-                A ligação direta está pronta e espera o BTG liberar o aplicativo da 2B Supply; você não precisa fazer nada. Até lá, confira os pagamentos pelo extrato: baixe o extrato em OFX no BTG e abra na aba Banco. O sistema mostra quais notas foram pagas.
+                A integração foi desenvolvida e depende de homologação, configuração e validação com o BTG. Você já pode importar um extrato OFX na aba Banco.
               </p>
             )}
           </div>
@@ -290,11 +296,11 @@ export function Integracoes({ estado, enviar, recarregar, irPara }: PropsDaAba) 
 type Confirmacao = { codigo: string | null; link: string | null; recebido_em: string | null };
 
 /** Passo a passo para o médico encaminhar do Gmail só os e-mails dos hospitais. */
-function EncaminharDoGmail({ endereco, hospitais, recebido }: { endereco: string; hospitais: { nome: string; email: string }[]; recebido: boolean }) {
+function EncaminharDoGmail({ endereco, hospitais, recebido }: { endereco: string; hospitais: { nome: string; email: string; emails_demonstrativos?: string[] }[]; recebido: boolean }) {
   const [confirmacao, setConfirmacao] = useState<Confirmacao | null>(null);
   const [buscando, setBuscando] = useState(false);
-  const filtro = filtroDosHospitais(hospitais.map((h) => h.email));
-  const semEmail = hospitais.filter((h) => !h.email.trim());
+  const filtro = filtroDosHospitais(hospitais.flatMap((h) => [h.email, ...(h.emails_demonstrativos ?? [])]));
+  const semEmail = hospitais.filter((h) => !h.email.trim() && !h.emails_demonstrativos?.length);
 
   const buscar = useCallback(async () => {
     setBuscando(true);

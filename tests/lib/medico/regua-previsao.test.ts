@@ -101,7 +101,7 @@ describe('previsão do mês e relatório da semana', () => {
         hospitais: [H],
         cirurgias: [],
         demonstrativos: [
-          dem({ id: 'paga', valor_total: 1000, pago_em: '2026-11-10', valor_pago: 900 }),
+          dem({ id: 'paga', valor_total: 1000, nota_liquido: 900, pago_em: '2026-11-10', valor_pago: 900 }),
           dem({ id: 'enviada', valor_total: 2000, nota_pedida_em: '2026-11-01', nota_emitida_em: '2026-11-02', nota_enviada_em: '2026-11-03' }), // cai em 03/12: fora do mês
           dem({ id: 'recebida', valor_total: 4000, recebido_em: '2026-11-22' }),
         ],
@@ -134,9 +134,10 @@ describe('previsão do mês e relatório da semana', () => {
 });
 
 describe('líquido da nota (sub-projeto 118)', () => {
-  it('crédito igual ao líquido da nota (depois das retenções) é conciliação certa', () => {
+  it('crédito igual ao líquido sem identificação do pagador exige conferência', () => {
     const nota = dem({ id: 'n', valor_total: 9251.84, nota_liquido: 8682.85, nota_emitida_em: '2026-10-15', nota_enviada_em: '2026-10-16' });
     const creditos = lerExtrato(['data;descricao;valor', '20/11/2026;TED IMPAR SERVICOS;8.682,85'].join('\n'));
-    expect(sugerirPagamentos(creditos, [nota], [H])).toMatchObject([{ demonstrativo_id: 'n', confianca: 'certa', diferenca: 0 }]);
+    expect(sugerirPagamentos(creditos, [nota], [H])).toMatchObject([{ demonstrativo_id: 'n', confianca: 'provavel', diferenca: 0 }]);
+    expect(sugerirPagamentos(creditos, [nota, { ...nota, id: 'outra' }], [H])).toEqual([]);
   });
 });

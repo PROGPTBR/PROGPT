@@ -28,10 +28,10 @@ const secret = 'whsec_' + secretBytes.toString('base64');
 const emailId = 'email-ficticio-01';
 const hospital = 'Hospital fictício <contato@hospital.exemplo.test>';
 
-function delivery(to: string, from = hospital, id = emailId) {
+function delivery(to: string, from = hospital, id = emailId, receivedFor?: string[]) {
   const body = JSON.stringify({
     type: 'email.received',
-    data: { email_id: id, to: [to], from, subject: 'Demonstrativo fictício' },
+    data: { email_id: id, to: [to], from, subject: 'Demonstrativo fictício', received_for: receivedFor },
   });
   const timestamp = String(Math.floor(Date.now() / 1000));
   const msgId = 'msg-ficticio';
@@ -158,6 +158,7 @@ beforeEach(() => {
   vi.stubEnv('RESEND_WEBHOOK_SECRET', secret);
   vi.stubEnv('RESEND_INBOUND_DOMAIN', 'entrada.exemplo.test');
   vi.stubEnv('RESEND_API_KEY', 're_ficticia');
+  vi.stubEnv('AREA_MEDICA_AUTOMACOES_PILOTOS', userA);
   vi.spyOn(console, 'error').mockImplementation(() => {});
   bancoFicticio();
 });
@@ -216,6 +217,22 @@ describe('e-mail médico nas duas rotas assinadas', () => {
     expect((await comprador(delivery(alias('medico', userA)))).status).toBe(200);
     await executarAutomacoesAgendadas();
     expect(aplicacoes).toHaveLength(1);
+  });
+
+  it.each([
+    { spf: 'fail', dkim: 'pass', dmarc: 'pass', verificado: true },
+    { spf: 'pass', dkim: 'pass', dmarc: 'pass', verificado: true },
+    { spf: 'pass', dkim: 'fail', dmarc: 'pass', verificado: false },
+    { spf: 'fail', dkim: 'pass', dmarc: 'gray', verificado: false },
+  ])('atribui encaminhamento com SPF $spf, DKIM $dkim e DMARC $dmarc', async ({ spf, dkim, dmarc, verificado }) => {
+    const pessoal = 'piloto@example.test';
+    const destino = alias('medico', userA);
+    const remetente = 'contato@hospital.exemplo.test';
+    resendFetch.mockResolvedValue(Response.json({ text: 'Teste', html: null, from: remetente, to: [pessoal],
+      received_for: [destino], authentication: { spf, dkim, dmarc } }));
+    const r = await comprador(delivery(pessoal, hospital, emailId, [destino]));
+    expect(await r.json()).toMatchObject({ area_medica: true });
+    expect([...entradas.values()]).toMatchObject([{ user_id: userA, remetente_verificado: verificado ? remetente : null }]);
   });
 
   it('encaminha corpo com quantidades e totais para conferência, sem criar linhas', async () => {

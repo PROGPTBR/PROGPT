@@ -1,0 +1,49 @@
+import { createHash } from 'node:crypto';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cabecalhosDeResposta, referenciasOutbox } from '@/lib/medico/correlacao-email';
+import { chaveNfseNacional, validarNfseNacional } from '@/lib/medico/validacao-fiscal';
+import { rodadaDeEnvio } from '@/lib/medico/faturamento-automatico';
+
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+const a = 'ec393dc4-8020-40a2-afd4-b2ad0b96de10';
+const b = '7d35a7dc-975c-4297-93c2-31a2a7146ada';
+const chave = '1'.repeat(50);
+const xml = Buffer.from(`<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS${chave}"/></NFSe>`);
+const esperado = { emitente: '11111111000111', tomador: '22222222000122', razao: 'Hospital Fictício', total: 100, pedidoEm: '2026-01-01' };
+
+describe('automação de e-mail sem acesso externo', () => {
+  it('usa a referência da resposta direta e rejeita referências conflitantes no assunto', () => {
+    expect(referenciasOutbox(`Re: [2B-${a}]`, cabecalhosDeResposta({ 'In-Reply-To': `<${b}@2bsupply.ia.br>` }))).toEqual([b]);
+    expect(referenciasOutbox(`Re: [2B-${a}]`, { references: `<${b}@2bsupply.ia.br>` })).toEqual([]);
+  });
+  it('separa a chave extraída da autenticação fiscal e rejeita XML adulterado ou nota cancelada', async () => {
+    expect(chaveNfseNacional(xml)).toBe(chave);
+    expect(chaveNfseNacional(Buffer.concat([Buffer.from('<!DOCTYPE NFSe>'), xml]))).toBeNull();
+    expect(await validarNfseNacional(a, xml, esperado)).toMatchObject({ ok: false });
+    vi.stubEnv('AREA_MEDICA_AUTOMACOES_PILOTOS', a);
+    vi.stubEnv('AREA_MEDICA_VALIDACAO_FISCAL_URL', 'https://test.example.invalid/fiscal');
+    vi.stubEnv('AREA_MEDICA_VALIDACAO_FISCAL_TOKEN', 'ficticio');
+    const dados = {
+      chave, sha256: createHash('sha256').update(xml).digest('hex'), situacao: 'autorizada',
+      emitenteCnpj: esperado.emitente, tomadorCnpj: esperado.tomador, tomadorRazaoSocial: esperado.razao,
+      numero: '123', emitidaEm: '2026-01-02', brutoCentavos: 10000, liquidoCentavos: 8500,
+    };
+    const fetch = vi.fn(async () => Response.json(dados));
+    vi.stubGlobal('fetch', fetch);
+    expect(await validarNfseNacional(b, xml, esperado)).toMatchObject({ ok: false });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(await validarNfseNacional(a, xml, esperado)).toMatchObject({ ok: true });
+    expect(fetch.mock.calls).toHaveLength(1);
+    expect(await validarNfseNacional(a, Buffer.concat([xml, Buffer.from('\n')]), esperado)).toMatchObject({ ok: false });
+    dados.situacao = 'cancelada';
+    expect(await validarNfseNacional(a, xml, esperado)).toMatchObject({ ok: false, motivo: expect.stringContaining('cancelada') });
+  });
+  it('limita lembretes e não reenvia entregas incertas', () => {
+    const t = { id: a, acao: 'lembrete_contador' as const, rodada: 1, status: 'enviado', enviado_em: '2026-11-01T15:00:00Z' };
+    expect(rodadaDeEnvio([t], 7, 3, '2026-11-07')).toBeNull();
+    expect(rodadaDeEnvio([t], 7, 3, '2026-11-08')).toBe(2);
+    expect(rodadaDeEnvio([t], 7, 1, '2026-11-09')).toBeNull();
+    expect(rodadaDeEnvio([{ ...t, status: 'revisao' }], 7, 3, '2026-11-09')).toBeNull();
+  });
+});

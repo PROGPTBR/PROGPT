@@ -5,7 +5,7 @@ import { ChevronDown, FileUp, Mail, Paperclip, Plus, Trash2, Undo2, Zap } from '
 import { toast } from 'sonner';
 
 import { CompradorImportDialog } from '@/components/assistants/CompradorImportDialog';
-import { casarItens, ETAPA_LABEL, ETAPA_LABEL_DIRETO, ETAPAS, etapaDe, PROXIMO_PASSO, PROXIMO_PASSO_DIRETO, totalDosItens, type Etapa } from '@/lib/medico/conciliacao';
+import { casarItens, ETAPA_LABEL, ETAPA_LABEL_DIRETO, ETAPAS, etapaDe, PROXIMO_PASSO, PROXIMO_PASSO_DIRETO, saldoDaNota, situacaoFinanceira, totalDosItens, valorRecebido, type Etapa } from '@/lib/medico/conciliacao';
 import { cobrancaAoPaciente, envioDaNota, pedidoDeNota, pedidoDeNotaDireto } from '@/lib/medico/mensagens';
 import { ItemDemonstrativoSchema, type Demonstrativo, type Entrada } from '@/lib/medico/types';
 import { TIPOS_ENTRADA } from '@/lib/medico/documento-leitura';
@@ -61,21 +61,30 @@ export function Demonstrativos(props: PropsDaAba & { abrir?: string | null }) {
         </div>
       </div>
 
-      {emails.map((e) => (
+      {emails.map((e) => {
+        const processando = !!e.processar_em && Date.parse(e.processar_em) > Date.now();
+        return (
         <div key={e.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-medico/40 bg-medico/5 px-4 py-3 text-sm">
           <div className="min-w-0 space-y-1">
             <p><Mail className="mr-1.5 inline h-4 w-4 text-medico" aria-hidden />
               <strong>Chegou por e-mail:</strong> {e.assunto || 'sem assunto'}
               <span className="text-muted-foreground"> · {e.remetente}</span>
             </p>
-            {e.processar_em ? <p>Aguardando processamento automático.</p> : e.leitura && (
+            {processando ? <p>Aguardando processamento.</p> : e.leitura && (
               <p><strong>{TIPOS_ENTRADA[e.leitura.tipo]}.</strong> {e.leitura.motivo}
                 {e.leitura.valorDocumento !== undefined && <> Valor indicado no documento: {brl(e.leitura.valorDocumento)}.</>}
+                {e.leitura.demonstrativoSugerido && <> <a className="underline" href={`#demonstrativo-${e.leitura.demonstrativoSugerido}`}>Ver demonstrativo sugerido</a>.</>}
               </p>
+            )}
+            {!processando && e.leitura?.tipo === 'nota' && (
+              <p>Notas em PDF e XML sem validação fiscal confirmada exigem conferência antes do envio ao hospital.</p>
             )}
             {e.anexos_guardados?.map((a) => (
               <a key={a.id} className="mr-3 inline-flex gap-1 underline" href={`/api/medico/documentos/${a.id}`} title={TIPOS_ENTRADA[a.tipo]}><Paperclip className="h-4 w-4" aria-hidden />{a.nome}</a>
             ))}
+            {!processando && e.leitura?.demonstrativoSugerido && (
+              <VincularNotaRecebida entrada={e} hoje={hoje} enviar={enviar} />
+            )}
             {!!e.leitura?.linhas.length && (
               <details>
                 <summary className="cursor-pointer">Dados identificados ({e.leitura.linhas.length})</summary>
@@ -96,12 +105,13 @@ export function Demonstrativos(props: PropsDaAba & { abrir?: string | null }) {
             <Botao tipo="secundario" onClick={() => void enviar('POST', '/entradas', { ids: [e.id] }, 'E-mail descartado.')}>
               Descartar
             </Botao>
-            {!e.processar_em && <Botao tipo="secundario" onClick={() => void enviar('PATCH', '/entradas', { id: e.id }, 'Entrada reagendada.')}>Reprocessar</Botao>}
-            {!e.processar_em && (!e.leitura || ['autorizacao', 'complementar'].includes(e.leitura.tipo)) &&
+            {!processando && <Botao tipo="secundario" onClick={() => void enviar('PATCH', '/entradas', { id: e.id }, 'Conferência do e-mail concluída.')}>{e.leitura ? 'Reprocessar' : 'Ler e-mail e anexos'}</Botao>}
+            {!processando && (!e.leitura || ['autorizacao', 'complementar'].includes(e.leitura.tipo)) &&
               <Botao onClick={() => setConferindo(e)}>Conferir demonstrativo</Botao>}
           </div>
         </div>
-      ))}
+        );
+      })}
 
       {estado.demonstrativos.length === 0 ? (
         emails.length === 0 && <p className={`${CARTAO} text-sm text-muted-foreground`}>Nenhum demonstrativo registrado ainda.</p>
@@ -117,6 +127,51 @@ export function Demonstrativos(props: PropsDaAba & { abrir?: string | null }) {
       {conferindo && <NovoDemonstrativo {...props} entrada={conferindo} onFechar={() => setConferindo(null)} />}
       {direto && <NovaCobrancaDireta {...props} onFechar={() => setDireto(false)} />}
     </div>
+  );
+}
+
+function VincularNotaRecebida({ entrada, hoje, enviar }: { entrada: Entrada; hoje: string; enviar: PropsDaAba['enviar'] }) {
+  const anexos = entrada.anexos_guardados?.filter((a) => a.tipo === 'nota') ?? [];
+  const [documento, setDocumento] = useState(anexos.length === 1 ? anexos[0]!.id : '');
+  const [numero, setNumero] = useState('');
+  const [data, setData] = useState(hoje);
+  const [total, setTotal] = useState('');
+  const [liquido, setLiquido] = useState('');
+  const [conferiu, setConferiu] = useState(false);
+  const [ocupado, setOcupado] = useState(false);
+  if (!anexos.length) return null;
+
+  async function vincular() {
+    setOcupado(true);
+    try {
+      await enviar('POST', '/entradas/confirmar-nota', {
+        entrada_id: entrada.id, documento_id: documento, numero, data,
+        total: lerNumero(total), liquido: lerNumero(liquido),
+      }, 'Nota fiscal vinculada.');
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  return (
+    <details className="mt-2">
+      <summary>Vincular nota após conferência</summary>
+      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+        <label><span className={ROTULO}>Anexo fiscal</span>
+          <select className={CAMPO} value={documento} onChange={(e) => setDocumento(e.target.value)}>
+            <option value="">Selecione o anexo</option>
+            {anexos.map((anexo) => <option key={anexo.id} value={anexo.id}>{anexo.nome}</option>)}
+          </select>
+        </label>
+        <label><span className={ROTULO}>Número fiscal</span><input className={CAMPO} value={numero} onChange={(e) => setNumero(e.target.value)} /></label>
+        <label><span className={ROTULO}>Data de emissão</span><input className={CAMPO} type="date" max={hoje} value={data} onChange={(e) => setData(e.target.value)} /></label>
+        <label><span className={ROTULO}>Valor bruto</span><input className={CAMPO} inputMode="decimal" value={total} onChange={(e) => setTotal(e.target.value)} /></label>
+        <label><span className={ROTULO}>Valor líquido após retenções (opcional)</span><input className={CAMPO} inputMode="decimal" value={liquido} onChange={(e) => setLiquido(e.target.value)} /></label>
+        <label className="flex items-center gap-2 sm:col-span-2"><input type="checkbox" checked={conferiu} onChange={(e) => setConferiu(e.target.checked)} /> Conferi o original e os dados fiscais</label>
+        <div><Botao ocupado={ocupado} desabilitado={!conferiu || !documento || !numero.trim() || !data || !(lerNumero(total) ?? 0) || (!!liquido.trim() && !(lerNumero(liquido) ?? 0))}
+          onClick={() => void vincular()}>Registrar nota vinculada</Botao></div>
+      </div>
+    </details>
   );
 }
 
@@ -138,7 +193,7 @@ function CartaoDoDemonstrativo({ d, estado, hoje, enviar, recarregar }: PropsDaA
   const [numero, setNumero] = useState('');
   const [dataNota, setDataNota] = useState(hoje);
   const [liquido, setLiquido] = useState('');
-  const [valorPago, setValorPago] = useState(String(d.valor_total.toFixed(2)).replace('.', ','));
+  const [valorPago, setValorPago] = useState(String(saldoDaNota(d).toFixed(2)).replace('.', ','));
   const [dataPago, setDataPago] = useState(hoje);
   const [ocupado, setOcupado] = useState(false);
   if (!hospital) return null;
@@ -161,10 +216,10 @@ function CartaoDoDemonstrativo({ d, estado, hoje, enviar, recarregar }: PropsDaA
     void gravar(patch, 'Etapa desfeita.');
   }
 
-  const pagoAMenos = d.pago_em && d.valor_pago != null && d.valor_pago < d.valor_total - 0.005;
+  const temSituacaoFinanceira = d.nota_enviada_em || d.pago_em || d.recebido_alocado;
 
   return (
-    <article className="rounded-3xl bg-neutral-50 p-4 ring-1 ring-black/[0.05] sm:p-5 lg:rounded-[2rem] lg:bg-white lg:p-6">
+    <article id={`demonstrativo-${d.id}`} className="rounded-3xl bg-neutral-50 p-4 ring-1 ring-black/[0.05] sm:p-5 lg:rounded-[2rem] lg:bg-white lg:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="truncate text-base font-semibold">{direto ? d.pagador_nome || 'Paciente' : hospital.nome}</h3>
@@ -189,12 +244,22 @@ function CartaoDoDemonstrativo({ d, estado, hoje, enviar, recarregar }: PropsDaA
         {d[DATA_DA_ETAPA[etapa]] ? ` desde ${dataBr(d[DATA_DA_ETAPA[etapa]] as string)}` : ''}
       </p>
 
-      {pagoAMenos && (
-        <p className="mt-3 rounded-xl bg-red-500/10 px-3 py-2 text-sm text-red-800 dark:text-red-200">
-          {direto ? 'O paciente' : 'O hospital'} pagou {brl(d.valor_pago)} e {direto ? 'a cobrança era de' : 'o demonstrativo dizia'} {brl(d.valor_total)}: faltam {brl(d.valor_total - d.valor_pago!)}.
+      {!!temSituacaoFinanceira && (
+        <p className="mt-3 rounded-xl bg-neutral-100 px-3 py-2 text-sm">
+          {situacaoFinanceira(d, estado.hospitais, hoje)} · recebido {brl(valorRecebido(d))} · saldo {brl(saldoDaNota(d))}
         </p>
       )}
 
+      {!direto && d.nota_enviada_em && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+          {d.vencimento_em && <span>Vencimento: {dataBr(d.vencimento_em)}</span>}
+          {d.contestacao_aberta && <Selo cor="amarelo">Cobrança em revisão</Selo>}
+          {etapa !== 'pago' && <Botao tipo="secundario" ocupado={ocupado}
+            onClick={() => void gravar({ contestacao_aberta: !d.contestacao_aberta }, d.contestacao_aberta ? 'Revisão encerrada.' : 'Cobrança suspensa para revisão.')}>
+            {d.contestacao_aberta ? 'Encerrar revisão' : 'Suspender para revisão'}
+          </Botao>}
+        </div>
+      )}
       {etapa !== 'pago' && (
         <div className="mt-4">
           <p className="sr-only">Agora: {(direto ? PROXIMO_PASSO_DIRETO : PROXIMO_PASSO)[etapa]}</p>
@@ -211,7 +276,7 @@ function CartaoDoDemonstrativo({ d, estado, hoje, enviar, recarregar }: PropsDaA
               </label>
               <label>
                 <span className={`${ROTULO} flex items-center gap-1`}>
-                  Líquido da nota (R$) <Info>O valor que vai cair na conta: o total da nota menos as retenções (IRRF, PIS/COFINS/CSLL, ISS). Está no campo Valor líquido da NFS-e. Com ele, a conciliação do banco fecha sozinha.</Info>
+                  Líquido da nota (R$) <Info>Valor da NFS-e após retenções. É usado para calcular o saldo a receber.</Info>
                 </span>
                 <input value={liquido} onChange={(e) => setLiquido(e.target.value)} inputMode="decimal" className={`${CAMPO} !w-36`} />
               </label>
@@ -221,7 +286,9 @@ function CartaoDoDemonstrativo({ d, estado, hoje, enviar, recarregar }: PropsDaA
             </div>
           )}
           {etapa === 'nota_emitida' && <Botao onClick={() => setMensagem('envio')}>{direto ? 'Enviar a nota e o Pix ao paciente' : 'Enviar a nota ao hospital'}</Botao>}
-          {etapa === 'nota_enviada' && (
+          {etapa === 'nota_enviada' && (valorRecebido(d) > 0 ? (
+            <p className="text-sm">Registre os próximos créditos na aba Banco para preservar o histórico.</p>
+          ) : (
             <div className="flex flex-wrap items-end gap-2">
               <label>
                 <span className={ROTULO}>Valor que caiu na conta (R$)</span>
@@ -239,7 +306,7 @@ function CartaoDoDemonstrativo({ d, estado, hoje, enviar, recarregar }: PropsDaA
                 Confirmar pagamento
               </Botao>
             </div>
-          )}
+          ))}
         </div>
       )}
 

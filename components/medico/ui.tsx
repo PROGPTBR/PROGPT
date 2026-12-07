@@ -61,10 +61,11 @@ export type EnvioAutomatico = {
 
 export async function chamar<T>(metodo: string, caminho: string, corpo?: unknown): Promise<{ ok: true; dados: T } | { ok: false; mensagem: string }> {
   try {
+    const multipart = corpo instanceof FormData;
     const res = await fetch(`/api/medico${caminho}`, {
       method: metodo,
-      headers: corpo === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: corpo === undefined ? undefined : JSON.stringify(corpo),
+      headers: corpo === undefined || multipart ? undefined : { 'Content-Type': 'application/json' },
+      body: multipart ? corpo : corpo === undefined ? undefined : JSON.stringify(corpo),
     });
     const dados = (await res.json().catch(() => ({}))) as T & { message?: string };
     if (!res.ok) return { ok: false, mensagem: dados.message ?? 'Não foi possível concluir agora. Tente de novo.' };

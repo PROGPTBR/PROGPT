@@ -109,6 +109,8 @@ const ReceivedEmailSchema = z.object({
   from: z.string().nullish(),
   to: z.array(z.string()).nullish(),
   received_for: z.array(z.string()).nullish(),
+  headers: z.record(z.string(), z.string()).nullish(),
+  message_id: z.string().nullish(),
   authentication: z.object({
     dmarc: z.string().nullish(),
     dkim: z.string().nullish(),
@@ -190,7 +192,7 @@ export async function fetchInboundEmailEnvelope(emailId: string, attachments: In
   const text = email.text?.trim() || (email.html ? stripHtml(email.html) : '');
   const byId = new Map((email.attachments ?? attachments).map((attachment) => [attachment.id, attachment]));
   return { text, html: email.html, attachments: [...byId.values()], from: email.from, to: email.to,
-    receivedFor: email.received_for, authentication: email.authentication };
+    receivedFor: email.received_for, authentication: email.authentication, headers: email.headers, messageId: email.message_id };
 }
 
 export async function fetchInboundEmailContent(

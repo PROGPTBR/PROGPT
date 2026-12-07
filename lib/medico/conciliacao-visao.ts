@@ -1,4 +1,4 @@
-import { ficouDeFora } from './conciliacao';
+import { ficouDeFora, pagamentoIntegral } from './conciliacao';
 import type { EstadoMedico } from './types';
 
 export const SITUACOES_CONCILIACAO = [
@@ -37,7 +37,7 @@ export function linhasDaConciliacao(estado: Pick<EstadoMedico, 'cirurgias' | 'de
     const item = demonstrativo?.itens.find((linha) => linha.cirurgia_id === cirurgia.id) ?? null;
     const autorizado = item?.valor ?? null;
     let situacao: SituacaoConciliacao;
-    if (demonstrativo?.pago_em) situacao = 'Pago';
+    if (demonstrativo && pagamentoIntegral(demonstrativo)) situacao = 'Pago';
     else if (demonstrativo && autorizado !== null) {
       if (cirurgia.valor !== null && autorizado < cirurgia.valor - 0.005) situacao = 'Autorização parcial';
       else if (cirurgia.valor !== null && Math.abs(autorizado - cirurgia.valor) > 0.005) situacao = 'Divergência de valores';

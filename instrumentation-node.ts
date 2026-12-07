@@ -15,7 +15,10 @@ export function iniciarAgendador() {
   if (g.__areaMedicaAvisos) return;
   g.__areaMedicaAvisos = true;
 
+  let rodando = false;
   const rodar = async () => {
+    if (rodando) return;
+    rodando = true;
     try {
       // Mantém viva a autorização dos médicos no BTG (o refresh token vence em 10 dias).
       const { renovarConexoes } = await import('@/lib/medico/btg');
@@ -35,6 +38,8 @@ export function iniciarAgendador() {
       if (r.enviados > 0) console.log(`[medico/avisos] ${r.enviados} aviso(s) enviado(s)`);
     } catch (err) {
       console.error('[medico/avisos] rodada falhou:', err instanceof Error ? err.message : err);
+    } finally {
+      rodando = false;
     }
   };
 

@@ -8,6 +8,7 @@ import { lembreteDaVespera } from './agenda';
 import { avisoDoDia } from './aviso-texto';
 import { enviarTexto, estadoDaInstancia, INSTANCIA_AVISOS, numeroLimpo, whatsappConfigurado } from './evolution';
 import { carregarEstado } from './service';
+import { medicoEhPiloto, medicosPilotos } from './pilotos';
 
 // Avisos fora da tela (sub-projeto 101): uma vez por dia, de manhã, o médico
 // recebe por WhatsApp e por e-mail o que está parado. Dia sem pendência não
@@ -21,7 +22,27 @@ export type ResultadoAviso = { enviado: boolean; email: boolean; whatsapp: boole
 export async function enviarAvisoPara(userId: string, emailDaConta: string | null): Promise<ResultadoAviso> {
   const hoje = hojeEmBrasilia();
   const estado = await carregarEstado(userId);
-  const aviso = avisoDoDia(estado, hoje, `${configuredAppUrl()}/area-medica`);
+  const aguardando = new Set<string>();
+  if (medicoEhPiloto(userId) && process.env.AREA_MEDICA_FATURAMENTO_AUTO === 'true' && process.env.RESEND_INBOUND_DOMAIN) {
+    const db = getServerSupabase();
+    const [config, fila] = await Promise.all([
+      db.from('medico_automacao_config').select('estado').eq('user_id', userId).maybeSingle(),
+      db.from('medico_outbox').select('demonstrativo_id,acao,status').eq('user_id', userId)
+        .in('acao',['pedido_nota','lembrete_contador']),
+    ]);
+    if (config.data?.estado === 'ativa' && !fila.error) {
+      for (const d of estado.demonstrativos) {
+        if (!d.nota_pedida_em || d.nota_emitida_em || d.nota_enviada_em || d.nota_numero || d.contestacao_aberta || d.exemplo) continue;
+        const hospital = estado.hospitais.find((h) => h.id === d.hospital_id && h.pedido_nota_automatico);
+        if (!hospital) continue;
+        const envios = (fila.data ?? []).filter((m) => m.demonstrativo_id === d.id);
+        if (envios.some((m) => m.status === 'falhou' || m.status === 'revisao')) continue;
+        if (envios.some((m) => m.acao === 'pedido_nota' && m.status === 'enviado') &&
+          envios.filter((m) => m.acao === 'lembrete_contador' && m.status === 'enviado').length < (hospital.contador_limite ?? 2)) aguardando.add(d.id);
+      }
+    }
+  }
+  const aviso = avisoDoDia(estado, hoje, `${configuredAppUrl()}/area-medica`, aguardando);
   if (!aviso) return { enviado: false, email: false, whatsapp: false, motivo: 'Nada pendente hoje.' };
 
   const { config } = estado;
@@ -59,17 +80,21 @@ export async function enviarAvisoPara(userId: string, emailDaConta: string | nul
  * `ultimo_aviso_em`: se dois processos rodarem ao mesmo tempo, só um envia.
  */
 export async function enviarAvisosDoDia(): Promise<{ medicos: number; enviados: number }> {
+  const pilotos = medicosPilotos();
+  if (!pilotos.length) return { medicos: 0, enviados: 0 };
   const hoje = hojeEmBrasilia();
   const db = getServerSupabase();
   const { data: configs } = await db
     .from('medico_config')
     .select('user_id')
+    .in('user_id', pilotos)
     .or(`ultimo_aviso_em.is.null,ultimo_aviso_em.lt.${hoje}`)
     .or('avisos_email.eq.true,avisos_whatsapp.eq.true')
     .limit(500);
 
   let enviados = 0;
   for (const { user_id } of configs ?? []) {
+    if (!medicoEhPiloto(user_id)) continue;
     const { data: reservado } = await db
       .from('medico_config')
       .update({ ultimo_aviso_em: hoje })
@@ -115,17 +140,21 @@ export function horaDeLembrar(agora: Date = new Date()): boolean {
  * não duplica.
  */
 export async function enviarLembretesDaAgenda(): Promise<{ enviados: number }> {
+  const pilotos = medicosPilotos();
+  if (!pilotos.length) return { enviados: 0 };
   const hoje = hojeEmBrasilia();
   const db = getServerSupabase();
   const { data: configs } = await db
     .from('medico_config')
     .select('user_id')
+    .in('user_id', pilotos)
     .eq('lembretes_agenda', true)
     .or(`ultimo_lembrete_em.is.null,ultimo_lembrete_em.lt.${hoje}`)
     .limit(500);
 
   let enviados = 0;
   for (const { user_id } of configs ?? []) {
+    if (!medicoEhPiloto(user_id)) continue;
     const { data: reservado } = await db
       .from('medico_config')
       .update({ ultimo_lembrete_em: hoje })

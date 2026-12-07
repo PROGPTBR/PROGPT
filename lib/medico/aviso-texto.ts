@@ -8,8 +8,9 @@ import type { EstadoMedico } from './types';
 export type AvisoDoDia = { assunto: string; linhas: string[]; texto: string };
 
 /** Null quando não há nada para fazer: nesse dia o médico não recebe mensagem. */
-export function avisoDoDia(estado: Omit<EstadoMedico, 'integracoes' | 'automacao'>, hoje: string, url: string): AvisoDoDia | null {
-  const linhas = avisos(estado.demonstrativos, estado.cirurgias, estado.hospitais, hoje).map(
+export function avisoDoDia(estado: Omit<EstadoMedico, 'integracoes' | 'automacao'>, hoje: string, url: string, aguardandoContador = new Set<string>()): AvisoDoDia | null {
+  const linhas = avisos(estado.demonstrativos, estado.cirurgias, estado.hospitais, hoje)
+    .filter((a) => !a.demonstrativo_id || !aguardandoContador.has(a.demonstrativo_id)).map(
     (a) => `${a.texto}${a.dias > 0 ? ` (há ${a.dias} ${a.dias === 1 ? 'dia' : 'dias'})` : ''}`.replace(/\((.+?) \(cobrança direta\)\)/, '$1'),
   );
   const zap = estado.entradas.filter((e) => e.canal === 'whatsapp').length;

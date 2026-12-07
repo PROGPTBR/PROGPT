@@ -6,10 +6,10 @@ import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 
 import { fluxosDaAutomacao, verificarFluxos } from './automacao-fluxos';
 import { carregarEstado } from './service';
+import { medicoEhPiloto, medicosPilotos } from './pilotos';
 import type { AutomationActivity, AutomationOverview, AutomationState, EstadoMedico, Integracoes } from './types';
 
 const INTERVALO_MS = 60 * 60 * 1000;
-const LEASE_MS = 10 * 60 * 1000;
 
 export function agendadorDaAutomacaoDisponivel(): boolean {
   return process.env.APP_ENV === 'production' && process.env.AREA_MEDICA_AUTOMACOES !== 'false';
@@ -29,20 +29,53 @@ export const ERRO_PARA_O_MEDICO =
 
 export async function obterAutomacao(userId: string, estado: EstadoBase, integracoes: Integracoes): Promise<AutomationOverview> {
   const db = getServerSupabase();
-  const [config, atividades] = await Promise.all([
+  const [config, atividades, outbox, entradas] = await Promise.all([
     db.from('medico_automacao_config').select('estado, proxima_execucao_em, ultima_execucao_em, ultimo_resultado, ultimo_resumo, ultimo_erro, lock_expira_em').eq('user_id', userId).maybeSingle(),
     db.from('medico_automacao_atividades').select('id, execucao_id, automacao, descricao, resultado, status, created_at').eq('user_id', userId).order('created_at', { ascending: false }).limit(50),
+    db.from('medico_outbox').select('id, acao, status, criado_em, enviado_em').eq('user_id', userId).order('criado_em', { ascending: false }).limit(20),
+    db.from('medico_entradas').select('id, recebido_em, tratado_em, referencia_outbox, tipo:leitura->>tipo')
+      .eq('user_id', userId).eq('canal', 'email').order('recebido_em', { ascending: false }).limit(20),
   ]);
   if (config.error) throw new Error(`[medico/automacao] leitura falhou: ${config.error.message}`);
   if (atividades.error) throw new Error(`[medico/automacao] histórico falhou: ${atividades.error.message}`);
+  if (outbox.error) throw new Error(`[medico/automacao] fila de e-mails indisponível: ${outbox.error.code}`);
+  const rotulos: Record<string, string> = {
+    pendente: 'Aguardando envio ou nova tentativa.',
+    processando: 'Envio reservado.',
+    enviado: 'E-mail aceito pelo servidor SMTP.',
+    falhou: 'Falha de envio. Confira a configuração.',
+    revisao: 'Entrega incerta. Confira a caixa de saída antes de reenviar.',
+    cancelado: 'Cancelado após pagamento ou contestação.',
+  };
+  const acoes: Record<string, string> = {
+    pedido_nota: 'Solicitação de nota fiscal', envio_nota: 'Encaminhamento de nota',
+    lembrete_contador: 'Lembrete ao contador', cobranca_pagamento: 'Cobrança de pagamento',
+    cobranca_demonstrativo: 'Solicitação de demonstrativo', cobranca_divergencia: 'Pedido de esclarecimento',
+  };
+  const envios: AutomationActivity[] = (outbox.data ?? []).map((item) => ({
+    id: item.id, execucao_id: '', automacao: 'E-mail', descricao: acoes[item.acao] ?? 'Envio',
+    resultado: rotulos[item.status] ?? '', status: item.status === 'enviado' ? 'sucesso' : 'atencao',
+    created_at: item.enviado_em ?? item.criado_em,
+  }));
+  const verificacoes = ((atividades.data ?? []) as AutomationActivity[]).map((a) =>
+    a.status === 'erro' ? { ...a, descricao: 'A verificação não terminou.', resultado: 'O sistema tentou de novo na rodada seguinte.' } : a,
+  );
+  const recebidas: AutomationActivity[] = (entradas.data ?? []).filter((item) => !!item.tipo || !!item.referencia_outbox).map((item) => ({
+    id: item.id, execucao_id: '', automacao: 'Recebimento',
+    descricao: item.tipo === 'nota' ? 'Nota recebida' : item.referencia_outbox ? 'Resposta recebida' : 'Documento recebido',
+    resultado: item.tratado_em ? 'Processado.' : 'Aguardando conferência.', status: item.tratado_em ? 'sucesso' : 'atencao',
+    created_at: item.tratado_em ?? item.recebido_em,
+  }));
 
   const fluxos = fluxosDaAutomacao({ ...estado, integracoes });
-  const agendador_disponivel = agendadorDaAutomacaoDisponivel();
+  const piloto = medicoEhPiloto(userId);
+  const agendador_disponivel = piloto && agendadorDaAutomacaoDisponivel();
   const c = config.data;
   const executando = !!c?.lock_expira_em && new Date(c.lock_expira_em as string).getTime() > Date.now();
   let status: AutomationState;
   if (executando) status = 'executando';
   else if (c?.estado === 'pausada') status = 'pausada';
+  else if (!piloto && c?.estado === 'ativa') status = 'inativa';
   else if (c?.estado === 'ativa' && !agendador_disponivel) status = 'erro';
   else if (c?.estado === 'ativa' && c?.ultimo_resultado === 'erro') status = 'erro';
   else if (c?.estado === 'ativa') status = 'ativa';
@@ -52,7 +85,7 @@ export async function obterAutomacao(userId: string, estado: EstadoBase, integra
   return {
     status,
     agendador_disponivel,
-    proxima_execucao_em: (c?.proxima_execucao_em as string | null) ?? null,
+    proxima_execucao_em: agendador_disponivel ? (c?.proxima_execucao_em as string | null) ?? null : null,
     ultima_execucao_em: (c?.ultima_execucao_em as string | null) ?? null,
     ultimo_resultado: (c?.ultimo_resultado as 'sucesso' | 'erro' | null) ?? null,
     ultimo_resumo: typeof c?.ultimo_resumo === 'object' && c.ultimo_resumo ? (c.ultimo_resumo as Record<string, number>) : {},
@@ -63,8 +96,7 @@ export async function obterAutomacao(userId: string, estado: EstadoBase, integra
           ? ERRO_PARA_O_MEDICO
           : '',
     fluxos,
-    // Linha de erro do histórico também não mostra o texto técnico.
-    historico: ((atividades.data ?? []) as AutomationActivity[]).map((a) => (a.status === 'erro' ? { ...a, descricao: 'A verificação não terminou.', resultado: 'O sistema tentou de novo na rodada seguinte.' } : a)),
+    historico: [...verificacoes, ...envios, ...recebidas].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 50),
   };
 }
 
@@ -75,30 +107,32 @@ export async function definirEstadoAutomacao(userId: string, acao: 'ativar' | 'p
     if (error) throw new Error(`[medico/automacao] pausa falhou: ${error.message}`);
     return;
   }
+  if (!medicoEhPiloto(userId)) throw new Error('As verificações agendadas ainda não estão liberadas para esta conta.');
   if (!agendadorDaAutomacaoDisponivel()) throw new Error('O agendador do servidor não está disponível.');
   const { error } = await db.from('medico_automacao_config').upsert({ user_id: userId, estado: 'ativa', proxima_execucao_em: new Date().toISOString(), ultimo_erro: '', updated_at: new Date().toISOString() });
   if (error) throw new Error(`[medico/automacao] ativação falhou: ${error.message}`);
 }
 
-async function adquirirLease(userId: string): Promise<{ token: string; geracao: number } | null> {
+async function adquirirLease(userId: string, origem: 'manual' | 'agendada'): Promise<{ token: string; geracao: number } | null> {
   const token = randomUUID();
-  const agora = new Date().toISOString();
-  const { data, error } = await getServerSupabase()
-    .from('medico_automacao_config')
-    .update({ lock_token: token, lock_expira_em: isoDepois(LEASE_MS), updated_at: agora })
-    .eq('user_id', userId)
-    .eq('estado', 'ativa')
-    .or(`lock_expira_em.is.null,lock_expira_em.lt.${agora}`)
-    .select('user_id, geracao');
+  const { data, error } = await getServerSupabase().rpc('reservar_automacao_medica', {
+    p_user_id: userId, p_token: token, p_agendada: origem === 'agendada',
+  });
   if (error) throw new Error(`[medico/automacao] reserva falhou: ${error.message}`);
-  return data?.length ? { token, geracao: Number(data[0]?.geracao ?? 0) } : null;
+  return data == null ? null : { token, geracao: Number(data) };
 }
 
 export async function executarAutomacao(userId: string, origem: 'manual' | 'agendada'): Promise<'executada' | 'ocupada'> {
-  const lease = await adquirirLease(userId);
+  if (origem === 'agendada' && !medicoEhPiloto(userId)) return 'ocupada';
+  const db = getServerSupabase();
+  if (origem === 'manual') {
+    const { error } = await db.from('medico_automacao_config').upsert({ user_id: userId, estado: 'inativa' },
+      { onConflict: 'user_id', ignoreDuplicates: true });
+    if (error) throw new Error('Não foi possível iniciar a verificação manual.');
+  }
+  const lease = await adquirirLease(userId, origem);
   if (!lease) return 'ocupada';
   const { token, geracao } = lease;
-  const db = getServerSupabase();
   const { data: execucao, error: erroExecucao } = await db.from('medico_automacao_execucoes').insert({ user_id: userId, origem, status: 'executando', geracao }).select('id').single();
   if (erroExecucao || !execucao) {
     await db.from('medico_automacao_config').update({ lock_token: null, lock_expira_em: null }).eq('user_id', userId).eq('lock_token', token);
@@ -109,6 +143,25 @@ export async function executarAutomacao(userId: string, origem: 'manual' | 'agen
     const { integracoesDe } = await import('./integracoes');
     const [base, integracoes] = await Promise.all([carregarEstado(userId), integracoesDe(userId)]);
     const atividades = verificarFluxos({ ...base, integracoes }, hojeEmBrasilia());
+    if (origem === 'agendada' && process.env.AREA_MEDICA_FATURAMENTO_AUTO === 'true') {
+      const { executarPedidosDeNota } = await import('./outbox');
+      const enviados = await executarPedidosDeNota(userId, base);
+      atividades.push({
+        id: '', execucao_id: '', created_at: '',
+        automacao: 'Solicitações de nota fiscal', descricao: 'Fila de faturamento verificada.',
+        resultado: `${enviados} solicitação(ões) enviada(s).`, status: 'sucesso',
+      });
+    }
+    if (origem === 'agendada' && (process.env.AREA_MEDICA_FATURAMENTO_AUTO === 'true' || process.env.AREA_MEDICA_COBRANCA_AUTO === 'true')) {
+      const { executarFluxoEmail } = await import('./faturamento-automatico');
+      const { encaminhadas, lembretes, cobrancas, revisoes } = await executarFluxoEmail(userId, base);
+      atividades.push({
+        id: '', execucao_id: '', created_at: '',
+        automacao: 'Fluxo de e-mail', descricao: 'Faturamento e pendências verificados.',
+        resultado: `${encaminhadas} nota(s), ${lembretes} lembrete(s) e ${cobrancas} cobrança(s) enviados. ${revisoes} para revisão.`,
+        status: revisoes ? 'atencao' : 'sucesso',
+      });
+    }
     const agora = new Date().toISOString();
     // O id é gerado pelo banco. Mandar a chave "id" vazia (mesmo undefined) faz o
     // PostgREST inserir null e o banco recusar a linha: era o erro que aparecia na tela.
@@ -146,10 +199,13 @@ export async function executarAutomacoesAgendadas(): Promise<{ verificadas: numb
   const { limparOriginaisInterrompidos } = await import('./documentos');
   await limparOriginaisInterrompidos().catch(() => console.error('[medico/documentos] falha ao limpar uploads interrompidos'));
   if (!agendadorDaAutomacaoDisponivel()) return { verificadas: 0, executadas: 0, falhas: 0 };
+  const pilotos = medicosPilotos();
+  if (!pilotos.length) return { verificadas: 0, executadas: 0, falhas: 0 };
   const { processarDocumentosRecebidos } = await import('./processar-documentos');
   await processarDocumentosRecebidos().catch(() => console.error('[medico/documentos] falha ao consultar a fila'));
   const agora = new Date().toISOString();
-  const { data, error } = await getServerSupabase().from('medico_automacao_config').select('user_id').eq('estado', 'ativa').lte('proxima_execucao_em', agora).limit(100);
+  const { data, error } = await getServerSupabase().from('medico_automacao_config').select('user_id').in('user_id', pilotos)
+    .eq('estado', 'ativa').lte('proxima_execucao_em', agora).limit(100);
   if (error) throw new Error(`[medico/automacao] fila falhou: ${error.message}`);
   let executadas = 0;
   let falhas = 0;

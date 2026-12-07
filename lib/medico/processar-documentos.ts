@@ -7,13 +7,18 @@ import { lerDocumentoXlsx } from './documento-xlsx';
 import { lerDocumentoPdf } from './documento-pdf';
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 import { remetenteAutenticado } from './remetente';
+import { cabecalhosDeResposta, referenciasOutbox } from './correlacao-email';
+import { validarNfseNacional } from './validacao-fiscal';
+import { demonstrativoDoUsuario } from './service';
+import { medicoEhPiloto, medicosPilotos } from './pilotos';
 
 const LIMITE_ANEXOS = 10;
-const SELECAO = 'id, user_id, origem_id, texto, anexos_resend, anexos_listados, tentativas, processar_em, autenticacao_consultada, remetente_verificado';
+const SELECAO = 'id, user_id, origem_id, assunto, texto, anexos_resend, anexos_listados, tentativas, processar_em, autenticacao_consultada, remetente_verificado, cabecalhos_medicos';
 type EntradaDaFila = {
   id: string;
   user_id: string;
   origem_id: string;
+  assunto: string;
   texto: string;
   anexos_resend: InboundAttachmentMeta[] | null;
   anexos_listados: boolean;
@@ -21,6 +26,7 @@ type EntradaDaFila = {
   processar_em: string | null;
   autenticacao_consultada: boolean;
   remetente_verificado: string | null;
+  cabecalhos_medicos?: Record<string, string> | null;
 };
 type Original = { id: string; nome: string; tipo: TipoEntrada };
 
@@ -95,7 +101,13 @@ async function lerEntrada(entrada: EntradaDaFila, lease: string) {
   if (leituras.length === 0) {
     return { guardados, leitura: revisar('O e-mail não contém anexo com linhas de procedimentos. Quantidades e totais não identificam cirurgias.', classificarDocumento(entrada.texto)) };
   }
-  if (leituras.length > 1) return { guardados, leitura: revisar('Há mais de um anexo. Confira os originais separadamente.') };
+  if (leituras.length > 1) {
+    const xmlFiscal = guardados.filter((a) => a.tipo === 'nota' && /\.xml$/i.test(a.nome));
+    if (xmlFiscal.length === 1 && leituras.every((l) => l.tipo === 'nota')) {
+      return { guardados, leitura: revisar('Há mais de uma representação da nota. A autenticação fiscal usa o XML original.', 'nota') };
+    }
+    return { guardados, leitura: revisar('Há mais de um anexo. Confira os originais separadamente.') };
+  }
   return { guardados, leitura: leituras[0]! };
 }
 
@@ -106,14 +118,95 @@ function atualizarEntrada(entrada: EntradaDaFila, lease: string, valores: Record
 
 async function processar(entrada: EntradaDaFila, lease: string) {
   const db = getServerSupabase();
+  const piloto = medicoEhPiloto(entrada.user_id);
   if (!entrada.autenticacao_consultada) {
     const email = await fetchInboundEmailEnvelope(entrada.origem_id);
     const remetente = remetenteAutenticado(entrada.user_id, email);
-    const { error } = await atualizarEntrada(entrada, lease, { remetente_verificado: remetente, autenticacao_consultada: true });
+    const cabecalhos = cabecalhosDeResposta(email.headers, email.messageId);
+    const { error } = await atualizarEntrada(entrada, lease, {
+      remetente_verificado: remetente, autenticacao_consultada: true,
+      cabecalhos_medicos: remetente ? cabecalhos : null,
+    });
     if (error) throw error;
     entrada.remetente_verificado = remetente;
+    entrada.cabecalhos_medicos = remetente ? cabecalhos : null;
   }
   const { guardados, leitura } = await lerEntrada(entrada, lease);
+  const referencias = referenciasOutbox(entrada.assunto ?? '', entrada.cabecalhos_medicos);
+  if (referencias.length === 1 && entrada.remetente_verificado) {
+    const correlacao = await db.rpc('registrar_resposta_outbox_medico', {
+      p_user_id: entrada.user_id, p_entrada: entrada.id, p_outbox: referencias[0]!, p_lease: lease,
+    });
+    if (correlacao.error) throw correlacao.error;
+    if (['envio_nota', 'cobranca_pagamento', 'cobranca_divergencia', 'cobranca_demonstrativo'].includes(correlacao.data)) {
+      const r = await atualizarEntrada(entrada, lease, {
+        leitura: { ...leitura, motivo: 'Resposta do hospital vinculada. A cobrança fica suspensa até a conferência.' },
+        anexos_guardados: guardados, processar_em: null,
+      });
+      if (r.error) throw r.error;
+      return;
+    }
+  }
+  if (leitura.tipo === 'nota' && referencias.length === 1 && entrada.remetente_verificado) {
+    const [contador, pedido] = await Promise.all([
+      db.from('medico_config').select('contador_email').eq('user_id', entrada.user_id).maybeSingle(),
+      db.from('medico_outbox').select('demonstrativo_id').eq('user_id', entrada.user_id)
+        .eq('id', referencias[0]!).eq('status', 'enviado').in('acao', ['pedido_nota','lembrete_contador']).maybeSingle(),
+    ]);
+    if (contador.error || pedido.error) throw new Error('Falha ao consultar a referência do faturamento.');
+    if (pedido.data && contador.data?.contador_email?.trim().toLowerCase() === entrada.remetente_verificado) {
+      const { data: nota, error } = await db.from('medico_demonstrativos').select('referencia, valor_total')
+        .eq('user_id', entrada.user_id).eq('id', pedido.data.demonstrativo_id).maybeSingle();
+      if (error) throw error;
+      if (nota) {
+        const confere = leitura.valorDocumento !== undefined && Math.round(leitura.valorDocumento * 100) === Math.round(Number(nota.valor_total) * 100);
+        leitura.motivo = confere
+          ? 'Resposta do contador identificada. Confira a autenticidade fiscal do anexo antes de vincular e encaminhar.'
+          : 'Resposta do contador identificada. O valor não foi confirmado. Confira o anexo antes de vincular.';
+        leitura.demonstrativoSugerido = pedido.data.demonstrativo_id;
+        const fiscais = guardados.filter((a) => a.tipo === 'nota' && /\.xml$/i.test(a.nome));
+        if (fiscais.length === 1 && piloto && process.env.AREA_MEDICA_FATURAMENTO_AUTO === 'true' &&
+          process.env.AREA_MEDICA_VALIDACAO_FISCAL_URL && process.env.AREA_MEDICA_VALIDACAO_FISCAL_TOKEN) {
+          const [origem, alvo, config] = await Promise.all([
+            lerOriginalRecebido(entrada.user_id, fiscais[0]!.id),
+            demonstrativoDoUsuario(entrada.user_id, pedido.data.demonstrativo_id),
+            db.from('medico_config').select('empresa_cnpj').eq('user_id', entrada.user_id).maybeSingle(),
+          ]);
+          if (origem && alvo?.d.nota_pedida_em && config.data?.empresa_cnpj && alvo.hospital.cnpj) {
+            const validacao = await validarNfseNacional(entrada.user_id, origem.buf, {
+              emitente: config.data.empresa_cnpj, tomador: alvo.hospital.cnpj, razao: alvo.hospital.razao_social ?? '',
+              total: alvo.d.valor_total, pedidoEm: alvo.d.nota_pedida_em,
+            });
+            if (validacao.ok && !alvo.d.nota_emitida_em && medicoEhPiloto(entrada.user_id)) {
+              const salva = await atualizarEntrada(entrada, lease, { leitura, anexos_guardados: guardados, processar_em: null });
+              if (salva.error) throw salva.error;
+              const fiscal = validacao.dados;
+              const vinculo = await db.rpc('vincular_nota_fiscal_verificada', {
+                p_user_id: entrada.user_id, p_entrada: entrada.id, p_documento: fiscais[0]!.id, p_numero: fiscal.numero,
+                p_data: fiscal.emitidaEm, p_total: fiscal.brutoCentavos / 100, p_liquido: fiscal.liquidoCentavos / 100, p_chave: fiscal.chave,
+              });
+              if (!vinculo.data) {
+                await db.from('medico_entradas').update({ leitura: { ...leitura, motivo: 'Vínculo não aplicado. Confira se a nota já foi emitida ou se a chave fiscal já existe.' } })
+                  .eq('id', entrada.id).eq('user_id', entrada.user_id).is('tratado_em', null).is('processar_em', null);
+              }
+              return;
+            }
+            if (validacao.ok) {
+              leitura.motivo = 'Já existe uma nota fiscal neste demonstrativo. A nova resposta precisa de conferência.';
+            } else {
+              leitura.motivo = validacao.motivo;
+              if ('situacao' in validacao && ('cancelada' === validacao.situacao || 'substituida' === validacao.situacao) &&
+                validacao.chave === alvo.d.chave_fiscal) {
+                const suspensa = await db.from('medico_demonstrativos').update({ contestacao_aberta: true })
+                  .eq('id', alvo.d.id).eq('user_id', entrada.user_id).eq('chave_fiscal', validacao.chave);
+                if (suspensa.error) throw suspensa.error;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
   const { data: hospitais, error: erroHospitais } = await db.from('medico_hospitais').select('id, nome')
     .eq('user_id', entrada.user_id).eq('exemplo', false);
   if (erroHospitais) throw erroHospitais;
@@ -137,8 +230,9 @@ async function processar(entrada: EntradaDaFila, lease: string) {
     motivo = 'Confira o valor previsto de cada procedimento. Se for zero, informe zero no documento.';
   }
   if (!motivo && !entrada.remetente_verificado) motivo = 'A origem do e-mail não pôde ser autenticada. Confira o original.';
-  const pilotos = process.env.AREA_MEDICA_DOCUMENTOS_PILOTOS?.split(',').map((id) => id.trim()).filter(Boolean);
-  if (!motivo && (process.env.AREA_MEDICA_DOCUMENTOS_AUTO !== 'true' || (pilotos?.length && !pilotos.includes(entrada.user_id)))) {
+  const pilotos = process.env.AREA_MEDICA_DOCUMENTOS_PILOTOS?.split(',').map((id) => id.trim().toLowerCase()).filter(Boolean);
+  if (!motivo && (!medicoEhPiloto(entrada.user_id) || process.env.AREA_MEDICA_DOCUMENTOS_AUTO !== 'true' ||
+    (pilotos?.length && !pilotos.includes(entrada.user_id)))) {
     motivo = 'O recebimento está ativo. O cadastro automático ainda não foi liberado para esta conta.';
   }
   if (!motivo && (autorizacao || leitura.tipo === 'cirurgias')) {
@@ -163,39 +257,57 @@ async function processar(entrada: EntradaDaFila, lease: string) {
   if (error) throw error;
 }
 
+async function processarEntrada(entrada: EntradaDaFila, manual = false) {
+  const db = getServerSupabase();
+  if (!manual && !medicoEhPiloto(entrada.user_id)) return false;
+  const lease = new Date(Date.now() + 15 * 60_000).toISOString();
+  const tentativas = manual ? 1 : entrada.tentativas + 1;
+  const atualizar = db.from('medico_entradas').update({ processar_em: lease, tentativas })
+    .eq('id', entrada.id).eq('user_id', entrada.user_id).is('tratado_em', null);
+  const reserva = await (entrada.processar_em === null
+    ? atualizar.is('processar_em', null)
+    : atualizar.eq('processar_em', entrada.processar_em)).select('id').maybeSingle();
+  if (reserva.error) throw reserva.error;
+  if (!reserva.data) return false;
+  try {
+    await processar(entrada, lease);
+  } catch {
+    console.error('[medico/documentos] falha na rodada de processamento');
+    if (manual || tentativas >= 3) {
+      const { error } = await atualizarEntrada(entrada, lease, {
+        processar_em: null, leitura: revisar('Não foi possível recuperar ou processar os anexos. Tente reprocessar ou reencaminhe o original.'),
+      });
+      if (error) throw error;
+    }
+  }
+  return true;
+}
+
+export async function processarDocumentoSobDemanda(userId: string, id: string) {
+  const { data, error } = await getServerSupabase().from('medico_entradas').select(SELECAO)
+    .eq('user_id', userId).eq('id', id).eq('canal', 'email').is('tratado_em', null).maybeSingle();
+  if (error) throw error;
+  const entrada = data as EntradaDaFila | null;
+  if (!entrada || (entrada.processar_em && Date.parse(entrada.processar_em) > Date.now())) return false;
+  return processarEntrada(entrada, true);
+}
+
 export async function processarDocumentosRecebidos() {
+  const pilotos = medicosPilotos();
+  if (!pilotos.length) return;
   const db = getServerSupabase();
   const [fila, legado] = await Promise.all([
-    db.from('medico_entradas').select(SELECAO).eq('canal', 'email')
+    db.from('medico_entradas').select(SELECAO).in('user_id', pilotos).eq('canal', 'email')
       .is('tratado_em', null).lte('processar_em', new Date().toISOString())
       .order('processar_em').order('id').limit(4),
     // A versão anterior não inicializa a fila. Só recupera entradas abertas
     // sem leitura prévia; o reset já remove e bloqueia as que foram apagadas.
-    db.from('medico_entradas').select(SELECAO).eq('canal', 'email')
+    db.from('medico_entradas').select(SELECAO).in('user_id', pilotos).eq('canal', 'email')
       .is('tratado_em', null).is('processar_em', null).eq('autenticacao_consultada', false)
       .is('leitura', null).order('recebido_em').order('id').limit(1),
   ]);
   if (fila.error || legado.error) throw fila.error ?? legado.error;
   for (const entrada of [...(fila.data ?? []), ...(legado.data ?? [])] as EntradaDaFila[]) {
-    const lease = new Date(Date.now() + 15 * 60_000).toISOString();
-    const tentativas = entrada.tentativas + 1;
-    const registro = db.from('medico_entradas');
-    const atualizar = registro.update({ processar_em: lease, tentativas })
-      .eq('id', entrada.id).eq('user_id', entrada.user_id).is('tratado_em', null);
-    const reserva = await (entrada.processar_em === null
-      ? atualizar.is('processar_em', null).eq('autenticacao_consultada', false).is('leitura', null)
-      : atualizar.eq('processar_em', entrada.processar_em)).select('id').maybeSingle();
-    if (reserva.error || !reserva.data) continue;
-    try {
-      await processar(entrada, lease);
-    } catch {
-      console.error('[medico/documentos] falha na rodada de processamento');
-      if (tentativas >= 3) {
-        const { error: erro } = await db.from('medico_entradas')
-          .update({ processar_em: null, leitura: revisar('Não foi possível recuperar ou processar os anexos. Tente reprocessar ou reencaminhe o original.') })
-          .eq('id', entrada.id).eq('user_id', entrada.user_id).eq('processar_em', lease).is('tratado_em', null);
-        if (erro) console.error('[medico/documentos] falha ao registrar a conferência');
-      }
-    }
+    await processarEntrada(entrada).catch(() => console.error('[medico/documentos] falha ao registrar a conferência'));
   }
 }

@@ -7,6 +7,7 @@ import { btgConfigurado } from './btg';
 import { obterAutomacao } from './automacao';
 import { whatsappConfigurado } from './evolution';
 import { carregarEstado } from './service';
+import { medicoEhPiloto } from './pilotos';
 import type { EstadoMedico, Integracoes } from './types';
 
 // O que está ligado no servidor para a Área Médica (sub-projeto 101), e o
@@ -37,6 +38,7 @@ export function userIdDoAliasMedico(destinatarios: string[] | undefined): string
 }
 
 export async function integracoesDe(userId: string): Promise<Integracoes> {
+  const piloto = medicoEhPiloto(userId);
   const [profile, recebidos] = await Promise.all([
     getProfile(userId).catch(() => null),
     // Já chegou algum e-mail (tratado ou não)? É o sinal de que o encaminhamento funciona.
@@ -56,6 +58,9 @@ export async function integracoesDe(userId: string): Promise<Integracoes> {
     super_admin: profile?.super_admin === true,
     btg: btgConfigurado(),
     email_recebido: recebidos > 0,
+    faturamento_auto: piloto && process.env.AREA_MEDICA_FATURAMENTO_AUTO === 'true',
+    validacao_fiscal: piloto && !!(process.env.AREA_MEDICA_VALIDACAO_FISCAL_URL && process.env.AREA_MEDICA_VALIDACAO_FISCAL_TOKEN),
+    cobranca_auto: piloto && process.env.AREA_MEDICA_COBRANCA_AUTO === 'true',
   };
 }
 

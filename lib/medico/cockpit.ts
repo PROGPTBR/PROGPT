@@ -1,5 +1,5 @@
 import { cirurgiasDoDia, diaSeguinte } from './agenda';
-import { avisos, ciclosMensais, etapaDe, pendencias, resumo, type Etapa } from './conciliacao';
+import { avisos, ciclosMensais, etapaDe, pagamentoIntegral, pendencias, resumo, saldoDaNota, type Etapa } from './conciliacao';
 import type { EstadoMedico } from './types';
 
 // Cockpit da Área Médica (sub-projeto 114). PURO. A tela de entrada, no
@@ -20,7 +20,7 @@ export const nomeDoMes = (mes: string) => MESES[Number(mes.slice(5, 7)) - 1] ?? 
 export function destaques(estado: Estado, hoje: string): Destaque[] {
   const out: Destaque[] = [];
   const r = resumo(estado.demonstrativos, estado.cirurgias, hoje, estado.hospitais);
-  const abertas = estado.demonstrativos.filter((d) => !d.pago_em).length;
+  const abertas = estado.demonstrativos.filter((d) => !pagamentoIntegral(d)).length;
 
   out.push({
     id: 'receber',
@@ -84,7 +84,7 @@ export function mural(estado: Estado, hoje: string): CartazDoHospital[] {
     .map((h) => ({
       id: h.id,
       nome: h.nome,
-      aReceber: estado.demonstrativos.filter((d) => d.hospital_id === h.id && !d.pago_em).reduce((s, d) => s + d.valor_total, 0),
+      aReceber: estado.demonstrativos.filter((d) => d.hospital_id === h.id).reduce((s, d) => s + saldoDaNota(d), 0),
       paraCobrar: todas.filter((p) => p.atrasada && p.cirurgia.hospital_id === h.id).length,
       cirurgias: estado.cirurgias.filter((c) => c.hospital_id === h.id && c.data <= hoje).length,
     }))
@@ -112,14 +112,14 @@ export type CartazDaNota = { id: string; quem: string; valor: string; etapa: Eta
 export function notasEmAndamento(estado: Estado): CartazDaNota[] {
   const ordem: Etapa[] = ['recebido', 'nota_pedida', 'nota_emitida', 'nota_enviada', 'pago'];
   return estado.demonstrativos
-    .filter((d) => !d.pago_em)
+    .filter((d) => !pagamentoIntegral(d))
     .sort((a, b) => a.recebido_em.localeCompare(b.recebido_em))
     .map((d) => {
       const etapa = etapaDe(d);
       return {
         id: d.id,
         quem: d.tipo === 'direto' ? d.pagador_nome || 'Paciente' : (estado.hospitais.find((h) => h.id === d.hospital_id)?.nome ?? 'Hospital'),
-        valor: brl(d.valor_total),
+        valor: brl(saldoDaNota(d)),
         etapa,
         passo: ordem.indexOf(etapa) + 1,
       };

@@ -12,7 +12,7 @@ function assinatura(config: MedicoConfig): string {
 }
 
 /** E-mail ao contador pedindo a nota fiscal de um demonstrativo. */
-export function pedidoDeNota(d: Demonstrativo, hospital: Hospital, config: MedicoConfig): Mensagem {
+export function pedidoDeNota(d: Demonstrativo, hospital: Hospital, config: MedicoConfig, incluirProcedimentos = true): Mensagem {
   const ref = d.referencia ? ` (${d.referencia})` : '';
   const linhas = d.itens
     .map((i) => `- ${i.data ? dataBr(i.data) : 'sem data'}: ${i.procedimento || 'cirurgia'}${i.valor != null ? `, ${brl(i.valor)}` : ''}`)
@@ -23,9 +23,11 @@ export function pedidoDeNota(d: Demonstrativo, hospital: Hospital, config: Medic
     corpo:
       `Olá${config.contador_nome ? `, ${config.contador_nome}` : ''}.\n\n` +
       `Por favor, emita a nota fiscal para o ${hospital.nome}${ref}.\n\n` +
+      (hospital.razao_social ? `Razão social: ${hospital.razao_social}\n` : '') +
+      (hospital.cnpj ? `CNPJ do tomador: ${hospital.cnpj}\n` : '') +
       `Valor total: ${brl(d.valor_total)}\n` +
       `Quantidade de procedimentos: ${d.itens.length}\n\n` +
-      `Procedimentos do demonstrativo:\n${linhas}` +
+      (incluirProcedimentos ? `Procedimentos do demonstrativo:\n${linhas}` : '') +
       assinatura(config),
   };
 }
@@ -34,7 +36,7 @@ export function pedidoDeNota(d: Demonstrativo, hospital: Hospital, config: Medic
 export function envioDaNota(d: Demonstrativo, hospital: Hospital, config: MedicoConfig): Mensagem {
   const ref = d.referencia ? ` referente a ${d.referencia}` : '';
   return {
-    para: hospital.email,
+    para: hospital.email_notas || hospital.email_financeiro || hospital.email,
     assunto: `Nota fiscal ${d.nota_numero}`.trim() + `: ${config.medico_nome || 'honorários médicos'}`,
     corpo:
       `Olá.\n\nSegue em anexo a nota fiscal ${d.nota_numero}`.trimEnd() +
@@ -54,7 +56,7 @@ export function cobranca(cirurgias: Cirurgia[], hospital: Hospital, config: Medi
   const primeira = reenviadas.flatMap((c) => c.cobrancas).sort()[0];
   const total = cirurgias.reduce((s, c) => s + (c.valor ?? 0), 0);
   return {
-    para: hospital.email,
+    para: hospital.email_cobrancas || hospital.email_financeiro || hospital.email,
     assunto: `Levantamento de pendências: ${n} ${n === 1 ? 'cirurgia' : 'cirurgias'} sem pagamento${config.medico_nome ? ` (${config.medico_nome})` : ''}`,
     corpo:
       `Olá.\n\nSegue em anexo a planilha de levantamento de pendências do ${hospital.nome}, com ` +

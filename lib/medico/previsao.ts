@@ -1,4 +1,4 @@
-import { diasEntre, etapaDe, pendencias, PRAZO_DIRETO_DIAS, resumo, type Etapa } from './conciliacao';
+import { diasEntre, etapaDe, pagamentoIntegral, pendencias, PRAZO_DIRETO_DIAS, recebimentosDaNota, resumo, saldoDaNota, type Etapa } from './conciliacao';
 import type { Cirurgia, Demonstrativo, EstadoMedico, Hospital } from './types';
 
 // Previsão do mês e relatório da semana (sub-projeto 116). PURO.
@@ -37,6 +37,7 @@ function fimDoMes(hoje: string): string {
 
 /** Quando o pagamento de um demonstrativo em aberto deve cair. */
 export function previsaoDePagamento(d: Demonstrativo, hospitais: Hospital[], hoje: string): string {
+  if (d.vencimento_em) return d.vencimento_em;
   const prazo = d.tipo === 'direto' ? PRAZO_DIRETO_DIAS : (hospitais.find((h) => h.id === d.hospital_id)?.prazo_pagamento_dias ?? 30);
   if (d.nota_enviada_em) return somarDias(d.nota_enviada_em, prazo);
   // Ainda sem nota enviada: uns 7 dias para a nota sair, mais o prazo do hospital.
@@ -83,25 +84,23 @@ export function previsaoDoMes(estado: Pick<EstadoMedico, 'demonstrativos' | 'cir
   };
 
   for (const d of demonstrativos) {
-    if (d.pago_em) {
-      if (d.pago_em.slice(0, 7) === mes) {
-        recebido += d.valor_pago ?? d.valor_total;
-        conta(d.hospital_id).recebido += d.valor_pago ?? d.valor_total;
-      }
-      continue;
-    }
-    const etapa = etapaDe(d) as Exclude<Etapa, 'pago'>;
+    const recebidoDaNota = recebimentosDaNota(d).filter((r) => r.data.startsWith(mes)).reduce((s, r) => s + r.valor, 0);
+    recebido += recebidoDaNota;
+    conta(d.hospital_id).recebido += recebidoDaNota;
+    const etapa = etapaDe(d);
+    if (etapa === 'pago') continue;
+    const saldo = saldoDaNota(d);
     const chance = CHANCE_POR_ETAPA[etapa];
     const f = faixa(etapa, ETAPA_CURTA[etapa], chance);
     f.notas += 1;
-    f.valor += d.valor_total;
-    f.ponderado += d.valor_total * chance;
-    totalEmAberto += d.valor_total;
-    totalPonderado += d.valor_total * chance;
-    conta(d.hospital_id).aReceber += d.valor_total;
+    f.valor += saldo;
+    f.ponderado += saldo * chance;
+    totalEmAberto += saldo;
+    totalPonderado += saldo * chance;
+    conta(d.hospital_id).aReceber += saldo;
     if (previsaoDePagamento(d, hospitais, hoje) <= fim) {
-      previstoNoMes += d.valor_total;
-      ponderadoNoMes += d.valor_total * chance;
+      previstoNoMes += saldo;
+      ponderadoNoMes += saldo * chance;
     }
   }
 
@@ -156,8 +155,8 @@ export function relatorioDaSemana(estado: Pick<EstadoMedico, 'demonstrativos' | 
   const naSemana = (iso: string | null | undefined) => !!iso && iso >= inicio && iso <= hoje;
   const nomeDo = (id: string) => hospitais.find((h) => h.id === id)?.nome ?? 'Hospital';
 
-  const pagas = demonstrativos.filter((d) => naSemana(d.pago_em));
-  const recebidoNaSemana = pagas.reduce((s, d) => s + (d.valor_pago ?? d.valor_total), 0);
+  const pagas = demonstrativos.filter((d) => recebimentosDaNota(d).some((r) => naSemana(r.data)));
+  const recebidoNaSemana = pagas.flatMap(recebimentosDaNota).filter((r) => naSemana(r.data)).reduce((s, r) => s + r.valor, 0);
   const enviadas = demonstrativos.filter((d) => naSemana(d.nota_enviada_em));
   const pedidas = demonstrativos.filter((d) => naSemana(d.nota_pedida_em));
   const chegaram = demonstrativos.filter((d) => d.tipo !== 'direto' && naSemana(d.recebido_em));
@@ -165,7 +164,7 @@ export function relatorioDaSemana(estado: Pick<EstadoMedico, 'demonstrativos' | 
   const cobradas = cirurgias.filter((c) => (c.cobrancas ?? []).some(naSemana));
   const r = resumo(demonstrativos, cirurgias, hoje, hospitais);
   const p = previsaoDoMes(estado, hoje);
-  const atrasadas = demonstrativos.filter((d) => !d.pago_em && d.nota_enviada_em && diasEntre(d.nota_enviada_em, hoje) > (d.tipo === 'direto' ? PRAZO_DIRETO_DIAS : (hospitais.find((h) => h.id === d.hospital_id)?.prazo_pagamento_dias ?? 30)));
+  const atrasadas = demonstrativos.filter((d) => !pagamentoIntegral(d) && d.nota_enviada_em && diasEntre(d.nota_enviada_em, hoje) > (d.tipo === 'direto' ? PRAZO_DIRETO_DIAS : (hospitais.find((h) => h.id === d.hospital_id)?.prazo_pagamento_dias ?? 30)));
 
   const linhas: string[] = [];
   linhas.push(`*Resumo da semana${config.medico_nome ? ` · ${config.medico_nome}` : ''}*`);

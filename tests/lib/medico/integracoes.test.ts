@@ -127,7 +127,7 @@ describe('conferência do extrato', () => {
 
   it('acha o pagamento com valor igual e o com retenção quando o extrato cita quem pagou', () => {
     const direto = dem({ id: 'd2', tipo: 'direto', valor_total: 1800, pagador_nome: 'Carla Souza', nota_emitida_em: '2026-11-21', nota_enviada_em: '2026-11-21' });
-    const pago = dem({ id: 'd3', pago_em: '2026-11-05' });
+    const pago = dem({ id: 'd3', pago_em: '2026-11-05', valor_pago: 5000 });
     const s = sugerirPagamentos(lerExtrato(OFX), [dem(), direto, pago], [H]);
     expect(etapaDe(pago)).toBe('pago');
     expect(s.map((x) => [x.demonstrativo_id, x.confianca, x.credito.valor, x.diferenca])).toEqual([

@@ -2,9 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 
 import { getServerSupabase } from '@/lib/db/supabase';
 
-import { etapaDe } from './conciliacao';
-import { sugerirPagamentos, type Credito } from './extrato';
-import { carregarEstado } from './service';
+import type { Credito } from './extrato';
 
 // Ligação com o BTG Empresas (sub-projeto 102). Server-only. Escrito em cima
 // da documentação oficial (developers.empresas.btgpactual.com, lida em
@@ -24,7 +22,9 @@ const HOST_ID = 'https://id.btgpactual.com';
 export const ESCOPOS_BTG = 'openid empresas.btgpactual.com/accounts.readonly';
 
 export function btgConfigurado(): boolean {
-  return !!(process.env.BTG_CLIENT_ID && process.env.BTG_CLIENT_SECRET && process.env.BTG_WEBHOOK_SECRET);
+  return process.env.AREA_MEDICA_BTG === 'true' &&
+    [process.env.BTG_CLIENT_ID, process.env.BTG_CLIENT_SECRET, process.env.BTG_WEBHOOK_SECRET, process.env.APP_SECRET]
+      .every((valor) => !!valor?.trim());
 }
 
 export function redirectUri(): string {
@@ -152,6 +152,7 @@ export async function concluirConexao(userId: string, cnpj: string, code: string
     cnpj,
     refresh_token_cifrado: cifrar(t.refresh_token),
     renovado_em: new Date().toISOString(),
+    refresh_reservado_ate: null,
     conectado_em: new Date().toISOString(),
     erro: '',
   });
@@ -159,7 +160,8 @@ export async function concluirConexao(userId: string, cnpj: string, code: string
 }
 
 export async function desconectarBanco(userId: string): Promise<void> {
-  await getServerSupabase().from('medico_banco').delete().eq('user_id', userId);
+  const { error } = await getServerSupabase().from('medico_banco').delete().eq('user_id', userId);
+  if (error) throw new Error('[medico/btg] falha ao remover a conexão local');
 }
 
 /** Renova os refresh tokens que não são renovados há mais de 20 h (valem 10 dias). */
@@ -167,22 +169,38 @@ export async function renovarConexoes(): Promise<{ renovadas: number; falhas: nu
   if (!btgConfigurado()) return { renovadas: 0, falhas: 0 };
   const db = getServerSupabase();
   const limite = new Date(Date.now() - 20 * 3600 * 1000).toISOString();
-  const { data } = await db.from('medico_banco').select('user_id, refresh_token_cifrado').lt('renovado_em', limite).eq('erro', '').limit(200);
+  const agora = new Date().toISOString();
+  const disponivel = `refresh_reservado_ate.is.null,refresh_reservado_ate.lt.${agora}`;
+  const { data, error } = await db.from('medico_banco').select('user_id').lt('renovado_em', limite).eq('erro', '')
+    .or(disponivel).order('renovado_em').limit(10);
+  if (error) throw new Error('[medico/btg] falha ao consultar renovações');
   let renovadas = 0;
   let falhas = 0;
   for (const linha of data ?? []) {
+    const lease = new Date(Date.now() + 60_000).toISOString();
+    const reserva = await db.from('medico_banco').update({ refresh_reservado_ate: lease })
+      .eq('user_id', linha.user_id).lt('renovado_em', limite).eq('erro', '').or(disponivel)
+      .select('refresh_token_cifrado').maybeSingle();
+    if (reserva.error) {
+      falhas += 1;
+      continue;
+    }
+    if (!reserva.data) continue;
     try {
-      const t = await pedirToken({ grant_type: 'refresh_token', refresh_token: decifrar(linha.refresh_token_cifrado as string) });
-      await db
+      const t = await pedirToken({ grant_type: 'refresh_token', refresh_token: decifrar(reserva.data.refresh_token_cifrado as string) });
+      const gravado = await db
         .from('medico_banco')
-        .update({ renovado_em: new Date().toISOString(), ...(t.refresh_token ? { refresh_token_cifrado: cifrar(t.refresh_token) } : {}) })
-        .eq('user_id', linha.user_id);
-      renovadas += 1;
+        .update({ renovado_em: new Date().toISOString(), refresh_reservado_ate: null, ...(t.refresh_token ? { refresh_token_cifrado: cifrar(t.refresh_token) } : {}) })
+        .eq('user_id', linha.user_id).eq('refresh_reservado_ate', lease).select('user_id').maybeSingle();
+      if (gravado.error) throw new Error('Falha ao registrar o token renovado');
+      if (gravado.data) renovadas += 1;
     } catch (err) {
       falhas += 1;
       const mensagem = err instanceof Error ? err.message : 'erro';
-      // 400/401 = autorização caiu de vez; o resto pode ser instabilidade e tenta de novo.
-      if (/BTG token 4\d\d/.test(mensagem)) await db.from('medico_banco').update({ erro: 'A autorização do BTG expirou. Conecte de novo.' }).eq('user_id', linha.user_id);
+      if (/BTG token (400|401)$/.test(mensagem)) {
+        await db.from('medico_banco').update({ erro: 'A autorização do BTG precisa ser revista. Conecte de novo.', refresh_reservado_ate: null })
+          .eq('user_id', linha.user_id).eq('refresh_reservado_ate', lease);
+      }
       console.error('[medico/btg] renovação falhou:', mensagem);
     }
   }
@@ -243,11 +261,9 @@ export function creditoDoMovimento(m: Pick<Movimento, 'data' | 'valor' | 'descri
 }
 
 /**
- * Grava o movimento do médico dono do CNPJ. Crédito com valor IGUAL ao de uma
- * nota em aberto marca o pagamento sozinho; valor diferente fica como
- * sugestão para ele confirmar na tela.
+ * Grava o movimento para conferência. O evento não identifica a nota fiscal.
  */
-export async function registrarMovimento(m: Movimento): Promise<'sem_conta' | 'repetido' | 'gravado' | 'pagamento_marcado'> {
+export async function registrarMovimento(m: Movimento): Promise<'sem_conta' | 'repetido' | 'gravado'> {
   const db = getServerSupabase();
   const { data: conta } = await db.from('medico_banco').select('user_id').eq('cnpj', m.cnpj).maybeSingle();
   if (!conta) return 'sem_conta';
@@ -262,18 +278,5 @@ export async function registrarMovimento(m: Movimento): Promise<'sem_conta' | 'r
     .select('id');
   if (error) throw new Error(`[medico/btg] gravar movimento falhou: ${error.message}`);
   if (!novo || novo.length === 0) return 'repetido';
-  if (m.sentido !== 'entrada') return 'gravado';
-
-  const estado = await carregarEstado(userId);
-  const [sugestao] = sugerirPagamentos([creditoDoMovimento(m)], estado.demonstrativos, estado.hospitais);
-  if (!sugestao || sugestao.confianca !== 'certa') return 'gravado';
-  const d = estado.demonstrativos.find((x) => x.id === sugestao.demonstrativo_id)!;
-  const dia = diaEmBrasilia(m.data);
-  await db
-    .from('medico_demonstrativos')
-    .update({ pago_em: dia, valor_pago: m.valor, ...(etapaDe(d) === 'nota_emitida' ? { nota_enviada_em: dia } : {}) })
-    .eq('user_id', userId)
-    .eq('id', d.id);
-  await db.from('medico_movimentos').update({ demonstrativo_id: d.id }).eq('user_id', userId).eq('id', novo[0]!.id);
-  return 'pagamento_marcado';
+  return 'gravado';
 }

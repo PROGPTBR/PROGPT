@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 
 import { lerRegua, reguaDo, reguaTexto } from '@/lib/medico/regua';
+import { normalizarDocumento } from '@/lib/medico/documento-leitura';
 import type { Hospital } from '@/lib/medico/types';
 import { Botao, CAMPO, CARTAO, ROTULO, type PropsDaAba, Info } from './ui';
 
@@ -36,7 +37,8 @@ export function Cadastros({ estado, enviar }: PropsDaAba) {
         <h2 className="text-base font-semibold flex items-center gap-1">Hospitais <Info>O prazo é quantos dias o hospital costuma levar para pagar. Passou disso, o sistema avisa.</Info></h2>
         <ul className="mt-3 space-y-2">
           {estado.hospitais.map((h) => (
-            <LinhaDoHospital key={h.id} h={h} enviar={enviar} />
+            <LinhaDoHospital key={h.id} h={h} enviar={enviar} homonimo={estado.hospitais.some((outro) =>
+              outro.id !== h.id && !outro.exemplo && !h.exemplo && normalizarDocumento(outro.nome) === normalizarDocumento(h.nome))} />
           ))}
         </ul>
         <div className="mt-4 grid gap-2 rounded-xl border border-dashed border-border p-3 sm:grid-cols-6">
@@ -114,7 +116,21 @@ export function Cadastros({ estado, enviar }: PropsDaAba) {
   );
 }
 
-function LinhaDoHospital({ h, enviar }: { h: Hospital; enviar: PropsDaAba['enviar'] }) {
+function LinhaDoHospital({ h, enviar, homonimo }: { h: Hospital; enviar: PropsDaAba['enviar']; homonimo: boolean }) {
+  const [contatos, setContatos] = useState({
+    nome: h.nome,
+    cnpj: h.cnpj ?? '', razao_social: h.razao_social ?? '',
+    emails_demonstrativos: h.emails_demonstrativos?.join(', ') ?? '',
+    email_notas: h.email_notas ?? '', email_cobrancas: h.email_cobrancas ?? '',
+    email_financeiro: h.email_financeiro ?? '', pedido_nota_automatico: h.pedido_nota_automatico ?? false,
+  });
+  const [regras, setRegras] = useState({
+    encaminhar_nota_auto: h.encaminhar_nota_auto ?? false, cobrar_auto: h.cobrar_auto ?? false,
+    cobrar_tolerancia: h.cobrar_tolerancia ?? 1, cobrar_intervalo: h.cobrar_intervalo ?? 7,
+    cobrar_limite: h.cobrar_limite ?? 3, cobrar_modelo: h.cobrar_modelo ?? '',
+    contador_prazo: h.contador_prazo ?? 3, contador_intervalo: h.contador_intervalo ?? 7,
+    contador_limite: h.contador_limite ?? 2,
+  });
   const [email, setEmail] = useState(h.email);
   const [prazo, setPrazo] = useState(String(h.prazo_pagamento_dias));
   const [meses, setMeses] = useState(String(h.demonstrativo_meses ?? 2));
@@ -175,6 +191,50 @@ function LinhaDoHospital({ h, enviar }: { h: Hospital; enviar: PropsDaAba['envia
         </span>
         <input value={regua} onChange={(e) => setRegua(e.target.value)} onBlur={() => setRegua(reguaTexto(lerRegua(regua)))} aria-label="Régua de cobrança" placeholder="0, 15, 30" className={`${CAMPO} !w-40`} />
       </div>
+      <details className="sm:col-span-6 text-sm">
+        <summary>Regras de automação</summary>
+        <div className="my-2 grid gap-2 sm:grid-cols-2">
+          <label><input type="checkbox" checked={regras.encaminhar_nota_auto} onChange={(e) => setRegras({ ...regras, encaminhar_nota_auto: e.target.checked })} /> Autorizar encaminhamento de nota vinculada</label>
+          <label><input type="checkbox" checked={regras.cobrar_auto} onChange={(e) => setRegras({ ...regras, cobrar_auto: e.target.checked })} /> Autorizar cobrança de notas com saldo vencido</label>
+          {([
+            ['cobrar_tolerancia', 'Dias após o vencimento', 1, 60], ['cobrar_intervalo', 'Intervalo de cobrança (dias)', 1, 90],
+            ['cobrar_limite', 'Limite de cobranças', 1, 10], ['contador_prazo', 'Prazo para emissão da nota (dias)', 1, 60],
+            ['contador_intervalo', 'Intervalo entre lembretes ao contador (dias)', 1, 90], ['contador_limite', 'Limite de lembretes ao contador', 0, 10],
+          ] as const).map(([chave, titulo, min, max]) => (
+            <label key={chave}><span className={ROTULO}>{titulo}</span>
+              <input className={CAMPO} type="number" min={min} max={max} value={regras[chave]}
+                onChange={(e) => setRegras({ ...regras, [chave]: Number(e.target.value) })} />
+            </label>
+          ))}
+          <label className="sm:col-span-2"><span className={ROTULO}>Mensagem adicional de cobrança</span>
+            <textarea rows={3} className="w-full rounded-xl border p-2" maxLength={2000} value={regras.cobrar_modelo}
+              onChange={(e) => setRegras({ ...regras, cobrar_modelo: e.target.value })} />
+          </label>
+          <div><Botao tipo="secundario" onClick={() => void enviar('PATCH', `/hospitais/${h.id}`, regras, 'Regras atualizadas.')}>Salvar regras</Botao></div>
+        </div>
+      </details>
+      <details className="sm:col-span-6 text-sm">
+        <summary>Identificação, e-mails e faturamento</summary>
+        {homonimo && <p className="my-2 text-amber-800">Existe outro cadastro com nome equivalente. Confira a identidade antes de ajustar o nome ou o CNPJ. Os vínculos deste cadastro são preservados.</p>}
+        <p className="my-2 text-muted-foreground">O e-mail principal é usado quando um destinatário específico não foi informado.</p>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {([
+            ['nome', 'Nome do hospital'], ['cnpj', 'CNPJ'], ['razao_social', 'Razão social'], ['emails_demonstrativos', 'Remetentes de demonstrativos (separados por vírgula)'],
+            ['email_notas', 'E-mail para notas'], ['email_cobrancas', 'E-mail para cobranças'], ['email_financeiro', 'E-mail do financeiro'],
+          ] as const).map(([chave, titulo]) => (
+            <label key={chave}><span className={ROTULO}>{titulo}</span>
+              <input className={CAMPO} value={contatos[chave]} onChange={(e) => setContatos({ ...contatos, [chave]: e.target.value })} />
+            </label>
+          ))}
+          <label className="flex items-center gap-2 sm:col-span-2">
+            <input type="checkbox" checked={contatos.pedido_nota_automatico} onChange={(e) => setContatos({ ...contatos, pedido_nota_automatico: e.target.checked })} />
+            Autorizar solicitação automática ao contador quando o faturamento automático estiver disponível
+          </label>
+          <div><Botao tipo="secundario" onClick={() => void enviar('PATCH', `/hospitais/${h.id}`, {
+            ...contatos, emails_demonstrativos: contatos.emails_demonstrativos.split(/[,;\s]+/).filter(Boolean),
+          }, 'Cadastro atualizado.')}>Salvar identificação e contatos</Botao></div>
+        </div>
+      </details>
     </li>
   );
 }

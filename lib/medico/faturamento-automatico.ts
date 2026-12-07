@@ -1,0 +1,233 @@
+import { getServerSupabase } from '@/lib/db/supabase';
+import { hojeEmBrasilia } from '@/lib/vitrine/datas';
+import { areaMedicaLiberada } from './acesso';
+import { diasEntre, pagamentoIntegral, pendencias } from './conciliacao';
+import { lerOriginalRecebido, notaGuardada } from './documentos';
+import { aliasDoMedico } from './integracoes';
+import { envioDaNota } from './mensagens';
+import { enviarPelaFila, revisarEnviosInterrompidos, type AcaoOutbox, type MensagemOutbox } from './outbox';
+import { demonstrativoDoUsuario, type carregarEstado } from './service';
+import { medicoEhPiloto } from './pilotos';
+
+type Estado = Awaited<ReturnType<typeof carregarEstado>>;
+type Acao = Exclude<AcaoOutbox, 'pedido_nota'>;
+type Historico = { id: string; acao: Acao; rodada: number; status: string; enviado_em: string | null };
+type Hosp = Estado['hospitais'][number];
+const emailCobranca = (h: Hosp) => h.email_cobrancas || h.email_financeiro || h.email;
+
+export function rodadaDeEnvio(historico: Historico[], dias: number, limite: number, hoje: string): number | null {
+  const ultima = [...historico].sort((a, b) => b.rodada - a.rodada)[0];
+  if (!ultima) return limite > 0 ? 1 : null;
+  if (ultima.status === 'pendente') return ultima.rodada <= limite ? ultima.rodada : null;
+  if (ultima.status !== 'enviado' || !ultima.enviado_em || ultima.rodada >= limite) return null;
+  const ultimoDia = hojeEmBrasilia(new Date(ultima.enviado_em));
+  return diasEntre(ultimoDia, hoje) >= dias ? ultima.rodada + 1 : null;
+}
+
+function pendenciasDoHospital(estado: Estado, hoje: string) {
+  const grupos = new Map<string, { hospital_id: string; referencia: string; quantidade: number }>();
+  for (const p of pendencias(estado.cirurgias, estado.hospitais, hoje, estado.demonstrativos)) {
+    const c = p.cirurgia;
+    const h = estado.hospitais.find((hospital) => hospital.id === c.hospital_id && !hospital.exemplo && hospital.cobrar_auto);
+    if (!h || c.exemplo || c.confirmar || !p.atrasada || diasEntre(p.vencimento, hoje) < (h.cobrar_tolerancia ?? 1)) continue;
+    const referencia = c.data.slice(0, 7);
+    const chave = `${h.id}:${referencia}`;
+    const grupo = grupos.get(chave) ?? { hospital_id: h.id, referencia, quantidade: 0 };
+    grupo.quantidade++;
+    grupos.set(chave, grupo);
+  }
+  return grupos;
+}
+
+async function respostaEmRevisao(userId: string, historico: Historico[]): Promise<boolean> {
+  if (!historico.length) return false;
+  const resposta = await getServerSupabase().from('medico_entradas').select('id')
+    .eq('user_id', userId).is('tratado_em', null).in('referencia_outbox', historico.map((item) => item.id)).limit(1);
+  return !!resposta.error || !!resposta.data?.length;
+}
+
+async function cobrarDemonstrativos(userId: string, estado: Estado, hoje: string, replyTo: string) {
+  const db = getServerSupabase();
+  let enviados = 0;
+  let revisoes = 0;
+  for (const grupo of [...pendenciasDoHospital(estado, hoje).values()].slice(0, 10)) {
+    const h = estado.hospitais.find((item) => item.id === grupo.hospital_id)!;
+    const historico = await db.from('medico_outbox').select('id,acao,rodada,status,enviado_em')
+      .eq('user_id', userId).eq('acao', 'cobranca_demonstrativo').eq('hospital_id', h.id).eq('referencia', grupo.referencia);
+    if (historico.error) throw new Error('[medico/outbox] histórico de demonstrativos indisponível');
+    const anteriores = (historico.data ?? []) as Historico[];
+    const rodada = rodadaDeEnvio(anteriores, h.cobrar_intervalo ?? 7, h.cobrar_limite ?? 3, hoje);
+    if (!rodada || await respostaEmRevisao(userId, anteriores)) { revisoes++; continue; }
+    const result = await enviarPelaFila(userId, { hospital_id: grupo.hospital_id, referencia: grupo.referencia },
+      'cobranca_demonstrativo', rodada, replyTo, async () => {
+        const { carregarEstado } = await import('./service');
+        const atual = await carregarEstado(userId);
+        const h = atual.hospitais.find((h) => h.id === grupo.hospital_id);
+        const pendencia = pendenciasDoHospital(atual, hoje).get(`${grupo.hospital_id}:${grupo.referencia}`);
+        if (!h || !pendencia || rodada > (h.cobrar_limite ?? 3) || await respostaEmRevisao(userId, anteriores)) return null;
+        return {
+          para: emailCobranca(h),
+          assunto: `Conferência de demonstrativo de honorários (${grupo.referencia})`,
+          corpo: `Olá. Temos ${pendencia.quantidade} procedimento(s) na competência ${grupo.referencia} sem demonstrativo correspondente. Poderiam encaminhar o demonstrativo ou a posição atualizada pelo canal habitual?`,
+        };
+      });
+    if (result === 'enviado') enviados++;
+  }
+  return { enviados, revisoes };
+}
+
+function contarDivergencias(estado: Estado, nota: Estado['demonstrativos'][number]): number {
+  const previstas = new Map(estado.cirurgias.filter((c) => c.demonstrativo_id === nota.id).map((c) => [c.id, c.valor]));
+  return nota.itens.filter((item) => {
+    const previsto = item.cirurgia_id ? previstas.get(item.cirurgia_id) : null;
+    return previsto != null && item.valor != null && Math.round(previsto * 100) !== Math.round(item.valor * 100);
+  }).length;
+}
+
+async function pedirEsclarecimento(userId: string, estado: Estado, hoje: string, replyTo: string) {
+  const db = getServerSupabase();
+  let enviados = 0;
+  for (const d of estado.demonstrativos.filter((d) => d.tipo === 'hospital' && !d.exemplo && !d.contestacao_aberta && !pagamentoIntegral(d)).slice(0, 50)) {
+    const h = estado.hospitais.find((h) => h.id === d.hospital_id && h.cobrar_auto && !h.exemplo);
+    if (!h || diasEntre(d.recebido_em, hoje) < (h.cobrar_tolerancia ?? 1) || !contarDivergencias(estado, d)) continue;
+    const r = await db.from('medico_outbox').select('id,acao,rodada,status,enviado_em')
+      .eq('user_id', userId).eq('demonstrativo_id', d.id).eq('acao', 'cobranca_divergencia');
+    if (r.error) throw new Error('[medico/outbox] histórico de divergências indisponível');
+    const anteriores = (r.data ?? []) as Historico[];
+    const rodada = rodadaDeEnvio(anteriores, h.cobrar_intervalo ?? 7, h.cobrar_limite ?? 3, hoje);
+    if (!rodada || await respostaEmRevisao(userId, anteriores)) continue;
+    const resultado = await enviarPelaFila(userId, d.id, 'cobranca_divergencia', rodada, replyTo, async () => {
+      const { carregarEstado } = await import('./service');
+      const atual = await carregarEstado(userId);
+      const nota = atual.demonstrativos.find((item) => item.id === d.id);
+      const hospital = atual.hospitais.find((item) => item.id === h.id && item.cobrar_auto && !item.exemplo);
+      if (!nota || !hospital || nota.contestacao_aberta || pagamentoIntegral(nota) ||
+        rodada > (hospital.cobrar_limite ?? 3) || await respostaEmRevisao(userId, anteriores)) return null;
+      const quantidade = contarDivergencias(atual, nota);
+      if (!quantidade) return null;
+      return { para: emailCobranca(hospital), assunto: 'Conferência de valores do demonstrativo',
+        corpo: `Olá. Identificamos ${quantidade} diferença(s) entre os valores previstos e autorizados no demonstrativo de ${nota.referencia || nota.recebido_em}. Poderiam informar se houve glosa, ajuste ou correção?` };
+    });
+    if (resultado === 'enviado' && ++enviados >= 5) break;
+  }
+  return enviados;
+}
+
+export async function encaminharNota(userId: string, id: string, manual?: {
+  replyTo: string; corpo?: string; anexo?: MensagemOutbox['anexo'];
+}) {
+  const replyTo = aliasDoMedico(userId) || manual?.replyTo || '';
+  return enviarPelaFila(userId, id, 'envio_nota', 1, replyTo, async () => {
+    const atual = await demonstrativoDoUsuario(userId, id);
+    if (!atual || atual.d.exemplo || atual.hospital.exemplo || atual.d.tipo !== 'hospital' || !atual.d.nota_emitida_em ||
+      !atual.d.nota_numero || atual.d.nota_enviada_em || atual.d.contestacao_aberta ||
+      (!manual && (!atual.hospital.encaminhar_nota_auto || !atual.d.chave_fiscal))) return null;
+    let anexo = manual?.anexo;
+    if (!manual) {
+      const originais = await getServerSupabase().from('medico_documentos').select('id')
+        .eq('user_id', userId).eq('demonstrativo_id', id).eq('tipo', 'nota').limit(2);
+      if (originais.error || originais.data?.length !== 1) return null;
+      anexo = (await lerOriginalRecebido(userId, originais.data[0]!.id)) ?? undefined;
+    } else if (!anexo) {
+      anexo = (await notaGuardada(userId, id)) ?? undefined;
+    }
+    if (!anexo) return null;
+    const mensagem = envioDaNota(atual.d, atual.hospital, { medico_nome: '' } as Estado['config']);
+    return { ...mensagem, anexo, corpo: manual?.corpo?.trim().slice(0, 20_000) || mensagem.corpo };
+  }, { manual: !!manual });
+}
+
+export async function executarFluxoEmail(userId: string, estado: Estado, hoje = hojeEmBrasilia()) {
+  const resultado = { encaminhadas: 0, lembretes: 0, cobrancas: 0, revisoes: 0 };
+  const faturamento = process.env.AREA_MEDICA_FATURAMENTO_AUTO === 'true';
+  const cobranca = process.env.AREA_MEDICA_COBRANCA_AUTO === 'true';
+  if (!medicoEhPiloto(userId) || (!faturamento && !cobranca)) return resultado;
+  const db = getServerSupabase();
+  const replyTo = aliasDoMedico(userId);
+  const [perfil, acesso, config] = await Promise.all([
+    db.from('profiles_with_email').select('email,super_admin').eq('id', userId).maybeSingle(),
+    db.from('profiles').select('area_medica').eq('id', userId).maybeSingle(),
+    db.from('medico_automacao_config').select('estado').eq('user_id', userId).maybeSingle(),
+  ]);
+  if (!replyTo || !perfil.data || !acesso.data || config.data?.estado !== 'ativa' ||
+    !areaMedicaLiberada(perfil.data.email, perfil.data.super_admin, acesso.data.area_medica)) return resultado;
+  if (!faturamento) await revisarEnviosInterrompidos(userId);
+  const notasVinculadas = new Set(estado.documentos.filter((a) => a.tipo === 'nota').map((a) => a.demonstrativo_id));
+
+  let processados = 0;
+  for (const d of estado.demonstrativos) {
+    if (processados >= 15) break;
+    if (d.exemplo || d.tipo !== 'hospital') continue;
+    const h = estado.hospitais.find((item) => item.id === d.hospital_id && !item.exemplo);
+    if (!h) continue;
+    if (faturamento && h.encaminhar_nota_auto && d.chave_fiscal && d.nota_emitida_em && !d.nota_enviada_em &&
+      !d.contestacao_aberta && notasVinculadas.has(d.id)) {
+      processados++;
+      if (await encaminharNota(userId, d.id) === 'enviado') resultado.encaminhadas++;
+      continue;
+    }
+    const atrasoContador = faturamento && h.pedido_nota_automatico && !d.contestacao_aberta && !d.nota_emitida_em &&
+      !d.nota_numero && d.nota_pedida_em && diasEntre(d.nota_pedida_em, hoje) >= (h.contador_prazo ?? 3);
+    const atrasoPagamento = cobranca && h.cobrar_auto && d.nota_enviada_em && !pagamentoIntegral(d) &&
+      (d.vencimento_em ? diasEntre(d.vencimento_em, hoje) : diasEntre(d.nota_enviada_em, hoje) - h.prazo_pagamento_dias)
+        >= (h.cobrar_tolerancia ?? 1);
+    if (!atrasoContador && !atrasoPagamento) continue;
+    const acao = atrasoPagamento ? 'cobranca_pagamento' : 'lembrete_contador';
+    const { data, error } = await db.from('medico_outbox').select('id,acao,rodada,status,enviado_em')
+      .eq('user_id', userId).eq('demonstrativo_id', d.id).eq('acao', acao);
+    if (error) throw new Error('[medico/outbox] histórico indisponível');
+    const historico = (data ?? []) as Historico[];
+    const limite = atrasoPagamento ? h.cobrar_limite ?? 3 : h.contador_limite ?? 2;
+    const rodada = rodadaDeEnvio(historico, atrasoPagamento ? h.cobrar_intervalo ?? 7 : h.contador_intervalo ?? 7, limite, hoje);
+    if (!rodada) {
+      if (historico.some((item) => ['revisao', 'falhou'].includes(item.status) ||
+        (item.status === 'enviado' && item.rodada >= limite))) resultado.revisoes++;
+      continue;
+    }
+    if (atrasoPagamento) {
+      const saldo = await db.rpc('saldo_cobravel_medico', { p_user_id: userId, p_nota: d.id });
+      if (saldo.error || !(Number(saldo.data) > 0)) { resultado.revisoes++; continue; }
+    }
+    processados++;
+    const envio = await enviarPelaFila(userId, d.id, acao, rodada, replyTo, async () => {
+      const atual = await demonstrativoDoUsuario(userId, d.id);
+      if (!atual || atual.d.contestacao_aberta || atual.hospital.exemplo || atual.d.exemplo) return null;
+      if (acao === 'lembrete_contador') {
+        if (!atual.hospital.pedido_nota_automatico || atual.d.nota_emitida_em || atual.d.nota_numero ||
+          !atual.d.nota_pedida_em || rodada > (atual.hospital.contador_limite ?? 2) ||
+          diasEntre(atual.d.nota_pedida_em, hoje) < (atual.hospital.contador_prazo ?? 3)) return null;
+        const remetente = await db.from('medico_config').select('contador_email').eq('user_id', userId).maybeSingle();
+        const pedido = await db.from('medico_outbox').select('id').eq('user_id', userId)
+          .eq('demonstrativo_id', d.id).eq('acao', 'pedido_nota').eq('status', 'enviado').maybeSingle();
+        if (!remetente.data?.contador_email || !pedido.data) return null;
+        return { para: remetente.data.contador_email, assunto: 'Lembrete de emissão de nota fiscal',
+          corpo: `A nota referente a ${atual.hospital.nome} (${atual.d.referencia || atual.d.recebido_em}) segue pendente. Responda com a nota quando estiver disponível.`,
+          emRespostaA: `<${pedido.data.id}@2bsupply.ia.br>` };
+      }
+      if (rodada > (atual.hospital.cobrar_limite ?? 3)) return null;
+      const saldo = await db.rpc('saldo_cobravel_medico', { p_user_id: userId, p_nota: d.id });
+      if (saldo.error || !(Number(saldo.data) > 0)) return null;
+      const formatado = Number(saldo.data).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+      return {
+        para: emailCobranca(atual.hospital),
+        assunto: `Pagamento da nota ${atual.d.nota_numero || atual.d.referencia}`,
+        saldoCentavos: Math.round(Number(saldo.data) * 100),
+        corpo: `Olá. A nota ${atual.d.nota_numero || atual.d.referencia} tem saldo pendente de ${formatado}.\n\n` +
+          (atual.hospital.cobrar_modelo || 'Poderiam confirmar a previsão de pagamento? Se o pagamento já ocorreu, responda a este e-mail.'),
+      };
+    });
+    if (envio === 'enviado') {
+      if (atrasoPagamento) resultado.cobrancas++;
+      else resultado.lembretes++;
+    }
+  }
+  if (cobranca && estado.cirurgias.length < 2000 && estado.demonstrativos.length < 500) {
+    const demonstrativos = await cobrarDemonstrativos(userId, estado, hoje, replyTo);
+    resultado.cobrancas += demonstrativos.enviados;
+    resultado.cobrancas += await pedirEsclarecimento(userId, estado, hoje, replyTo);
+    resultado.revisoes += demonstrativos.revisoes;
+  } else if (cobranca) {
+    resultado.revisoes++;
+  }
+  return resultado;
+}

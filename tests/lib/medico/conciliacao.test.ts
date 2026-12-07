@@ -126,7 +126,7 @@ describe('pendências, avisos e resumo', () => {
 
   it('resume cada mês: pagas, no demonstrativo, de fora e aguardando', () => {
     const item = (data: string, id: string) => ({ data, paciente: 'X', procedimento: '', convenio: '', valor: 1, cirurgia_id: id });
-    const pago = dem({ id: 'set', recebido_em: '2026-10-28', pago_em: '2026-11-15', itens: [item('2026-09-03', 's1')] });
+    const pago = dem({ id: 'set', recebido_em: '2026-10-28', pago_em: '2026-11-15', valor_pago: 6000, itens: [item('2026-09-03', 's1')] });
     const aberto = dem({ id: 'out', recebido_em: '2026-11-20', itens: [item('2026-10-03', 'o1')] });
     const ciclos = ciclosMensais(
       [
@@ -176,7 +176,9 @@ describe('pendências, avisos e resumo', () => {
     expect(etapaDe(dem({ nota_pedida_em: '2026-11-21' }))).toBe('nota_pedida');
     expect(etapaDe(dem({ nota_pedida_em: '2026-11-21', nota_emitida_em: '2026-11-22' }))).toBe('nota_emitida');
     expect(etapaDe(dem({ nota_enviada_em: '2026-11-22' }))).toBe('nota_enviada');
-    expect(etapaDe(dem({ pago_em: '2026-11-23' }))).toBe('pago');
+    expect(etapaDe(dem({ pago_em: '2026-11-23', valor_pago: 6000 }))).toBe('pago');
+    expect(etapaDe(dem({ pago_em: '2026-11-23', valor_pago: 2500 }))).not.toBe('pago');
+    expect(etapaDe(dem({ pago_em: '2026-11-23' }))).not.toBe('pago');
   });
 
   it('avisa nota parada, pagamento atrasado e cirurgia não paga, do mais grave para o menos', () => {
@@ -184,7 +186,7 @@ describe('pendências, avisos e resumo', () => {
       [
         dem({ id: 'a', recebido_em: '2026-11-23' }), // chegou ontem: média
         dem({ id: 'b', nota_pedida_em: '2026-10-01', nota_emitida_em: '2026-10-02', nota_enviada_em: '2026-10-03' }), // 52 dias sem pagar
-        dem({ id: 'c', pago_em: '2026-11-01' }), // pago: sem aviso
+        dem({ id: 'c', pago_em: '2026-11-01', valor_pago: 6000 }), // pago: sem aviso
         dem({ id: 'd', nota_pedida_em: '2026-11-23' }), // contador dentro do prazo: sem aviso
       ],
       [cir('c1', '2026-09-01', 'A. B.', { hospital_id: 'h2' })],
@@ -201,11 +203,11 @@ describe('pendências, avisos e resumo', () => {
 
   it('resumo soma a receber, recebido no mês e pago a menos', () => {
     const r = resumo(
-      [dem({ valor_total: 6000 }), dem({ id: 'p', valor_total: 5000, pago_em: '2026-11-10', valor_pago: 4600 }), dem({ id: 'v', valor_total: 1000, pago_em: '2026-10-10' })],
+      [dem({ valor_total: 6000 }), dem({ id: 'p', valor_total: 5000, pago_em: '2026-11-10', valor_pago: 4600 }), dem({ id: 'v', valor_total: 1000, pago_em: '2026-10-10', valor_pago: 1000 })],
       [cir('c1', '2026-08-01', 'A. B.'), cir('c2', '2026-08-02', 'C. D.', { valor: null }), cir('c3', '2026-11-02', 'Ainda no ciclo do mês')],
       HOJE,
     );
-    expect(r).toEqual({ aReceber: 6000, recebidoNoMes: 4600, pendentes: 2, valorPendente: 3000, pagoAMenos: 400 });
+    expect(r).toEqual({ aReceber: 6400, recebidoNoMes: 4600, pendentes: 2, valorPendente: 3000, pagoAMenos: 400 });
   });
 });
 

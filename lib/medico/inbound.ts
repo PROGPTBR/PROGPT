@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server';
 
 import { getServerSupabase } from '@/lib/db/supabase';
-import { fetchInboundEmailEnvelope } from '@/lib/email/inbound';
+import { fetchInboundEmailEnvelope, inboundDomain } from '@/lib/email/inbound';
 
 import { ehConfirmacaoDoGmail, textoDaConfirmacaoGmail } from './gmail';
 import { userIdDoAliasMedico } from './integracoes';
 import { registrarEntrada } from './service';
 import { remetenteAutenticado } from './remetente';
+import { cabecalhosDeResposta } from './correlacao-email';
+import { medicoEhPiloto } from './pilotos';
 
 // E-mail de entrada da Área Médica (sub-projeto 101). O Resend entrega todos
 // os e-mails recebidos no mesmo webhook; as rotas de inbound que já existem
@@ -18,12 +20,19 @@ type DadosDoEmail = {
   email_id?: string;
   from?: string;
   to?: string[];
+  received_for?: string[];
   subject?: string;
   attachments?: { id: string; filename?: string; content_type?: string }[];
 };
 
 export async function tratarEmailDaAreaMedica(data: DadosDoEmail | undefined): Promise<NextResponse | null> {
-  const userId = userIdDoAliasMedico(data?.to);
+  const direto = userIdDoAliasMedico(data?.to);
+  // Um destinatário direto no domínio de entrada pode pertencer ao Comprador
+  // ou ao Proc2Pay. Nesse caso a rota original mantém a precedência.
+  const dominio = inboundDomain()?.toLowerCase();
+  const temDestinoDaPlataforma = data?.to?.some((endereco) =>
+    endereco.trim().toLowerCase().replace(/>$/, '').endsWith(`@${dominio}`));
+  const userId = direto ?? (temDestinoDaPlataforma ? null : userIdDoAliasMedico(data?.received_for));
   if (!userId || !data?.email_id) return null;
 
   const db = getServerSupabase();
@@ -43,6 +52,7 @@ export async function tratarEmailDaAreaMedica(data: DadosDoEmail | undefined): P
   if (existente) return NextResponse.json({ ok: true, deduped: true });
 
   const email = await fetchInboundEmailEnvelope(data.email_id, data.attachments);
+  if (!direto && userIdDoAliasMedico(email.receivedFor ?? undefined) !== userId) return null;
   const { text, html, attachments } = email;
   const verificado = remetenteAutenticado(userId, email);
   const confirmacao = ehConfirmacaoDoGmail(verificado ?? undefined);
@@ -57,7 +67,8 @@ export async function tratarEmailDaAreaMedica(data: DadosDoEmail | undefined): P
     texto,
     // A confirmação aparece em Integrações e já entra tratada na caixa médica.
     ...(confirmacao ? { tratado_em: new Date().toISOString() } : {
-      anexos_resend: attachments, processar_em: new Date().toISOString(), remetente_verificado: verificado,
+      anexos_resend: attachments, processar_em: medicoEhPiloto(userId) ? new Date().toISOString() : null, remetente_verificado: verificado,
+      cabecalhos: verificado ? cabecalhosDeResposta(email.headers, email.messageId) : undefined,
     }),
   });
   if (!gravada) return NextResponse.json({ error: 'persist_failed' }, { status: 500 });

@@ -62,8 +62,8 @@ describe('Área Médica (tela)', () => {
     expect(screen.getAllByText('Sem pagamento, atrasada').length).toBe(2 + 2 + 1);
 
     fireEvent.click(within(abas).getByText('Demonstrativos e notas'));
-    expect(screen.getAllByText('Pago').length).toBeGreaterThan(0);
-    expect(screen.getByText(/faltam/)).toBeTruthy(); // pago a menos
+    expect(screen.getByText(/Parcialmente pago/)).toBeTruthy();
+    expect(screen.getByText(/saldo.*320,00/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Pedir a nota ao contador' }));
     const pedido = screen.getByRole('dialog', { name: 'Pedir a nota ao contador' });
     expect(within(pedido).getByText('paula@contabilidade-exemplo.com.br')).toBeTruthy();
@@ -230,14 +230,14 @@ describe('Área Médica (tela)', () => {
     expect(screen.getByText(/11\.222\.333\/0001-81/)).toBeTruthy();
     expect(screen.getByText('Entrou neste mês')).toBeTruthy();
     expect(screen.getByText('Saiu neste mês')).toBeTruthy();
-    expect(screen.getByText('Provável')).toBeTruthy();
+    expect(screen.getByText(/Provável/)).toBeTruthy();
     expect(screen.getByText(/a menos que a nota/)).toBeTruthy();
   });
 
   it('abre pelo cockpit: destaque grande, fileiras e entrada direto no lugar certo', () => {
     render(<AreaMedicaRoot estadoInicial={estadoDeExemplo()} hoje={HOJE} />);
     // O primeiro destaque é o que há a receber, em número grande.
-    expect(screen.getByRole('heading', { level: 1, name: /21\.200,00/ })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: /21\.520,00/ })).toBeTruthy();
     for (const fileira of ['Mural dos hospitais', 'Para cobrar', 'Notas em andamento', 'Meses']) expect(screen.getByRole('heading', { name: fileira })).toBeTruthy();
     // Passa para o destaque das cirurgias que ficaram de fora e entra por ele.
     fireEvent.click(screen.getByRole('button', { name: 'Sem pagamento' }));

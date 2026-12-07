@@ -1,13 +1,13 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, Banknote, CheckCheck, FileUp, Landmark } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowDownLeft, ArrowUpRight, Banknote, FileUp, Landmark } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { etapaDe } from '@/lib/medico/conciliacao';
-import { lerExtrato, placarDaConciliacao, sugerirPagamentos, type Credito, type Sugestao } from '@/lib/medico/extrato';
+import { etapaDe, saldoDaNota } from '@/lib/medico/conciliacao';
+import { sugerirPagamentos } from '@/lib/medico/extrato';
 import type { EstadoMedico, MovimentoBanco } from '@/lib/medico/types';
-import { Botao, Passos, brl, CAMPO, CARTAO, chamar, dataBr, ROTULO, Selo, TD, TH, type PropsDaAba, Info } from './ui';
+import { Botao, Passos, brl, CAMPO, CARTAO, chamar, dataBr, ROTULO, Selo, type PropsDaAba, lerNumero } from './ui';
 
 // Banco (sub-projeto 102): a conta do BTG ligada, o que entrou e o que saiu, e
 // os créditos que pagam as notas em aberto. Sem a ligação direta, o médico
@@ -38,7 +38,7 @@ const PASSOS_BTG = [
     titulo: 'Autorize a leitura da conta',
     children: <p>Se o banco pedir, confirme no aplicativo do BTG no celular. A permissão é só para ler o extrato e receber o aviso de cada crédito: o sistema não faz pagamento nem transferência.</p>,
   },
-  { titulo: 'Pronto', children: <p>Você volta para cá com a conta Ligada. Cada pagamento que cair com o valor da nota é marcado como pago sozinho.</p> },
+  { titulo: 'Pronto', children: <p>Você volta para cá com a conta Ligada. Os créditos ficam disponíveis para conferência.</p> },
 ];
 
 /** Antes de ligar: o que ter à mão. */
@@ -71,35 +71,14 @@ function SeNaoDerCerto() {
 }
 
 /** Como baixar o extrato para conferir pelo arquivo. */
-const PASSOS_EXTRATO = [
-  { titulo: 'No BTG Empresas, abra o extrato da conta', children: <p>Pelo computador é mais fácil. Escolha o período, por exemplo o mês passado.</p> },
-  { titulo: 'Exporte em OFX', children: <p>Use a opção de exportar ou baixar o extrato e escolha OFX. Se não houver OFX, escolha CSV.</p> },
-  { titulo: 'Clique em Conferir extrato e escolha o arquivo', children: <p>O sistema mostra quais créditos pagam quais notas. Nada é marcado sem você confirmar.</p> },
-];
-
-export function Banco({ estado, hoje, enviar }: PropsDaAba) {
+export function Banco({ estado, hoje, enviar, recarregar }: PropsDaAba) {
   const { conta, movimentos, integracoes } = estado;
   const [cnpj, setCnpj] = useState('');
   const [indo, setIndo] = useState(false);
-  const [confirmando, setConfirmando] = useState<string | null>(null);
-  const [doArquivo, setDoArquivo] = useState<Credito[] | null>(null);
-
   const mes = hoje.slice(0, 7);
   const doMes = movimentos.filter((m) => diaDe(m.data).startsWith(mes));
   const entrou = doMes.filter((m) => m.sentido === 'entrada').reduce((s, m) => s + m.valor, 0);
   const saiu = doMes.filter((m) => m.sentido === 'saida').reduce((s, m) => s + m.valor, 0);
-
-  // Créditos do banco ainda sem nota: o sistema sugere qual nota cada um paga.
-  const soltos = useMemo(() => movimentos.filter((m) => m.sentido === 'entrada' && !m.demonstrativo_id), [movimentos]);
-  const sugestoesDoBanco = useMemo(() => {
-    const creditos = soltos.map((m) => ({ m, c: { data: diaDe(m.data), valor: m.valor, descricao: `${m.descricao} ${m.contraparte}`.trim() } }));
-    return sugerirPagamentos(creditos.map((x) => x.c), estado.demonstrativos, estado.hospitais).map((s) => ({ s, m: creditos.find((x) => x.c === s.credito)!.m }));
-  }, [soltos, estado]);
-  const sugestoesDoArquivo = useMemo(() => (doArquivo ? sugerirPagamentos(doArquivo, estado.demonstrativos, estado.hospitais) : []), [doArquivo, estado]);
-  const placar = useMemo(() => (doArquivo ? placarDaConciliacao(doArquivo, sugestoesDoArquivo, estado.demonstrativos) : null), [doArquivo, sugestoesDoArquivo, estado.demonstrativos]);
-  const [emLote, setEmLote] = useState(false);
-  // Confirmadas nesta sessão do arquivo: somem da lista sem precisar reler o extrato.
-  const [feitas, setFeitas] = useState<Set<string>>(new Set());
 
   async function conectar() {
     setIndo(true);
@@ -110,58 +89,6 @@ export function Banco({ estado, hoje, enviar }: PropsDaAba) {
     }
     window.location.href = r.dados.url;
   }
-
-  async function confirmar(s: Sugestao, movimento?: MovimentoBanco, silencioso = false) {
-    const d = estado.demonstrativos.find((x) => x.id === s.demonstrativo_id)!;
-    setConfirmando(d.id);
-    const ok = await enviar('PATCH', `/demonstrativos/${d.id}`, { pago_em: s.credito.data, valor_pago: s.credito.valor, ...(d.nota_enviada_em ? {} : { nota_enviada_em: s.credito.data }) }, silencioso ? undefined : 'Pagamento confirmado.');
-    if (ok && movimento) await enviar('PATCH', '/btg', { movimento_id: movimento.id, demonstrativo_id: d.id });
-    if (ok) setFeitas((f) => new Set(f).add(d.id));
-    setConfirmando(null);
-    return ok;
-  }
-
-  /** "Conciliar as certas": confirma de uma vez todas as sugestões de valor igual. */
-  async function confirmarCertas() {
-    const certas = sugestoesDoArquivo.filter((s) => s.confianca === 'certa' && !feitas.has(s.demonstrativo_id));
-    setEmLote(true);
-    let n = 0;
-    for (const s of certas) if (await confirmar(s, undefined, true)) n += 1;
-    setEmLote(false);
-    toast.success(`${n} ${n === 1 ? 'pagamento conciliado' : 'pagamentos conciliados'}.`);
-  }
-
-  async function abrirArquivo(arquivo: File | undefined) {
-    if (!arquivo) return;
-    const lidos = lerExtrato(await arquivo.text());
-    if (lidos.length === 0) return void toast.message('Não encontrei créditos nesse arquivo. No BTG, exporte o extrato em OFX (ou CSV) e tente de novo.');
-    setFeitas(new Set());
-    setDoArquivo(lidos);
-  }
-
-  const listaDeSugestoes = (itens: { s: Sugestao; m?: MovimentoBanco }[]) => (
-    <ul className="mt-2 space-y-2">
-      {itens.map(({ s, m }) => {
-        const d = estado.demonstrativos.find((x) => x.id === s.demonstrativo_id)!;
-        return (
-          <li key={`${s.demonstrativo_id}-${m?.id ?? 'arquivo'}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border p-3 text-sm">
-            <div className="min-w-0">
-              <p className="font-medium">
-                {quemPaga(estado, d.id)} <Selo cor={s.confianca === 'certa' ? 'verde' : 'amarelo'}>{s.confianca === 'certa' ? 'Valor igual' : 'Provável'}</Selo>
-              </p>
-              <p className="text-xs text-muted-foreground">
-                Crédito de {brl(s.credito.valor)} em {dataBr(s.credito.data)}: {s.credito.descricao || 'sem descrição'}
-                {s.diferenca > 0 && `. Veio ${brl(s.diferenca)} a menos que a nota (${brl(d.valor_total)}).`}
-              </p>
-            </div>
-            <Botao ocupado={confirmando === d.id} onClick={() => confirmar(s, m)}>
-              Confirmar pagamento
-            </Botao>
-          </li>
-        );
-      })}
-    </ul>
-  );
 
   return (
     <div className="space-y-5">
@@ -188,7 +115,7 @@ export function Banco({ estado, hoje, enviar }: PropsDaAba) {
         ) : !integracoes.btg ? (
           <div className="mt-2 text-sm text-muted-foreground">
             <p>
-              <Selo cor="amarelo">Aguardando o banco</Selo> A ligação direta está pronta e aguarda a liberação do aplicativo da 2B Supply pelo BTG. Quando liberar, você liga a conta aqui em 1 minuto:
+              <Selo cor="amarelo">Homologação pendente</Selo> A integração foi desenvolvida e depende de configuração e validação com o BTG.
             </p>
             <Requisitos />
             <Passos itens={PASSOS_BTG} />
@@ -197,7 +124,7 @@ export function Banco({ estado, hoje, enviar }: PropsDaAba) {
         ) : (
           <div className="mt-2 text-sm">
             <p className="text-muted-foreground">
-              Você entra com o seu login do BTG e autoriza a <strong>leitura</strong> da conta. O sistema passa a receber cada crédito e débito na hora, marca sozinho o pagamento das notas e mostra o que entrou e saiu. Ele não movimenta a conta e não vê a sua senha.
+              Você entra com o seu login do BTG e autoriza a <strong>leitura</strong> da conta. O sistema passa a receber avisos de créditos e débitos para conferência. Ele não movimenta a conta e não vê a sua senha.
             </p>
             <div className="mt-3 flex flex-wrap items-end gap-2">
               <label>
@@ -218,188 +145,180 @@ export function Banco({ estado, hoje, enviar }: PropsDaAba) {
       </section>
 
       {(conta || movimentos.length > 0) && (
-        <>
-          <div className="grid gap-3 sm:grid-cols-3">
-            {[
-              { rotulo: 'Entrou neste mês', valor: entrou, icone: ArrowDownLeft, cor: 'text-emerald-700 dark:text-emerald-300' },
-              { rotulo: 'Saiu neste mês', valor: saiu, icone: ArrowUpRight, cor: 'text-red-700 dark:text-red-300' },
-              { rotulo: 'Resultado do mês', valor: entrou - saiu, icone: Banknote, cor: entrou - saiu < 0 ? 'text-red-700 dark:text-red-300' : '' },
-            ].map((k) => (
-              <div key={k.rotulo} className={CARTAO}>
-                <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
-                  {k.rotulo} <k.icone className="h-4 w-4" aria-hidden />
-                </div>
-                <div className={`mt-2 text-2xl font-semibold ${k.cor}`}>{brl(k.valor)}</div>
-              </div>
-            ))}
-          </div>
-
-          {sugestoesDoBanco.length > 0 && (
-            <section className={CARTAO}>
-              <h2 className="text-base font-semibold">Créditos que parecem pagar notas em aberto <Info>Quando o valor é igual ao da nota, o sistema marca sozinho. Estes vieram com valor diferente (imposto retido, por exemplo) e esperam a sua confirmação.</Info></h2>
-              {listaDeSugestoes(sugestoesDoBanco)}
-            </section>
-          )}
-
-          <section className={CARTAO}>
-            <h2 className="text-base font-semibold flex items-center gap-1">Movimentos da conta</h2>
-            {movimentos.length === 0 ? (
-              <p className="mt-2 text-sm text-muted-foreground">Nenhum movimento ainda. Eles aparecem aqui assim que o banco avisar o primeiro crédito ou débito.</p>
-            ) : (
-              <div className="mt-3 overflow-x-auto rounded-xl border border-border">
-                <table className="w-full text-sm">
-                  <thead className="bg-muted/50 text-left text-[11px] uppercase tracking-wider text-muted-foreground">
-                    <tr>
-                      <th className={TH}>Data</th>
-                      <th className={TH}>Descrição</th>
-                      <th className={TH}>Forma</th>
-                      <th className={`${TH} text-right`}>Valor</th>
-                      <th className={TH}>Nota</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {movimentos.map((m) => (
-                      <tr key={m.id}>
-                        <td className={`${TD} whitespace-nowrap`}>{dataBr(diaDe(m.data))}</td>
-                        <td className={`${TD} min-w-[14rem]`}>
-                          {m.descricao || m.contraparte || 'Sem descrição'}
-                          {m.contraparte && m.descricao && !m.descricao.includes(m.contraparte) && <span className="block text-xs text-muted-foreground">{m.contraparte}</span>}
-                        </td>
-                        <td className={`${TD} whitespace-nowrap`}>{m.forma}</td>
-                        <td className={`${TD} whitespace-nowrap text-right font-medium ${m.sentido === 'entrada' ? 'text-emerald-700 dark:text-emerald-300' : 'text-red-700 dark:text-red-300'}`}>
-                          {m.sentido === 'entrada' ? '+' : '-'} {brl(m.valor)}
-                        </td>
-                        <td className={TD}>{m.demonstrativo_id ? <Selo cor="verde">{quemPaga(estado, m.demonstrativo_id) || 'Nota paga'}</Selo> : null}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        </>
-      )}
-
-      <section className={CARTAO}>
-        <h2 className="text-base font-semibold">Conferir pelo arquivo do extrato <Info>Serve para qualquer banco: exporte o extrato (OFX ou CSV) e o sistema acha os depósitos que pagam as notas em aberto. Nada é marcado sem você confirmar. O arquivo é lido no seu navegador e não é guardado.</Info></h2>
-        {!doArquivo && (
-          <div className="text-sm text-muted-foreground">
-            <Passos itens={PASSOS_EXTRATO} />
-          </div>
-        )}
-        <label className="mt-3 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-border px-3 text-sm font-medium hover:bg-muted">
-          <FileUp className="h-4 w-4" aria-hidden /> Conferir extrato
-          <input type="file" accept=".ofx,.csv,.txt" className="hidden" onChange={(e) => void abrirArquivo(e.target.files?.[0])} />
-        </label>
-        {doArquivo && placar && (
-          <div className="mt-4 text-sm">
-            {/* Placar: quantas fecharam sozinhas */}
-            <div className="flex flex-wrap items-end gap-x-6 gap-y-3 rounded-2xl bg-neutral-50 p-4 ring-1 ring-black/[0.05]">
-              <div>
-                <p className="text-xs font-medium text-neutral-500">Conciliadas</p>
-                <p className="text-3xl font-semibold tracking-tight">
-                  {placar.certas}
-                  <span className="text-lg text-neutral-400"> / {placar.creditos}</span>
-                </p>
-              </div>
-              <div>
-                <p className="text-xs font-medium text-neutral-500">Para revisar</p>
-                <p className={`text-3xl font-semibold tracking-tight ${placar.provaveis > 0 ? 'text-amber-600' : ''}`}>{placar.provaveis}</p>
-              </div>
-              <div>
-                <p className="text-xs font-medium text-neutral-500">Sem nota</p>
-                <p className="text-3xl font-semibold tracking-tight text-neutral-500">{placar.semPar}</p>
-              </div>
-              <div>
-                <p className="text-xs font-medium text-neutral-500">Notas sem crédito</p>
-                <p className={`text-3xl font-semibold tracking-tight ${placar.notasSemCredito > 0 ? 'text-red-600' : ''}`}>{placar.notasSemCredito}</p>
-              </div>
-              <div className="ml-auto">
-                {sugestoesDoArquivo.some((s) => s.confianca === 'certa' && !feitas.has(s.demonstrativo_id)) && (
-                  <Botao ocupado={emLote} onClick={confirmarCertas}>
-                    <CheckCheck className="h-4 w-4" aria-hidden /> Conciliar as {sugestoesDoArquivo.filter((s) => s.confianca === 'certa' && !feitas.has(s.demonstrativo_id)).length} certas
-                  </Botao>
-                )}
-              </div>
+        <div className="grid gap-3 sm:grid-cols-3">
+          {[{ rotulo: 'Entrou neste mês', valor: entrou, Icone: ArrowDownLeft },
+            { rotulo: 'Saiu neste mês', valor: saiu, Icone: ArrowUpRight },
+            { rotulo: 'Resultado do mês', valor: entrou - saiu, Icone: Banknote }].map(({ rotulo, valor, Icone }) => (
+            <div key={rotulo} className={CARTAO}>
+              <p className="flex items-center gap-2 text-sm"><Icone className="h-4 w-4" />{rotulo}</p>
+              <p className="mt-1 text-xl font-semibold">{brl(valor)}</p>
             </div>
-
-            {/* Duas colunas: o crédito do banco à esquerda, a nota que ele paga à direita */}
-            <ul className="mt-3 space-y-2">
-              {sugestoesDoArquivo.map((s) => {
-                const d = estado.demonstrativos.find((x) => x.id === s.demonstrativo_id)!;
-                const feita = feitas.has(d.id);
-                return (
-                  <li key={`${s.demonstrativo_id}-${s.credito.data}`} className={`grid items-center gap-2 rounded-2xl border p-3 sm:grid-cols-[1fr_auto_1fr_auto] ${feita ? 'border-emerald-200 bg-emerald-50' : 'border-border'}`}>
-                    <div className="min-w-0">
-                      <p className="text-xs text-neutral-500">Banco · {dataBr(s.credito.data)}</p>
-                      <p className="truncate font-medium">{brl(s.credito.valor)}</p>
-                      <p className="truncate text-xs text-neutral-500">{s.credito.descricao || 'sem descrição'}</p>
-                    </div>
-                    <ArrowRight className="hidden h-4 w-4 text-neutral-300 sm:block" aria-hidden />
-                    <div className="min-w-0">
-                      <p className="text-xs text-neutral-500">Nota · {etapaDe(d) === 'nota_enviada' ? 'enviada' : 'emitida'}</p>
-                      <p className="truncate font-medium">{quemPaga(estado, d.id)}</p>
-                      <p className="truncate text-xs text-neutral-500">
-                        {brl(d.valor_total)}
-                        {s.diferenca > 0 && <span className="text-amber-700"> · veio {brl(s.diferenca)} a menos</span>}
-                      </p>
-                    </div>
-                    <div className="flex items-center justify-end gap-2">
-                      {feita ? (
-                        <Selo cor="verde">Conciliada</Selo>
-                      ) : (
-                        <>
-                          <Selo cor={s.confianca === 'certa' ? 'verde' : 'amarelo'}>{s.confianca === 'certa' ? 'Valor igual' : 'Revisar'}</Selo>
-                          <Botao tipo={s.confianca === 'certa' ? 'secundario' : 'primario'} ocupado={confirmando === d.id} onClick={() => void confirmar(s)}>
-                            Confirmar
-                          </Botao>
-                        </>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-
-            {(placar.semPar > 0 || placar.notasSemCredito > 0) && (
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                {placar.semPar > 0 && (
-                  <div className="rounded-2xl bg-neutral-50 p-3">
-                    <p className="text-xs font-medium text-neutral-500">Créditos sem nota ({placar.semPar})</p>
-                    <ul className="mt-1 max-h-48 space-y-1 overflow-y-auto">
-                      {doArquivo
-                        .filter((c) => !sugestoesDoArquivo.some((s) => s.credito === c))
-                        .map((c, i) => (
-                          <li key={i} className="flex justify-between gap-2 text-xs">
-                            <span className="truncate text-neutral-600">
-                              {dataBr(c.data)} · {c.descricao || 'sem descrição'}
-                            </span>
-                            <span className="shrink-0 font-medium">{brl(c.valor)}</span>
-                          </li>
-                        ))}
-                    </ul>
-                  </div>
-                )}
-                {placar.notasSemCredito > 0 && (
-                  <div className="rounded-2xl bg-red-50 p-3">
-                    <p className="text-xs font-medium text-red-700">Notas em aberto sem crédito ({placar.notasSemCredito})</p>
-                    <ul className="mt-1 max-h-48 space-y-1 overflow-y-auto">
-                      {estado.demonstrativos
-                        .filter((d) => ['nota_enviada', 'nota_emitida'].includes(etapaDe(d)) && !sugestoesDoArquivo.some((s) => s.demonstrativo_id === d.id))
-                        .map((d) => (
-                          <li key={d.id} className="flex justify-between gap-2 text-xs">
-                            <span className="truncate text-neutral-700">{quemPaga(estado, d.id)}</span>
-                            <span className="shrink-0 font-medium">{brl(d.valor_total)}</span>
-                          </li>
-                        ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+          ))}
+        </div>
+      )}
+      <Extratos recarregar={recarregar} />
+      <section className={CARTAO}>
+        <h2 className="font-semibold">Movimentos recentes</h2>
+        {movimentos.length === 0 && <p className="mt-2 text-sm">Nenhum movimento registrado.</p>}
+        <div className="mt-2 divide-y">
+          {movimentos.map((movimento) => (
+            <Movimento key={movimento.id} movimento={movimento} estado={estado} enviar={enviar} />
+          ))}
+        </div>
       </section>
     </div>
+  );
+}
+
+type Importacoes = {
+  ultimoDia: string | null;
+  historico: { id: string; origem: string; ultimo_dia: string; novos: number; total: number; cobertura_inicio?: string; cobertura_fim?: string; cobertura_confirmada_em?: string }[];
+};
+
+function Extratos({ recarregar }: Pick<PropsDaAba, 'recarregar'>) {
+  const [extratos, setExtratos] = useState<Importacoes | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  const [periodo, setPeriodo] = useState({ inicio: '', fim: '', importacao: '', conferida: false });
+
+  async function carregar() {
+    const r = await chamar<Importacoes>('GET', '/banco');
+    if (r.ok) setExtratos(r.dados);
+    else toast.error(r.mensagem);
+  }
+
+  useEffect(() => { void carregar(); }, []);
+
+  async function importar(arquivo?: File) {
+    if (!arquivo) return;
+    setOcupado(true);
+    try {
+      const form = new FormData();
+      form.set('arquivo', arquivo);
+      const r = await chamar<{ novos: number }>('POST', '/banco', form);
+      if (!r.ok) return void toast.error(r.mensagem);
+      toast.success(`${r.dados.novos} movimento(s) novo(s).`);
+      await Promise.all([carregar(), recarregar()]);
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  return (
+    <section className={CARTAO}>
+      <h2 className="font-semibold">Conferir pelo arquivo do extrato</h2>
+      <p className="mt-2 text-sm">Importe um OFX em reais com FITID ou um CSV no formato conta;id;data;valor;descricao (data AAAA-MM-DD). Os lançamentos ficam disponíveis para conferência.</p>
+      <p className="mt-1 text-sm">Último lançamento nos extratos importados: {dataBr(extratos?.ultimoDia)}. A data não comprova cobertura contínua da conta.</p>
+      <label className="mt-3 inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm">
+        <FileUp className="h-4 w-4" /> Conferir extrato
+        <input type="file" accept=".ofx,.csv" disabled={ocupado} className="sr-only" onChange={(e) => {
+          const arquivo = e.currentTarget.files?.[0];
+          e.currentTarget.value = '';
+          void importar(arquivo);
+        }} />
+      </label>
+      {extratos?.historico.length ? (
+        <details className="mt-3 text-sm">
+          <summary>Histórico de importações</summary>
+          <ul className="mt-2 space-y-1">
+            {extratos.historico.map((item) => <li key={item.id}>{item.origem.toUpperCase()} · {dataBr(item.ultimo_dia)} · {item.novos} de {item.total} novos</li>)}
+          </ul>
+          <form className="mt-4 grid gap-2" onSubmit={async (e) => {
+            e.preventDefault();
+            const r = await chamar('PATCH', '/banco', periodo);
+            if (!r.ok) return void toast.error(r.mensagem);
+            toast.success('Cobertura registrada.');
+            setPeriodo({ inicio: '', fim: '', importacao: '', conferida: false });
+            await carregar();
+          }}>
+            <label>Extrato conferido
+              <select className={CAMPO} required value={periodo.importacao} onChange={(e) => setPeriodo({ ...periodo, importacao: e.target.value })}>
+                <option value="">Selecione uma importação</option>
+                {extratos.historico.map((item) => <option key={item.id} value={item.id}>{item.origem.toUpperCase()} · {dataBr(item.ultimo_dia)} {item.cobertura_fim ? `· cobertura até ${dataBr(item.cobertura_fim)}` : '· sem cobertura declarada'}</option>)}
+              </select>
+            </label>
+            <label>Início da cobertura<input className={CAMPO} required type="date" value={periodo.inicio} onChange={(e) => setPeriodo({ ...periodo, inicio: e.target.value })} /></label>
+            <label>Fim da cobertura<input className={CAMPO} required type="date" value={periodo.fim} onChange={(e) => setPeriodo({ ...periodo, fim: e.target.value })} /></label>
+            <label><input type="checkbox" checked={periodo.conferida} onChange={(e) => setPeriodo({ ...periodo, conferida: e.target.checked })} /> Conferi que este período cobre integralmente os canais usados pelos hospitais para pagar as notas.</label>
+            <div><button type="submit" disabled={!periodo.conferida} className="rounded-xl border px-3 py-2 disabled:opacity-50">Registrar cobertura</button></div>
+          </form>
+        </details>
+      ) : null}
+    </section>
+  );
+}
+
+type Alocacao = { id: string; demonstrativo_id: string; valor: number; criado_em: string; estornado_em: string | null };
+
+function Movimento({ movimento, estado, enviar }: { movimento: MovimentoBanco; estado: EstadoMedico; enviar: PropsDaAba['enviar'] }) {
+  const [historico, setHistorico] = useState<Alocacao[] | null>(null);
+  const [partes, setPartes] = useState<Record<string, string>>({});
+  const [ocupado, setOcupado] = useState(false);
+  const dia = diaDe(movimento.data);
+  const notas = estado.demonstrativos.filter((d) => !d.exemplo && d.nota_emitida_em && d.nota_emitida_em <= dia &&
+    ['nota_emitida', 'nota_enviada'].includes(etapaDe(d)) && saldoDaNota(d) > 0 && !(d.pago_em && d.valor_pago === null));
+  const credito = movimento.sentido === 'entrada' && !movimento.demonstrativo_id;
+  const [sugestao] = credito ? sugerirPagamentos([{ data: dia, valor: movimento.valor, descricao: `${movimento.descricao} ${movimento.contraparte}` }], estado.demonstrativos, estado.hospitais) : [];
+
+  async function carregar() {
+    const r = await chamar<Alocacao[]>('GET', `/banco?movimento=${movimento.id}`);
+    if (r.ok) setHistorico(r.dados);
+    else toast.error(r.mensagem);
+  }
+
+  const usado = (historico ?? []).filter((a) => !a.estornado_em).reduce((total, a) => total + Number(a.valor), 0);
+  const livre = Math.round((movimento.valor - usado) * 100) / 100;
+  const preenchidas = Object.entries(partes).filter(([, valor]) => valor.trim()).map(([demonstrativo_id, valor]) => ({
+    demonstrativo_id, valor: lerNumero(valor),
+  }));
+
+  async function gravar(corpo: object) {
+    setOcupado(true);
+    try {
+      if (await enviar('POST', '/banco', { movimento_id: movimento.id, ...corpo }, 'Conciliação atualizada.')) {
+        setPartes({});
+        await carregar();
+      }
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  return (
+    <article className="py-3 text-sm">
+      <p>{dataBr(dia)} · {movimento.descricao || movimento.contraparte || 'Sem descrição'} · {movimento.sentido === 'saida' ? '−' : '+'}{brl(movimento.valor)}</p>
+      {movimento.demonstrativo_id && <p>Vínculo anterior · {quemPaga(estado, movimento.demonstrativo_id)}</p>}
+      {sugestao && <p>Provável · {quemPaga(estado, sugestao.demonstrativo_id)}{sugestao.diferenca > 0 && ` · ${brl(sugestao.diferenca)} a menos que a nota`}</p>}
+      {credito && (
+        <details className="mt-1" onToggle={(e) => { if (e.currentTarget.open) void carregar(); }}>
+          <summary>Conciliar ou consultar histórico</summary>
+          {historico && <>
+            <p className="my-2">Disponível para alocar: {brl(livre)}</p>
+            {historico.map((a) => (
+              <div className="my-2 flex flex-wrap items-center gap-2" key={a.id}>
+                <span>{quemPaga(estado, a.demonstrativo_id)} · {brl(Number(a.valor))} · {dataBr(diaDe(a.criado_em))}</span>
+                {a.estornado_em ? <span>Estornado</span> : (
+                  <Botao tipo="secundario" ocupado={ocupado} onClick={() => {
+                    if (window.confirm('Estornar esta alocação e reabrir o saldo da nota?')) void gravar({ estorno_id: a.id });
+                  }}>Estornar alocação</Botao>
+                )}
+              </div>
+            ))}
+            {livre > 0 && notas.length > 0 && (
+              <div className="mt-3 grid gap-2">
+                {notas.map((d) => (
+                  <label key={d.id} className="flex flex-wrap items-center gap-2">
+                    {quemPaga(estado, d.id)} · saldo {brl(saldoDaNota(d))}
+                    <input className={`${CAMPO} max-w-36`} inputMode="decimal" placeholder="Valor a alocar" value={partes[d.id] ?? ''}
+                      onChange={(e) => setPartes({ ...partes, [d.id]: e.target.value })} />
+                  </label>
+                ))}
+                <div><Botao ocupado={ocupado} desabilitado={!preenchidas.length || preenchidas.some(({ valor }) => valor === null || valor <= 0)}
+                  onClick={() => void gravar({ partes: preenchidas })}>Confirmar alocações</Botao></div>
+              </div>
+            )}
+          </>}
+        </details>
+      )}
+    </article>
   );
 }

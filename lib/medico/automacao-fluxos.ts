@@ -1,4 +1,4 @@
-import { avisos, pendencias } from './conciliacao';
+import { avisos, etapaDe, pendencias, saldoDaNota, valorRecebido } from './conciliacao';
 import type { AutomationActivity, AutomationFlow, DestinoDaAutomacao, EstadoMedico } from './types';
 
 type EstadoBase = Omit<EstadoMedico, 'automacao'>;
@@ -71,14 +71,14 @@ export function fluxosDaAutomacao(estado: EstadoBase): AutomationFlow[] {
     {
       id: 'pagamentos_banco',
       nome: 'Pagamentos que caem no banco',
-      descricao: 'Quando cai na conta do BTG um crédito com o valor da nota, marca a nota como paga.',
+      descricao: 'Aponta créditos do BTG para conferência das notas.',
       operacional: s.bancoLigado,
       dependencia: s.bancoLigado
         ? null
         : estado.conta?.erro
           ? 'A ligação com o BTG precisa ser refeita. Abra a aba Banco e conecte de novo.'
           : !estado.integracoes.btg
-            ? 'Aguardando o BTG liberar o aplicativo da 2B Supply. Enquanto isso, confira os pagamentos pelo extrato em arquivo, na aba Banco.'
+            ? 'A ligação direta depende de homologação e validação. Confira o extrato por arquivo na aba Banco.'
             : 'Ligue a sua conta do BTG na aba Banco. Leva 1 minuto.',
       destino: s.bancoLigado ? null : 'banco',
     },
@@ -171,7 +171,7 @@ export function passosParaAutomatizar(estado: EstadoBase): PassoDaAutomacao[] {
           ? 'A ligação precisa ser refeita: conecte de novo.'
           : estado.integracoes.btg
             ? 'Digite o CNPJ, entre com o login do BTG Empresas e autorize a leitura.'
-            : 'Aguardando o BTG liberar. Enquanto isso, confira os pagamentos pelo extrato em arquivo.',
+            : 'Homologação e validação pendentes. Você pode conferir extratos por arquivo.',
       destino: 'banco',
       quem: estado.integracoes.btg || estado.conta ? 'voce' : '2b',
     },
@@ -204,9 +204,9 @@ export function verificarFluxos(estado: EstadoBase, hoje: string): AutomationAct
   incluir('pagamentos_pendentes', 'Cirurgias e demonstrativos conferidos.', `${pagamentos} pagamento(s) pendente(s) encontrado(s).`, pagamentos > 0);
 
   const divergencias = estado.demonstrativos.filter((d) => {
-    if (!d.pago_em || d.valor_pago == null) return false;
+    if (valorRecebido(d) === 0) return false;
     const esperado = d.nota_liquido ?? d.valor_total;
-    return Math.abs(esperado - d.valor_pago) >= 0.01;
+    return Math.abs(esperado - valorRecebido(d)) >= 0.01;
   }).length;
   incluir('divergencias_valores', 'Valores esperados e recebidos comparados.', `${divergencias} divergência(s) encontrada(s).`, divergencias > 0);
 
@@ -219,7 +219,13 @@ export function verificarFluxos(estado: EstadoBase, hoje: string): AutomationAct
   const alertas = avisos(estado.demonstrativos, estado.cirurgias, estado.hospitais, hoje);
   const cobrancas = alertas.filter((a) => a.tipo === 'pendencia').length;
   incluir('lembretes_cobranca', 'Pendências vencidas incluídas no resumo do médico.', `${cobrancas} lembrete(s) de cobrança preparado(s).`, cobrancas > 0);
-  const contador = alertas.filter((a) => a.tipo !== 'pendencia').length;
+  const contador = estado.demonstrativos.filter((d) => etapaDe(d) === 'nota_pedida' &&
+    alertas.some((a) => a.demonstrativo_id === d.id)).length;
   incluir('lembretes_contador', 'Pendências de nota incluídas no resumo do médico.', `${contador} lembrete(s) relacionado(s) ao contador preparado(s).`, contador > 0);
+  const vencidos = estado.demonstrativos.filter((d) => d.tipo === 'hospital' && !d.exemplo &&
+    etapaDe(d) === 'nota_enviada' && saldoDaNota(d) > 0 &&
+    alertas.some((a) => a.demonstrativo_id === d.id && a.gravidade === 'alta')).length;
+  if (vencidos) resultado.push(atividade('Pagamentos vencidos', 'Conferência de saldo necessária.',
+    `${vencidos} nota(s) com saldo vencido. Confira o extrato e eventuais contestações antes de cobrar.`, true));
   return resultado;
 }

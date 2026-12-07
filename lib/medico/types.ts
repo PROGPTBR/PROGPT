@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isValidCnpj } from '@/lib/validators/cnpj';
 import { dataDocumento, pacienteValido, procedimentoValido, type LeituraDocumento, type TipoEntrada } from './documento-leitura';
 
 // Tipos da Área Médica (sub-projeto 100).
@@ -95,6 +96,9 @@ export type Integracoes = {
   btg: boolean;
   /** Já chegou ao menos um e-mail no endereço de entrada (o encaminhamento funciona). */
   email_recebido?: boolean;
+  faturamento_auto?: boolean;
+  validacao_fiscal?: boolean;
+  cobranca_auto?: boolean;
 };
 
 /** Um crédito ou débito que o banco avisou. */
@@ -189,6 +193,22 @@ export type Hospital = {
   id: string;
   nome: string;
   email: string;
+  cnpj?: string;
+  razao_social?: string;
+  emails_demonstrativos?: string[];
+  email_notas?: string;
+  email_cobrancas?: string;
+  email_financeiro?: string;
+  pedido_nota_automatico?: boolean;
+  encaminhar_nota_auto?: boolean;
+  cobrar_auto?: boolean;
+  cobrar_tolerancia?: number;
+  cobrar_intervalo?: number;
+  cobrar_limite?: number;
+  cobrar_modelo?: string;
+  contador_prazo?: number;
+  contador_intervalo?: number;
+  contador_limite?: number;
   prazo_pagamento_dias: number;
   /** O demonstrativo de um mês chega até o dia `demonstrativo_dia` do `demonstrativo_meses`º mês seguinte. */
   demonstrativo_meses?: number;
@@ -251,10 +271,16 @@ export type Demonstrativo = {
   nota_numero: string;
   nota_emitida_em: string | null;
   nota_enviada_em: string | null;
+  vencimento_em?: string | null;
+  contestacao_aberta?: boolean;
+  chave_fiscal?: string | null;
   /** Valor líquido da nota depois das retenções (IRRF, PIS/COFINS/CSLL, ISS): é o que cai na conta. */
   nota_liquido?: number | null;
   pago_em: string | null;
   valor_pago: number | null;
+  recebido_alocado?: number;
+  ultimo_credito_em?: string | null;
+  creditos_alocados?: { valor: number; data: string }[];
   exemplo: boolean;
   /** 'direto': o paciente paga na hora (anestesista, particular). */
   tipo: 'hospital' | 'direto';
@@ -323,6 +349,23 @@ export const DiretoSchema = z.object({
 export const HospitalSchema = z.object({
   nome: texto(120).min(2),
   email: texto(200).default(''),
+  cnpj: z.string().trim().regex(/^(?:[0-9./-]+)?$/).transform((s) => s.replace(/\D/g, ''))
+    .refine((s) => s === '' || isValidCnpj(s)).optional(),
+  razao_social: texto(200).optional(),
+  emails_demonstrativos: z.array(z.string().trim().toLowerCase().email().max(254)).max(10).optional(),
+  email_notas: z.string().trim().toLowerCase().email().max(254).or(z.literal('')).optional(),
+  email_cobrancas: z.string().trim().toLowerCase().email().max(254).or(z.literal('')).optional(),
+  email_financeiro: z.string().trim().toLowerCase().email().max(254).or(z.literal('')).optional(),
+  pedido_nota_automatico: z.boolean().optional(),
+  encaminhar_nota_auto: z.boolean().optional(),
+  cobrar_auto: z.boolean().optional(),
+  cobrar_tolerancia: z.number().int().min(1).max(60).optional(),
+  cobrar_intervalo: z.number().int().min(1).max(90).optional(),
+  cobrar_limite: z.number().int().min(1).max(10).optional(),
+  cobrar_modelo: texto(2000).optional(),
+  contador_prazo: z.number().int().min(1).max(60).optional(),
+  contador_intervalo: z.number().int().min(1).max(90).optional(),
+  contador_limite: z.number().int().min(0).max(10).optional(),
   prazo_pagamento_dias: z.number().int().min(0).max(365).default(30),
   demonstrativo_meses: z.number().int().min(1).max(6).default(2),
   demonstrativo_dia: z.number().int().min(1).max(28).default(10),
@@ -383,6 +426,7 @@ export const DemonstrativoPatchSchema = z.object({
   nota_liquido: z.number().min(0).max(100_000_000).nullable().optional(),
   nota_enviada_em: dia.nullable().optional(),
   pago_em: dia.nullable().optional(),
+  contestacao_aberta: z.boolean().optional(),
   valor_pago: z.number().min(0).max(100_000_000).nullable().optional(),
 });
 

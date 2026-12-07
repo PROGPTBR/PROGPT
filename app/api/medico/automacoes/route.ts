@@ -30,7 +30,7 @@ export async function PATCH(req: Request) {
   try {
     if (body.data.acao === 'ativar') {
       const antes = await estadoCompleto(u.id);
-      if (!antes.automacao.agendador_disponivel) return NextResponse.json({ error: 'scheduler_unavailable', message: 'As verificações automáticas estão desligadas no servidor. A 2B Supply já foi avisada.' }, { status: 503 });
+      if (!antes.automacao.agendador_disponivel) return NextResponse.json({ error: 'scheduler_unavailable', message: 'As verificações agendadas estão indisponíveis para esta conta.' }, { status: 503 });
       if (!antes.automacao.fluxos.some((f) => f.operacional)) return NextResponse.json({ error: 'incomplete', message: 'Antes de ativar, conclua pelo menos um passo do passo a passo (por exemplo, cadastrar um hospital).' }, { status: 409 });
     }
     await definirEstadoAutomacao(u.id, body.data.acao);

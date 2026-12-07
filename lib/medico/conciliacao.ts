@@ -140,8 +140,40 @@ export const PROXIMO_PASSO_DIRETO: Record<Etapa, string> = { ...PROXIMO_PASSO, n
 /** Dias que o paciente tem para pagar a cobrança direta antes de virar aviso. */
 export const PRAZO_DIRETO_DIAS = 3;
 
+export function valorRecebido(d: Demonstrativo): number {
+  return Math.round(((d.pago_em ? d.valor_pago ?? 0 : 0) + (d.recebido_alocado ?? 0)) * 100) / 100;
+}
+
+export function saldoDaNota(d: Demonstrativo): number {
+  return Math.max(0, Math.round(((d.nota_liquido ?? d.valor_total) - valorRecebido(d)) * 100) / 100);
+}
+
+export function ultimaDataDePagamento(d: Demonstrativo): string | null {
+  return [d.pago_em, d.ultimo_credito_em].filter((data): data is string => !!data).sort().at(-1) ?? null;
+}
+
+export function pagamentoIntegral(d: Demonstrativo): boolean {
+  return valorRecebido(d) > 0 && saldoDaNota(d) === 0 && !!ultimaDataDePagamento(d);
+}
+
+export function recebimentosDaNota(d: Demonstrativo) {
+  return [
+    ...(d.pago_em && d.valor_pago !== null ? [{ data: d.pago_em, valor: d.valor_pago }] : []),
+    ...(d.creditos_alocados ?? []),
+  ];
+}
+
+export function situacaoFinanceira(d: Demonstrativo, hospitais: Hospital[], hoje: string) {
+  const prazo = d.tipo === 'direto' ? PRAZO_DIRETO_DIAS : hospitais.find((h) => h.id === d.hospital_id)?.prazo_pagamento_dias ?? 30;
+  const venceu = !!d.nota_enviada_em && (d.vencimento_em ? hoje > d.vencimento_em : diasEntre(d.nota_enviada_em, hoje) > prazo);
+  if (pagamentoIntegral(d)) return 'Pago integralmente';
+  if (d.pago_em && d.valor_pago === null) return 'Revisar pagamento anterior';
+  if (valorRecebido(d) > 0) return venceu ? 'Parcialmente pago · saldo vencido' : 'Parcialmente pago';
+  return venceu ? 'Vencido' : 'Aguardando pagamento';
+}
+
 export function etapaDe(d: Demonstrativo): Etapa {
-  if (d.pago_em) return 'pago';
+  if (pagamentoIntegral(d)) return 'pago';
   if (d.nota_enviada_em) return 'nota_enviada';
   if (d.nota_emitida_em) return 'nota_emitida';
   if (d.nota_pedida_em) return 'nota_pedida';
@@ -257,7 +289,8 @@ export function pendencias(cirurgias: Cirurgia[], hospitais: Hospital[], hoje: s
 
 /** As cirurgias de um hospital que valem cobrar agora: feitas, fora de demonstrativo e já além do ciclo do mês. */
 export function paraCobrar(cirurgias: Cirurgia[], demonstrativos: Demonstrativo[], hospitalId: string, hoje: string, hospitais: Hospital[] = []): Cirurgia[] {
-  return cirurgias.filter((c) => c.hospital_id === hospitalId && !c.demonstrativo_id && c.data <= hoje && passouDoCiclo(c, demonstrativos, hoje, hospitais));
+  return pendencias(cirurgias.filter((c) => c.hospital_id === hospitalId && !c.confirmar),
+    hospitais, hoje, demonstrativos).filter((p) => p.cobrarAgora).map((p) => p.cirurgia);
 }
 
 export type CicloDoMes = {
@@ -276,7 +309,7 @@ export type CicloDoMes = {
 
 /** Um resumo por mês de competência, do mais recente para o mais antigo. */
 export function ciclosMensais(cirurgias: Cirurgia[], demonstrativos: Demonstrativo[], hoje: string, hospitais: Hospital[] = [], quantos = 4): CicloDoMes[] {
-  const pagos = new Set(demonstrativos.filter((d) => d.pago_em).map((d) => d.id));
+  const pagos = new Set(demonstrativos.filter(pagamentoIntegral).map((d) => d.id));
   const porMes = new Map<string, Cirurgia[]>();
   for (const c of cirurgias) {
     if (c.data > hoje) continue;
@@ -327,7 +360,7 @@ export function avisos(
       out.push({ ...base, dias, gravidade: dias > PRAZO_ETAPA.nota_emitida ? 'alta' : 'media', texto: `${nome}: enviar a nota ${d.nota_numero || ''}`.replace(/\s+/g, ' ').trim() });
     } else if (etapa === 'nota_enviada') {
       const prazo = direto ? PRAZO_DIRETO_DIAS : (hospitais.find((h) => h.id === d.hospital_id)?.prazo_pagamento_dias ?? 30);
-      const dias = diasEntre(d.nota_enviada_em!, hoje);
+      const dias = d.vencimento_em ? prazo + diasEntre(d.vencimento_em, hoje) : diasEntre(d.nota_enviada_em!, hoje);
       if (dias > prazo) out.push({ ...base, dias, gravidade: 'alta', texto: `${nome}: pagamento atrasado` });
       else if (prazo - dias <= DIAS_AVISO_VENCIMENTO) {
         const faltam = prazo - dias;
@@ -376,13 +409,9 @@ export function resumo(demonstrativos: Demonstrativo[], cirurgias: Cirurgia[], h
   let recebidoNoMes = 0;
   let pagoAMenos = 0;
   for (const d of demonstrativos) {
-    if (!d.pago_em) {
-      aReceber += d.valor_total;
-      continue;
-    }
-    const pago = d.valor_pago ?? d.valor_total;
-    if (d.pago_em.slice(0, 7) === mes) recebidoNoMes += pago;
-    if (pago < d.valor_total - 0.005) pagoAMenos += d.valor_total - pago;
+    aReceber += saldoDaNota(d);
+    recebidoNoMes += recebimentosDaNota(d).filter((r) => r.data.startsWith(mes)).reduce((s, r) => s + r.valor, 0);
+    if (valorRecebido(d) > 0) pagoAMenos += saldoDaNota(d);
   }
   // Só conta o que já deveria ter sido pago: o que ainda está no ciclo do mês não é pendência.
   const abertas = cirurgias.filter((c) => !c.demonstrativo_id && c.data <= hoje && passouDoCiclo(c, demonstrativos, hoje, hospitais));

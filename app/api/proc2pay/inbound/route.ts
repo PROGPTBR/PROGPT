@@ -21,6 +21,7 @@ type InboundPayload = {
     email_id?: string;
     from?: string;
     to?: string[];
+    received_for?: string[];
     subject?: string;
     attachments?: { id: string; filename?: string; content_type?: string }[];
   };

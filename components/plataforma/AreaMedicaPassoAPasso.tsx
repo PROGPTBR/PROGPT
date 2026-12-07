@@ -33,7 +33,7 @@ function segredoNovo(): string {
 export function AreaMedicaPassoAPasso({ configuracao }: { configuracao: ConfiguracaoAreaMedica }) {
   const { email, btg } = configuracao;
   const emailPronto = !!email.dominio && email.chave && email.segredo;
-  const btgPronto = btg.client_id && btg.client_secret && btg.webhook_secret;
+  const btgPronto = btg.habilitado;
   const [segredo, setSegredo] = useState<string | null>(null);
 
   return (
@@ -106,10 +106,10 @@ export function AreaMedicaPassoAPasso({ configuracao }: { configuracao: Configur
       <section className={CARTAO}>
         <h2 className="flex flex-wrap items-center gap-2 text-base font-semibold">
           <Landmark className="h-5 w-5 text-medico" aria-hidden /> Ligação com o BTG Empresas
-          {btgPronto ? <Selo cor="verde">Liberada</Selo> : <Selo cor="amarelo">Falta configurar</Selo>}
+          {btgPronto ? <Selo cor="verde">Habilitada no servidor</Selo> : <Selo cor="amarelo">Homologação e configuração</Selo>}
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          O aplicativo é da 2B Supply e serve para todos os médicos. Depois de liberado, cada médico liga a própria conta na aba Banco, só para leitura: o sistema recebe os créditos e marca o pagamento das notas sozinho.
+          Após homologação e validação, cada médico poderá autorizar a leitura da própria conta. Os créditos serão exibidos para conferência.
         </p>
         <Passos
           itens={[
@@ -117,7 +117,7 @@ export function AreaMedicaPassoAPasso({ configuracao }: { configuracao: Configur
               titulo: 'Criar o aplicativo no portal do BTG',
               children: (
                 <p>
-                  Entre no <Externo href="https://developers.empresas.btgpactual.com">portal de desenvolvedores do BTG Empresas</Externo> com o login do BTG Empresas da 2B Supply e crie um aplicativo. O BTG informou custo de R$ 200 pelo acesso à API: confirme a cobrança antes de pedir produção.
+                  Consulte o <Externo href="https://developers.empresas.btgpactual.com">portal de desenvolvedores do BTG Empresas</Externo> para cadastrar e validar um aplicativo que atenda contas de terceiros.
                 </p>
               ),
             },
@@ -158,8 +158,8 @@ export function AreaMedicaPassoAPasso({ configuracao }: { configuracao: Configur
               children: (
                 <p>
                   Escreva para{' '}
-                  <a className={LINK} href="mailto:implantacaoempresas@btgpactual.com?subject=Libera%C3%A7%C3%A3o%20do%20aplicativo%20da%202B%20Supply%20para%20produ%C3%A7%C3%A3o">
-                    implantacaoempresas@btgpactual.com
+                  <a className={LINK} href="mailto:parcerias@btgpactual.com?subject=Homologa%C3%A7%C3%A3o%20da%202B%20Supply">
+                    parcerias@btgpactual.com
                   </a>{' '}
                   com o nome do aplicativo, o CNPJ da 2B Supply e o pedido de acesso de produção ao extrato e aos webhooks de movimentação.
                 </p>
@@ -170,8 +170,8 @@ export function AreaMedicaPassoAPasso({ configuracao }: { configuracao: Configur
               feito: btgPronto,
               children: (
                 <>
-                  <p>No arquivo <code>.env</code> do servidor (pasta <code>/docker/2bsupply-ia</code>), preencha as três linhas e rode <code>docker compose up -d</code>.</p>
-                  <Variaveis linhas={['BTG_CLIENT_ID=<do passo 3>', 'BTG_CLIENT_SECRET=<do passo 3>', 'BTG_WEBHOOK_SECRET=<segredo do passo 4>']} />
+                  <p>Após homologar, configure as credenciais no servidor e habilite a integração após a validação.</p>
+                  <Variaveis linhas={['BTG_CLIENT_ID=<do passo 3>', 'BTG_CLIENT_SECRET=<do passo 3>', 'BTG_WEBHOOK_SECRET=<segredo do passo 4>', 'AREA_MEDICA_BTG=true']} />
                 </>
               ),
             },

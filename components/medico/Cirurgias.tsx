@@ -5,7 +5,7 @@ import { FileUp, MessageSquareText, Plus, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { CompradorImportDialog } from '@/components/assistants/CompradorImportDialog';
-import { partesDoNome, passouDoCiclo } from '@/lib/medico/conciliacao';
+import { pagamentoIntegral, partesDoNome, passouDoCiclo } from '@/lib/medico/conciliacao';
 import { dataDocumento, pacienteValido } from '@/lib/medico/documento-leitura';
 import { FUNCOES, type Cirurgia, type Entrada, type EstadoMedico } from '@/lib/medico/types';
 import { Botao, brl, CAMPO, CARTAO, chamar, dataBr, Janela, lerNumero, ROTULO, Selo, TD, TH, type PropsDaAba, Info } from './ui';
@@ -33,7 +33,7 @@ export function funcaoPadrao(v: string | null | undefined): string {
 export function situacao(c: Cirurgia, estado: EstadoMedico, hoje: string): { rotulo: string; cor: 'verde' | 'azul' | 'amarelo' | 'vermelho' } {
   if (c.demonstrativo_id) {
     const d = estado.demonstrativos.find((x) => x.id === c.demonstrativo_id);
-    if (d?.pago_em) return { rotulo: 'Paga', cor: 'verde' };
+    if (d && pagamentoIntegral(d)) return { rotulo: 'Paga', cor: 'verde' };
     return d?.tipo === 'direto' ? { rotulo: 'Cobrada do paciente', cor: 'azul' } : { rotulo: 'No demonstrativo', cor: 'azul' };
   }
   // O hospital paga por mês: só é atraso se o demonstrativo do mês veio sem ela, ou se o prazo dele passou.

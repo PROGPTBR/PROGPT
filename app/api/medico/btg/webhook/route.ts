@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 
-import { movimentoDoEvento, registrarMovimento, segredoDoWebhookConfere } from '@/lib/medico/btg';
+import { btgConfigurado, movimentoDoEvento, registrarMovimento, segredoDoWebhookConfere } from '@/lib/medico/btg';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -12,6 +12,7 @@ export async function POST(req: Request) {
   if (!segredoDoWebhookConfere(req.headers.get('authorization'))) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
+  if (!btgConfigurado()) return NextResponse.json({ error: 'indisponivel' }, { status: 503 });
   const movimento = movimentoDoEvento(await req.json().catch(() => null));
   if (!movimento) return NextResponse.json({ ok: true, ignored: true });
   try {

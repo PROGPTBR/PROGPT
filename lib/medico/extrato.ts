@@ -1,4 +1,4 @@
-import { diasEntre, etapaDe, partesDoNome } from './conciliacao';
+import { diasEntre, etapaDe, partesDoNome, saldoDaNota } from './conciliacao';
 import type { Demonstrativo, Hospital } from './types';
 
 // Conferência do extrato do banco (sub-projeto 101). PURO.
@@ -91,13 +91,14 @@ export function sugerirPagamentos(creditos: Credito[], demonstrativos: Demonstra
     const pagador = d.tipo === 'direto' ? d.pagador_nome : (hospitais.find((h) => h.id === d.hospital_id)?.nome ?? '');
     for (const c of creditos) {
       if (diasEntre(desde, c.data) < 0) continue;
-      const diferenca = Math.round((d.valor_total - c.valor) * 100) / 100;
+      const saldo = saldoDaNota(d);
+      if (saldo <= 0 || (d.pago_em && d.valor_pago === null)) continue;
+      const diferenca = Math.round((saldo - c.valor) * 100) / 100;
       const cita = citaPagador(c.descricao, pagador);
       // O que cai na conta é o líquido da nota (sem IRRF, PIS/COFINS/CSLL, ISS retido). Com o líquido informado, ele vale como valor exato.
-      const bateLiquido = d.nota_liquido != null && Math.abs(d.nota_liquido - c.valor) <= 0.01;
-      if (Math.abs(diferenca) <= 0.01 || bateLiquido) candidatos.push({ demonstrativo_id: d.id, credito: c, confianca: 'certa', diferenca: 0, peso: cita ? 4 : 3 });
-      else if (cita && diferenca > 0 && diferenca <= d.valor_total * RETENCAO_MAXIMA) {
-        candidatos.push({ demonstrativo_id: d.id, credito: c, confianca: 'provavel', diferenca, peso: 2 - diferenca / d.valor_total });
+      if (diferenca === 0) candidatos.push({ demonstrativo_id: d.id, credito: c, confianca: cita ? 'certa' : 'provavel', diferenca: 0, peso: cita ? 4 : 3 });
+      else if (cita && diferenca > 0 && diferenca <= saldo * RETENCAO_MAXIMA) {
+        candidatos.push({ demonstrativo_id: d.id, credito: c, confianca: 'provavel', diferenca, peso: 2 - diferenca / saldo });
       }
     }
   }
@@ -105,7 +106,18 @@ export function sugerirPagamentos(creditos: Credito[], demonstrativos: Demonstra
   const usados = new Set<Credito>();
   const feitos = new Set<string>();
   const out: Sugestao[] = [];
+  const melhor = new Map<Credito, { peso: number; empatou: boolean; exatos: number }>();
   for (const c of candidatos) {
+    const anterior = melhor.get(c.credito);
+    if (!anterior) melhor.set(c.credito, { peso: c.peso, empatou: false, exatos: Number(c.diferenca === 0) });
+    else {
+      anterior.exatos += Number(c.diferenca === 0);
+      if (c.peso === anterior.peso) anterior.empatou = true;
+    }
+  }
+  for (const c of candidatos) {
+    const candidato = melhor.get(c.credito)!;
+    if (candidato.empatou || candidato.exatos > 1 || c.peso !== candidato.peso) continue;
     if (usados.has(c.credito) || feitos.has(c.demonstrativo_id)) continue;
     usados.add(c.credito);
     feitos.add(c.demonstrativo_id);

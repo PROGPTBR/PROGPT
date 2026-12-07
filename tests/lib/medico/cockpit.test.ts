@@ -37,7 +37,7 @@ describe('cockpit', () => {
     expect(JSON.stringify(top)).not.toMatch(/L\. M\. N\.|P\. H\. S\./);
     expect(top[0]!.detalhe).toContain('cobrada 1x');
     const notas = notasEmAndamento(estado);
-    expect(notas).toHaveLength(3);
+    expect(notas).toHaveLength(4);
     expect(notas.every((n) => n.passo >= 1 && n.passo <= 4)).toBe(true);
   });
 });

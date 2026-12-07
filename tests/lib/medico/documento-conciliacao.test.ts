@@ -31,7 +31,7 @@ beforeAll(async () => {
   `);
   const dir = join(process.cwd(), 'supabase', 'migrations');
   const arquivos = (await readdir(dir)).filter((f) =>
-    /^(000000000000(66|67|68|69|71|72|74|76|77|79)_|20261203202758_|20261204164507_|20261207002142_)/.test(f),
+    /^(000000000000(66|67|68|69|71|72|74|76|77|79)_|20261203202758_|20261204164507_|20261207002142_|20261207192440_|20261207192903_|20261207193059_|20261207194800_|20261207200738_)/.test(f),
   ).sort();
   for (const arquivo of arquivos) await db.exec(await readFile(join(dir, arquivo), 'utf8'));
   await db.query('insert into auth.users values ($1), ($2)', [user, outro]);
@@ -67,6 +67,123 @@ async function saldos() {
 }
 
 describe('conciliação no PostgreSQL descartável', () => {
+  it('descarta a repetição do Message-ID somente para a mesma identidade autenticada', async () => {
+    const mensagem = JSON.stringify({ 'message-id': '<recibo.local@example.invalid>' });
+    const inserir = async (dono: string, origem: string, autenticado: boolean) => (await db.query(
+      `insert into medico_entradas(user_id,canal,origem_id,texto,remetente_verificado,autenticacao_consultada,cabecalhos_medicos)
+       values ($1,'email',$2,'',$3,$4,$5::jsonb) returning id`, [dono, origem, 'contador@example.invalid', autenticado, mensagem])).rows.length;
+    expect(await inserir(user, 'recebido-1', true)).toBe(1);
+    expect(await inserir(user, 'recebido-2', true)).toBe(0);
+    expect(await inserir(outro, 'recebido-3', true)).toBe(1);
+    expect(await inserir(user, 'recebido-4', false)).toBe(1);
+  });
+  it('não cobra extrato parcial, cobra somente o saldo confirmado e cancela a fila após a quitação', async () => {
+    const dono = randomUUID(), hospitalId = randomUUID(), nota = randomUUID();
+    await db.query('insert into auth.users values ($1)', [dono]);
+    await db.query("insert into medico_hospitais(id,user_id,nome,cobrar_auto,prazo_pagamento_dias) values ($1,$2,'Hospital do teste de cobrança',true,5)", [hospitalId, dono]);
+    await db.query(`insert into medico_demonstrativos(id,user_id,hospital_id,recebido_em,valor_total,nota_emitida_em,nota_enviada_em,nota_numero)
+      values ($1,$2,$3,current_date-13,100,current_date-12,current_date-12,'NF-TESTE')`, [nota, dono, hospitalId]);
+    const saldo = async () => (await db.query<{ saldo: string | null }>(
+      'select saldo_cobravel_medico($1,$2) as saldo', [dono, nota])).rows[0]?.saldo;
+    expect(await saldo()).toBeNull();
+    await db.query(`insert into medico_extratos_importados(user_id,arquivo_hash,origem,ultimo_dia,total,cobertura_inicio,cobertura_fim,cobertura_confirmada_em)
+      values ($1,'cobertura','ofx',current_date-2,2,current_date-13,current_date-1,now())`, [dono]);
+    expect(Number(await saldo())).toBe(100);
+    const [credito] = (await db.query<{ id: string }>(`insert into medico_movimentos(user_id,origem,transacao_id,data,sentido,valor)
+      values ($1,'arquivo','parcial',now()-interval '2 days','entrada',40) returning id`, [dono])).rows;
+    expect(await saldo()).toBeNull();
+    const alocar = async (movimento: string, valor: number) => db.query('select conciliar_movimento_medico($1,$2,$3::jsonb)',
+      [dono, movimento, JSON.stringify([{ demonstrativo_id: nota, valor }])]);
+    await alocar(credito!.id, 40);
+    expect(Number(await saldo())).toBe(60);
+    await db.query('update medico_demonstrativos set contestacao_aberta=true where id=$1', [nota]);
+    expect(await saldo()).toBeNull();
+    await db.query('update medico_demonstrativos set contestacao_aberta=false where id=$1', [nota]);
+    expect(Number(await saldo())).toBe(60);
+    await db.query("insert into medico_outbox(user_id,demonstrativo_id,acao) values ($1,$2,'cobranca_pagamento')", [dono, nota]);
+    await expect(db.query("insert into medico_outbox(user_id,demonstrativo_id,acao) values ($1,$2,'cobranca_pagamento')", [dono, nota])).rejects.toThrow('duplicate key');
+    const [segundo] = (await db.query<{ id: string }>(`insert into medico_movimentos(user_id,origem,transacao_id,data,sentido,valor)
+      values ($1,'arquivo','integral',now()-interval '1 day','entrada',60) returning id`, [dono])).rows;
+    await alocar(segundo!.id, 60);
+    expect(await saldo()).toBeNull();
+    expect((await db.query('select status from medico_outbox where user_id=$1', [dono])).rows).toEqual([{ status: 'cancelado' }]);
+  });
+  it('deduplica extratos, divide crédito entre notas, preserva saldo parcial e permite estorno isolado', async () => {
+    const dono = randomUUID();
+    const hospitalId = randomUUID();
+    const primeira = randomUUID();
+    const segunda = randomUUID();
+    await db.query('insert into auth.users values ($1)', [dono]);
+    await db.query("insert into medico_hospitais(id,user_id,nome) values ($1,$2,'Hospital Contábil')", [hospitalId, dono]);
+    await expect(db.query("insert into medico_hospitais(user_id,nome) values ($1,'  HOSPITAL CONTABIL ')", [dono]))
+      .rejects.toThrow('hospital_medico_duplicado');
+    await db.query(`insert into medico_demonstrativos(id,user_id,hospital_id,recebido_em,nota_emitida_em,valor_total)
+      values ($1,$3,$4,'2026-10-01','2026-10-02',100), ($2,$3,$4,'2026-10-01','2026-10-02',80)`,
+      [primeira, segunda, dono, hospitalId]);
+    const extrato = (hash: string, chave: string, valor: number) => db.query<{ novos: number }>(
+      "select importar_extrato_medico($1,$2,'ofx',$3::jsonb) as novos",
+      [dono, hash, JSON.stringify([{ chave, data: '2026-10-03', valor, descricao: 'Recebimento' }])]);
+    expect((await extrato('arquivo-a', 'credito-a', 100)).rows[0]?.novos).toBe(1);
+    expect((await extrato('arquivo-b', 'credito-a', 100)).rows[0]?.novos).toBe(0);
+    expect((await extrato('arquivo-c', 'credito-b', 40)).rows[0]?.novos).toBe(1);
+    const movimentos = (await db.query<{ id: string }>(
+      'select id from medico_movimentos where user_id = $1 order by transacao_id', [dono])).rows;
+    const conciliar = (usuario: string, movimento: string, partes: { demonstrativo_id: string; valor: number }[]) =>
+      db.query('select conciliar_movimento_medico($1,$2,$3::jsonb)', [usuario, movimento, JSON.stringify(partes)]);
+    const lote = [{ demonstrativo_id: primeira, valor: 60 }, { demonstrativo_id: segunda, valor: 40 }];
+    await expect(conciliar(outro, movimentos[0]!.id, lote)).rejects.toThrow('movimento_indisponivel');
+    await conciliar(dono, movimentos[0]!.id, lote);
+    await expect(conciliar(dono, movimentos[0]!.id, lote)).rejects.toThrow('alocacao_incompativel_com_saldo');
+    await conciliar(dono, movimentos[1]!.id, [{ demonstrativo_id: primeira, valor: 40 }]);
+    const saldo = async (id: string) => (await db.query<{ saldo: number }>(
+      'select (valor_total - recebido_alocado)::int as saldo from medico_demonstrativos where id = $1', [id])).rows[0]?.saldo;
+    expect(await saldo(primeira)).toBe(0);
+    expect(await saldo(segunda)).toBe(40);
+    const a = (await db.query<{ id: string }>('select id from medico_alocacoes where movimento_id=$1', [movimentos[1]!.id])).rows[0]!;
+    await db.query("select conciliar_movimento_medico($1,$2,'[]'::jsonb,$3)", [dono, movimentos[1]!.id, a.id]);
+    expect(await saldo(primeira)).toBe(40);
+  });
+
+  it('reserva somente um pedido por nota e confirma envio e etapa juntos', async () => {
+    const dono = randomUUID();
+    const hospitalId = randomUUID();
+    const nota = randomUUID();
+    const mensagem = randomUUID();
+    await db.query('insert into auth.users values ($1)', [dono]);
+    await db.query("insert into medico_hospitais(id,user_id,nome) values ($1,$2,'Hospital da Fila')", [hospitalId, dono]);
+    await db.query("insert into medico_demonstrativos(id,user_id,hospital_id,recebido_em,valor_total) values ($1,$2,$3,'2026-10-01',100)",
+      [nota, dono, hospitalId]);
+    await db.query("insert into medico_outbox(id,user_id,demonstrativo_id,acao,status) values ($1,$2,$3,'pedido_nota','processando')",
+      [mensagem, dono, nota]);
+    await expect(db.query("insert into medico_outbox(user_id,demonstrativo_id,acao) values ($1,$2,'pedido_nota')", [dono, nota]))
+      .rejects.toThrow('duplicate key');
+    const confirmar = async (usuario: string) => (await db.query<{ ok: boolean }>(
+      "select confirmar_pedido_nota_medico($1,$2,'<mail-test@example.invalid>') as ok", [usuario, mensagem])).rows[0]?.ok;
+    expect(await confirmar(outro)).toBe(false);
+    expect(await confirmar(dono)).toBe(true);
+    expect(await confirmar(dono)).toBe(false);
+    expect((await db.query('select nota_pedida_em from medico_demonstrativos where id=$1', [nota])).rows[0])
+      .toMatchObject({ nota_pedida_em: expect.anything() });
+
+    const email = 'contador@example.invalid';
+    const entradaId = randomUUID();
+    const documento = randomUUID();
+    await db.query('insert into medico_config(user_id,contador_email) values ($1,$2)', [dono, email]);
+    await db.query(`insert into medico_entradas(id,user_id,origem_id,canal,texto,remetente_verificado,autenticacao_consultada,leitura,anexos_guardados)
+      values ($1,$2,'email-ficticio','email','',$3,true,$4::jsonb,$5::jsonb)`,
+      [entradaId, dono, email, JSON.stringify({ tipo: 'nota', demonstrativoSugerido: nota }), JSON.stringify([{ id: documento, tipo: 'nota' }])]);
+    await db.query(`insert into medico_documentos(id,user_id,tipo,nome,mime,tamanho,caminho)
+      values ($1,$2,'outro','nota-ficticia.pdf','application/pdf',1,$3)`, [documento, dono, `${dono}/nota-ficticia.pdf`]);
+    const registrar = async (usuario: string, total: number) => (await db.query<{ ok: boolean }>(
+      "select confirmar_nota_recebida_medica($1,$2,$3,'NF-001','2026-10-02',$4,90) as ok",
+      [usuario, entradaId, documento, total])).rows[0]?.ok;
+    expect(await registrar(outro, 100)).toBe(false);
+    expect(await registrar(dono, 101)).toBe(false);
+    expect(await registrar(dono, 100)).toBe(true);
+    expect(await registrar(dono, 100)).toBe(false);
+    expect((await db.query('select demonstrativo_id, tipo from medico_documentos where id=$1', [documento])).rows[0])
+      .toMatchObject({ demonstrativo_id: nota, tipo: 'nota' });
+  });
   it('registra R$ 10.000 previstos, autoriza R$ 7.000 e mantém R$ 3.000 até o complementar de outro mês', async () => {
     const cirurgias = await entrada();
     expect(await aplicar(cirurgias, 'cirurgias', base)).toBe(true);

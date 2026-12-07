@@ -86,7 +86,7 @@ export function Automacoes({
             </button>
             <button
               type="button"
-              disabled={ocupado || !ativa}
+              disabled={ocupado || (!ativa && !automacao.fluxos.some((f) => f.operacional))}
               onClick={() => gerenciar('executar')}
               className="inline-flex h-11 items-center gap-2 rounded-full bg-white/10 px-5 text-sm font-semibold text-white ring-1 ring-white/25 hover:bg-white/15 disabled:opacity-50"
             >
@@ -100,7 +100,7 @@ export function Automacoes({
         )}
         {!automacao.agendador_disponivel && (
           <p className="mt-5 rounded-2xl bg-white/10 px-4 py-3 text-sm ring-1 ring-white/15">
-            As verificações de hora em hora estão desligadas no servidor e a 2B Supply já foi avisada. Enquanto isso, tudo continua funcionando quando você abre o app.
+            As verificações agendadas estão indisponíveis para esta conta. Você pode executar a verificação manual por aqui.
           </p>
         )}
       </section>
