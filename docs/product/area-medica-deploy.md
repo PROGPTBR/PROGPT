@@ -213,9 +213,9 @@ git -C "$PROD" rev-parse HEAD
 (cd "$PROD" && docker compose config --services && docker compose ps)
 
 read -r -p 'SHA aprovado: ' SHA
-git clone --branch deploy-hostinger "$(git -C "$PROD" remote get-url origin)" "$HML"
+git clone --branch homologacao-area-medica "$(git -C "$PROD" remote get-url origin)" "$HML"
 cd "$HML"
-git merge-base --is-ancestor "$SHA" origin/deploy-hostinger
+git merge-base --is-ancestor "$SHA" origin/homologacao-area-medica
 git checkout --detach "$SHA"
 test -z "$(git status --porcelain)"
 BACKUP="$HOME/backups/2bsupply-medico-hml/$(date -u +%Y%m%dT%H%M%SZ)"
@@ -228,15 +228,7 @@ Em uma atualização, confira a imagem anterior e faça backup privado do Compos
 
 ### Migrations de homologação
 
-```bash
-supabase --version
-read -r -p 'Project ref do Supabase de homologação: ' HML_REF
-supabase link --project-ref "$HML_REF"
-supabase migration list --remote
-supabase db push --remote --dry-run
-```
-
-O projeto precisa estar no mesmo baseline do candidato. Confira o plano na CLI Supabase v3. Em um projeto já no baseline, as migrations médicas pendentes devem corresponder aos seis arquivos com versões `20261207192440`, `20261207192903`, `20261207193059`, `20261207194800`, `20261207200738` e `20261207203656`, nessa ordem. Reconcilie qualquer diferença antes de aplicar. Só depois execute `supabase db push --remote` no checkout dedicado e confirme com `supabase migration list --remote`.
+Para um projeto Supabase vazio, siga o [bootstrap completo da branch de homologação](homologacao/bootstrap-supabase.md). Ele aplica as 91 migrations por nome completo e configura as permissões explícitas da Data API. Para uma base inicializada por esse procedimento, confira primeiro `bootstrap_area_medica.arquivos`. Qualquer migration incremental precisa ser revisada de acordo com o registro usado no ambiente.
 
 ```bash
 PGSERVICE=2bsupply_medico_hml psql -X -v ON_ERROR_STOP=1 <<'SQL'
