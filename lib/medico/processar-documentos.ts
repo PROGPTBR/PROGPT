@@ -34,7 +34,7 @@ function originalId(entrada: EntradaDaFila, id: string): string {
   return hex.replace(/^(........)(....)(....)(....)/, '$1-$2-$3-$4-');
 }
 
-async function interpretar(arquivo: { nome: string; mime: string; buf: Buffer }): Promise<LeituraDocumento> {
+export async function interpretarDocumento(arquivo: { nome: string; mime: string; buf: Buffer }): Promise<LeituraDocumento> {
   if (/\.xlsx$/i.test(arquivo.nome) || arquivo.mime.endsWith('spreadsheetml.sheet')) {
     try {
       if (arquivo.buf.length > 5 * 1024 * 1024) return revisar('A planilha ultrapassa o limite da leitura automática.');
@@ -80,7 +80,7 @@ async function lerEntrada(entrada: EntradaDaFila, lease: string) {
         await guardarOriginalRecebido(entrada.user_id, entrada.id, lease, { id, nome, tipo: 'desconhecido' }, arquivo);
       }
       const imagemEmbutida = anexo.content_disposition?.toLowerCase().startsWith('inline') && arquivo.mime.startsWith('image/');
-      const leitura = await interpretar(arquivo);
+      const leitura = await interpretarDocumento(arquivo);
       guardados.push({ id, nome, tipo: leitura.tipo });
       if (!imagemEmbutida) leituras.push(leitura);
     } catch (error) {

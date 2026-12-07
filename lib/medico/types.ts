@@ -67,14 +67,21 @@ export const FUNCOES = ['Cirurgião', '1º Auxiliar', '2º Auxiliar', '3º Auxil
 /** O que chegou sozinho (grupo de WhatsApp, e-mail encaminhado) e espera conferência. */
 export type Entrada = {
   id: string;
-  canal: 'whatsapp' | 'email';
+  canal: 'whatsapp' | 'email' | 'upload';
   remetente: string;
   assunto: string;
   texto: string;
   recebido_em: string;
+  tratado_em?: string | null;
   leitura?: LeituraDocumento | null;
   processar_em?: string | null;
   anexos_guardados?: { id: string; nome: string; tipo: TipoEntrada }[];
+  contexto?: {
+    tipo: 'cirurgias' | 'demonstrativo';
+    hospital_id: string;
+    competencia: string;
+    observacoes?: string;
+  } | null;
 };
 
 /** O que o servidor tem ligado, para a tela mostrar só o que funciona. */
@@ -200,7 +207,7 @@ export type Cirurgia = {
   procedimento: string;
   convenio: string;
   valor: number | null;
-  origem: 'manual' | 'whatsapp' | 'demonstrativo';
+  origem: 'manual' | 'whatsapp' | 'demonstrativo' | 'upload';
   demonstrativo_id: string | null;
   cobrada_em: string | null;
   /** Papel na cirurgia (cirurgião, 1º auxiliar...) e o número de registro da descrição cirúrgica. */
@@ -262,6 +269,8 @@ export type EstadoMedico = {
   cirurgias: Cirurgia[];
   demonstrativos: Demonstrativo[];
   entradas: Entrada[];
+  /** Uploads diretos recentes, inclusive os já processados. */
+  importacoes?: Entrada[];
   /** Conta ligada ao banco (null se não ligou) e os últimos movimentos. */
   conta: ContaBanco | null;
   movimentos: MovimentoBanco[];

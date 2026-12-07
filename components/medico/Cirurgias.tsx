@@ -9,6 +9,7 @@ import { partesDoNome, passouDoCiclo } from '@/lib/medico/conciliacao';
 import { dataDocumento, pacienteValido } from '@/lib/medico/documento-leitura';
 import { FUNCOES, type Cirurgia, type Entrada, type EstadoMedico } from '@/lib/medico/types';
 import { Botao, brl, CAMPO, CARTAO, chamar, dataBr, Janela, lerNumero, ROTULO, Selo, TD, TH, type PropsDaAba, Info } from './ui';
+import { ImportadorDocumentos } from './ImportadorDocumentos';
 
 // Cirurgias feitas: a lista que o médico mantinha no grupo de WhatsApp. É
 // contra ela que cada demonstrativo é conferido.
@@ -51,7 +52,7 @@ export function hospitalPeloNome(nome: string | null, estado: EstadoMedico): str
   return achado?.id ?? '';
 }
 
-export function Cirurgias({ estado, hoje, enviar, abrir }: PropsDaAba & { abrir?: string | null }) {
+export function Cirurgias({ estado, hoje, enviar, recarregar, abrir }: PropsDaAba & { abrir?: string | null }) {
   const [filtroHospital, setFiltroHospital] = useState('');
   const [filtroSituacao, setFiltroSituacao] = useState('');
   const [nova, setNova] = useState(abrir === 'nova-cirurgia');
@@ -90,11 +91,12 @@ export function Cirurgias({ estado, hoje, enviar, abrir }: PropsDaAba & { abrir?
           </div>
         </div>
       )}
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="flex items-center gap-1 text-xl font-semibold">
-          Cirurgias <Info>A lista do que você operou. É contra ela que cada demonstrativo do hospital é conferido. Você pode colar as mensagens do grupo de WhatsApp e a IA separa as cirurgias.</Info>
-        </h2>
-        <div className="flex gap-2">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div><h2 className="flex items-center gap-1 text-xl font-semibold">
+          Cirurgias realizadas <Info>A lista do que você operou. É contra ela que cada demonstrativo do hospital é conferido. Você pode importar arquivos ou colar as mensagens do grupo de WhatsApp.</Info>
+        </h2><p className="mt-1 text-sm text-muted-foreground">Importe seus arquivos de cirurgias e acompanhe os procedimentos realizados em cada hospital.</p></div>
+        <div className="flex flex-wrap gap-2">
+          <ImportadorDocumentos tipo="cirurgias" estado={estado} hoje={hoje} recarregar={recarregar} abrirInicial={abrir === 'importar-cirurgias'} />
           <Botao tipo="secundario" onClick={() => setColar(true)}>
             <MessageSquareText className="h-4 w-4" aria-hidden /> Colar
           </Botao>
@@ -102,6 +104,14 @@ export function Cirurgias({ estado, hoje, enviar, abrir }: PropsDaAba & { abrir?
             <Plus className="h-4 w-4" aria-hidden /> Nova
           </Botao>
         </div>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {[
+          ['Cirurgias realizadas', String(lista.length)],
+          ['Honorários previstos', brl(lista.reduce((s, item) => s + (item.c.valor ?? 0), 0))],
+          ['Autorizadas', String(lista.filter((item) => !!item.c.demonstrativo_id).length)],
+          ['Aguardando autorização', String(lista.filter((item) => !item.c.demonstrativo_id).length)],
+        ].map(([rotulo, valor]) => <div key={rotulo} className={`${CARTAO} !p-4`}><p className="text-xs text-muted-foreground">{rotulo}</p><strong className="mt-1 block text-xl">{valor}</strong></div>)}
       </div>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-wrap gap-2">

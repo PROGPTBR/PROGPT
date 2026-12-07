@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Bot, CalendarDays, Compass, ChevronDown, CircleHelp, Copy, Eye, EyeOff, FileText, Home, Landmark, LayoutGrid, LogOut, MessageCircle, MoreHorizontal, Paperclip, Plug, Plus, Send, Settings2, Sparkles, Stethoscope, UserPlus, Zap } from 'lucide-react';
+import { ArrowRight, Bot, CalendarDays, Compass, ChevronDown, CircleHelp, Copy, Eye, EyeOff, FileText, GitCompareArrows, Home, Landmark, LayoutGrid, LogOut, MessageCircle, MoreHorizontal, Paperclip, Plug, Plus, Send, Settings2, Sparkles, Stethoscope, UserPlus, Zap } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { supabaseBrowser } from '@/lib/db/supabase-browser';
@@ -18,6 +18,7 @@ import { Banco } from './Banco';
 import { Cadastros } from './Cadastros';
 import { Configuracoes } from './Configuracoes';
 import { Cirurgias, situacao } from './Cirurgias';
+import { Conciliacao } from './Conciliacao';
 import { Cockpit } from './Cockpit';
 import { Demonstrativos } from './Demonstrativos';
 import { Documentos } from './Documentos';
@@ -32,8 +33,9 @@ import { Botao, brl, chamar, Info, type PropsDaAba } from './ui';
 
 const ABAS = [
   { id: 'visao', rotulo: 'Visão geral', icone: Home },
-  { id: 'cirurgias', rotulo: 'Cirurgias', icone: Stethoscope },
+  { id: 'cirurgias', rotulo: 'Cirurgias realizadas', icone: Stethoscope },
   { id: 'demonstrativos', rotulo: 'Demonstrativos e notas', icone: FileText },
+  { id: 'conciliacao', rotulo: 'Conciliação', icone: GitCompareArrows },
   { id: 'pendencias', rotulo: 'Pendências a cobrar', icone: Send },
   { id: 'agenda', rotulo: 'Agenda', icone: CalendarDays },
   { id: 'documentos', rotulo: 'Documentos', icone: Paperclip },
@@ -55,10 +57,10 @@ const BARRA: { id: Aba | 'mais'; rotulo: string; icone: typeof Home }[] = [
   { id: 'pendencias', rotulo: 'Cobrar', icone: Send },
   { id: 'mais', rotulo: 'Mais', icone: MoreHorizontal },
 ];
-const NO_MAIS: Aba[] = ['agenda', 'documentos', 'banco', 'cadastros', 'integracoes', 'automacoes', 'configuracoes', 'indicar'];
+const NO_MAIS: Aba[] = ['conciliacao', 'agenda', 'documentos', 'banco', 'cadastros', 'integracoes', 'automacoes', 'configuracoes', 'indicar'];
 
 /** Atalho da tela inicial: abre a aba já com a janela certa. */
-export type Atalho = 'nova-cirurgia' | 'demonstrativo' | 'direto';
+export type Atalho = 'nova-cirurgia' | 'demonstrativo' | 'direto' | 'importar-cirurgias' | 'importar-demonstrativo';
 
 export function AreaMedicaRoot({
   estadoInicial,
@@ -278,6 +280,7 @@ export function AreaMedicaRoot({
       <div className={aba === 'visao' ? 'hidden' : 'px-4 sm:px-6 lg:px-10 lg:py-9'}>
       {aba === 'cirurgias' && <Cirurgias key={abrir ?? 'lista'} {...props} abrir={abrir} />}
       {aba === 'demonstrativos' && <Demonstrativos key={abrir ?? 'lista'} {...props} abrir={abrir} />}
+      {aba === 'conciliacao' && <Conciliacao {...props} />}
       {aba === 'pendencias' && <Pendencias {...props} />}
       {aba === 'agenda' && <Agenda {...props} />}
       {aba === 'indicar' && <Indicar {...props} />}
@@ -419,8 +422,9 @@ function VisaoGeral({
 
   const semHospital = estado.hospitais.length === 0;
   const atalhos = [
-    ['Nova cirurgia', Plus, () => irPara('cirurgias', 'nova-cirurgia')],
-    ['Demonstrativo', FileText, () => irPara('demonstrativos', 'demonstrativo')],
+    ['Importar cirurgias', Plus, () => irPara('cirurgias', 'importar-cirurgias')],
+    ['Importar demonstrativo', FileText, () => irPara('demonstrativos', 'importar-demonstrativo')],
+    ['Conciliação', GitCompareArrows, () => irPara('conciliacao')],
     ['Pagou na hora', Zap, () => irPara('demonstrativos', 'direto')],
     ['Cobrar', Send, () => irPara('pendencias')],
     ['Agenda', CalendarDays, () => irPara('agenda')],

@@ -186,7 +186,7 @@ export function Copiavel({ valor, rotulo }: { valor: string; rotulo?: string }) 
 
 export function Janela({ titulo, onFechar, children, larga = false }: { titulo: string; onFechar: () => void; children: React.ReactNode; larga?: boolean }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 sm:items-center" role="dialog" aria-modal="true" aria-label={titulo}>
+    <div className="fixed inset-0 z-[60] flex items-start justify-center overflow-y-auto bg-black/50 p-4 sm:items-center" role="dialog" aria-modal="true" aria-label={titulo}>
       <div className={`w-full ${larga ? 'max-w-4xl' : 'max-w-xl'} rounded-3xl border border-border bg-background p-5 shadow-xl`}>
         <div className="mb-4 flex items-start justify-between gap-3">
           <h2 className="text-lg font-semibold">{titulo}</h2>

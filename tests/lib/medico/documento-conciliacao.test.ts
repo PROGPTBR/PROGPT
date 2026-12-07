@@ -31,7 +31,7 @@ beforeAll(async () => {
   `);
   const dir = join(process.cwd(), 'supabase', 'migrations');
   const arquivos = (await readdir(dir)).filter((f) =>
-    /^(000000000000(66|67|68|69|71|72|74|77|79)_|20261203202758_|20261204164507_)/.test(f),
+    /^(000000000000(66|67|68|69|71|72|74|76|77|79)_|20261203202758_|20261204164507_|20261207002142_)/.test(f),
   ).sort();
   for (const arquivo of arquivos) await db.exec(await readFile(join(dir, arquivo), 'utf8'));
   await db.query('insert into auth.users values ($1), ($2)', [user, outro]);
@@ -122,6 +122,36 @@ describe('conciliação no PostgreSQL descartável', () => {
     await expect(aplicar(id, 'cirurgias', base)).rejects.toThrow('automacao_inativa');
     await db.query("update medico_automacao_config set estado = 'ativa' where user_id = $1", [user]);
     expect(await aplicar(id, 'cirurgias', base)).toBe(true);
+  });
+
+  it('aceita upload autenticado do dono sem simular remetente e mantém as regras financeiras', async () => {
+    const id = randomUUID();
+    const documento = randomUUID();
+    await db.query(`insert into medico_entradas
+      (id, user_id, canal, origem_id, texto, processar_em, autenticacao_consultada, contexto, leitura)
+      values ($1, $2, 'upload', $3, '', $4, true, $5::jsonb, '{"tipo":"cirurgias"}'::jsonb)`, [
+      id, user, `sha256:${'c'.repeat(64)}`, lease,
+      JSON.stringify({ tipo: 'cirurgias', hospital_id: hospital, competencia: '08/2025' }),
+    ]);
+    await db.query("update medico_automacao_config set estado = 'pausada' where user_id = $1", [user]);
+    await db.query('update medico_config set documentos_auto = false where user_id = $1', [user]);
+    const linha = [{ ...base[0]!, data: '2025-08-20', paciente: 'Pessoa Upload', procedimento: 'Cirurgia Upload', registro: 'UPLOAD-1' }];
+    await expect(aplicar(id, 'cirurgias', linha)).rejects.toThrow('documento_invalido');
+    const { rows } = await db.query<{ caminho: string }>(
+      'select reservar_original_medico($1, $2, $3, $4, $5) as caminho', [user, id, lease, documento, 'c'.repeat(64)],
+    );
+    await db.query('select registrar_original_medico($1, $2, $3, $4::jsonb, $5, $6, $7)', [
+      user, id, lease, JSON.stringify({ id: documento, nome: 'teste.xlsx', tipo: 'cirurgias' }), rows[0]!.caminho, 'application/octet-stream', 42,
+    ]);
+    await db.query('update medico_entradas set processar_em = $2 where id = $1', [id, lease]);
+    expect(await aplicar(id, 'cirurgias', linha)).toBe(true);
+    const origem = await db.query('select origem from medico_cirurgias where user_id = $1 and registro = $2', [user, 'UPLOAD-1']);
+    expect(origem.rows[0]).toEqual({ origem: 'upload' });
+    await db.query("update medico_automacao_config set estado = 'ativa' where user_id = $1", [user]);
+    await db.query('update medico_config set documentos_auto = true where user_id = $1', [user]);
+    expect(await aplicar(await entrada(), 'cirurgias', linha)).toBe(true);
+    const duplicadas = await db.query('select origem from medico_cirurgias where user_id = $1 and registro = $2', [user, 'UPLOAD-1']);
+    expect(duplicadas.rows).toEqual([{ origem: 'upload' }]);
   });
 
   it('exige autorização individual e trata zero como valor informado', async () => {

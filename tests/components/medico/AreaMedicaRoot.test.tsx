@@ -56,7 +56,7 @@ describe('Área Médica (tela)', () => {
     render(<AreaMedicaRoot estadoInicial={estadoDeExemplo()} hoje={HOJE} abaInicial="visao" />);
     const abas = screen.getByRole('navigation', { name: 'Seções da Área Médica' });
 
-    fireEvent.click(within(abas).getByText('Cirurgias'));
+    fireEvent.click(within(abas).getByText('Cirurgias realizadas'));
     expect(screen.getAllByText('Paga').length).toBeGreaterThan(0);
     // 2 cirurgias atrasadas: aparecem na lista do celular e na tabela do computador, mais a opção do filtro.
     expect(screen.getAllByText('Sem pagamento, atrasada').length).toBe(2 + 2 + 1);
@@ -96,7 +96,7 @@ describe('Área Médica (tela)', () => {
     render(<AreaMedicaRoot estadoInicial={estado} hoje={HOJE} abaInicial="visao" />);
     const abas = screen.getByRole('navigation', { name: 'Seções da Área Médica' });
 
-    fireEvent.click(within(abas).getByText('Cirurgias'));
+    fireEvent.click(within(abas).getByText('Cirurgias realizadas'));
     expect(screen.getByText(/2 mensagens novas/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Ler cirurgias' }));
     expect((screen.getByLabelText('Texto com as cirurgias') as HTMLTextAreaElement).value).toContain('Secretária: feita hoje hérnia do J.P.');

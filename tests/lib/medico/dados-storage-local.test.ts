@@ -10,9 +10,12 @@ import {
   criarPacoteDeDados,
 } from '@/lib/medico/dados';
 import { BACKUPS_BUCKET, LIMITE_PARTE } from '@/lib/medico/backup-segmentado';
-import { retomarOriginalRecebido, limparOriginaisInterrompidos } from '@/lib/medico/documentos';
+import { retomarOriginalRecebido, limparOriginaisInterrompidos, linkDoDocumento } from '@/lib/medico/documentos';
 import { processarDocumentosRecebidos } from '@/lib/medico/processar-documentos';
 import { executarAutomacoesAgendadas } from '@/lib/medico/automacao';
+import { confirmarImportacao, criarPreviaImportacao } from '@/lib/medico/importacoes';
+import { linhasDaConciliacao } from '@/lib/medico/conciliacao-visao';
+import { carregarEstado } from '@/lib/medico/service';
 import { gerarPdfDeTexto } from '../../fixtures/medico/pdf-texto';
 
 const estado = vi.hoisted(() => ({
@@ -119,11 +122,139 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
     const id = randomUUID();
     const lease = new Date(Date.now() + 10 * 60_000).toISOString();
     semErro(await db.from('medico_entradas').insert({
-      id, user_id: userId, canal: 'email', origem_id: randomUUID(), texto: '',
+      id, user_id: userId, canal: 'email', origem_id: id, texto: '',
       processar_em: lease, remetente_verificado: remetente, autenticacao_consultada: true,
     }));
     return { id, lease };
   }
+
+  it('importa e concilia os três originais por upload, protege os arquivos e inclui os registros no backup', async () => {
+    const medico = await novoMedico();
+    const outro = await novoMedico();
+    const hospital = randomUUID();
+    const planilha = '01_planilha_cirurgias_teste.xlsx';
+    const novembro = '02_demonstrativo_novembro_teste.pdf';
+    const dezembro = '03_demonstrativo_complementar_dezembro_teste.pdf';
+    semErro(await db.from('medico_hospitais').insert({ id: hospital, user_id: medico, nome: 'Hospital Itaipu' }));
+    const arquivo = async (nome: string) => ({
+      nome,
+      mime: nome.endsWith('.pdf') ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buf: await readFile(`tests/fixtures/medico/${nome}`),
+    });
+    const previa = async (nome: string, competencia: string) => criarPreviaImportacao(medico, await arquivo(nome), {
+      tipo: nome.endsWith('.xlsx') ? 'cirurgias' : 'demonstrativo', hospital_id: hospital, competencia,
+    });
+    const saldos = async () => {
+      const dados = await carregarEstado(medico);
+      const linhas = linhasDaConciliacao(dados);
+      return {
+        linhas, demonstrativos: dados.demonstrativos,
+        previsto: linhas.reduce((total, linha) => total + (linha.previsto ?? 0), 0),
+        autorizado: linhas.reduce((total, linha) => total + (linha.autorizado ?? 0), 0),
+        pendentes: linhas.filter((linha) => linha.autorizado === null),
+      };
+    };
+    const divergente = await previa(planilha, '2026-12');
+    expect(divergente.motivo).toMatch(/diverge/);
+    await expect(confirmarImportacao(medico, divergente.id)).rejects.toThrow('diverge');
+    const inicial = await previa(planilha, '2026-11');
+    expect(inicial).toMatchObject({ quantidade: 5, valor_total: 10_000, motivo: null });
+    expect(inicial.id).toBe(divergente.id);
+    expect(inicial.documento.id).toBe(divergente.documento.id);
+    expect(inicial.linhas.every((linha) => linha.situacao === 'novo')).toBe(true);
+    expect((await saldos()).linhas).toHaveLength(0);
+    await expect(confirmarImportacao(outro, inicial.id)).rejects.toThrow('Importação não encontrada');
+    await expect(linkDoDocumento(outro, inicial.documento.id)).resolves.toBeNull();
+    const caminho = ok(await db.from('medico_documentos').select('caminho').eq('id', inicial.documento.id).single()).caminho;
+    const original = ok(await db.storage.from('medico-documentos').download(caminho));
+    expect(Buffer.from(await original.arrayBuffer())).toEqual((await arquivo(planilha)).buf);
+    expect((await fetch(db.storage.from('medico-documentos').getPublicUrl(caminho).data.publicUrl)).ok).toBe(false);
+    const link = await linkDoDocumento(medico, inicial.documento.id);
+    expect(link && (await fetch(link)).ok).toBe(true);
+
+    const confirmacoes = await Promise.allSettled([confirmarImportacao(medico, inicial.id), confirmarImportacao(medico, inicial.id)]);
+    expect(confirmacoes.filter((resultado) => resultado.status === 'fulfilled')).toHaveLength(1);
+    expect((await saldos())).toMatchObject({ previsto: 10_000, autorizado: 0 });
+    await expect(previa(planilha, '11/2026')).rejects.toThrow('mesmo arquivo');
+
+    const parcial = await previa(novembro, '11/2026');
+    expect(parcial).toMatchObject({ quantidade: 3, valor_total: 7_000, motivo: null });
+    await confirmarImportacao(medico, parcial.id);
+    const meio = await saldos();
+    expect(meio).toMatchObject({ previsto: 10_000, autorizado: 7_000 });
+    expect(meio.pendentes.map((linha) => linha.identificador).sort()).toEqual(['TESTE-004', 'TESTE-005']);
+    expect(meio.pendentes.reduce((total, linha) => total + (linha.previsto ?? 0), 0)).toBe(3_000);
+
+    const complementar = await previa(dezembro, '2026-12');
+    expect(complementar).toMatchObject({ quantidade: 2, valor_total: 3_000, motivo: null });
+    semErro(await db.from('medico_entradas').update({ processar_em: new Date(0).toISOString() }).eq('id', complementar.id));
+    await confirmarImportacao(medico, complementar.id);
+    const fim = await saldos();
+    expect(fim).toMatchObject({ previsto: 10_000, autorizado: 10_000, pendentes: [] });
+    expect(fim.linhas.map((linha) => linha.data).sort()).toEqual([3, 6, 12, 19, 25].map((dia) => `2026-11-${String(dia).padStart(2, '0')}`));
+    expect(fim.demonstrativos).toHaveLength(2);
+    expect(fim.demonstrativos.every((item) => item.pago_em === null && item.nota_emitida_em === null)).toBe(true);
+    expect((await carregarEstado(outro)).cirurgias).toHaveLength(0);
+
+    const partes: Buffer[] = [];
+    for await (const parte of criarPacoteDeDados(medico)) partes.push(Buffer.from(parte));
+    const zip = await JSZip.loadAsync(Buffer.concat(partes));
+    const entradas = JSON.parse((await zip.file('registros/medico_entradas.json')?.async('string'))!);
+    expect(entradas).toHaveLength(3);
+    expect(entradas.every((item: { canal: string }) => item.canal === 'upload')).toBe(true);
+    for (const item of [inicial, parcial, complementar]) {
+      const nome = item.documento.nome;
+      expect(await zip.file(`documentos/${item.documento.id}-${nome}`)?.async('nodebuffer')).toEqual((await arquivo(nome)).buf);
+    }
+    const operacao = randomUUID();
+    await expect(reiniciarDados(medico, operacao)).resolves.toMatchObject({ contagens: { procedimentos: 5, demonstrativos: 2, documentos: 3, entradas: 3 } });
+    expect((await saldos()).linhas).toHaveLength(0);
+    await expirar(medico, operacao);
+  }, 90_000);
+
+  it('cancela a prévia cujo upload chega ao Storage depois da reinicialização', async () => {
+    const medico = await novoMedico();
+    const hospital = randomUUID();
+    const nome = '01_planilha_cirurgias_teste.xlsx';
+    const buf = await readFile(`tests/fixtures/medico/${nome}`);
+    semErro(await db.from('medico_hospitais').insert({ id: hospital, user_id: medico, nome: 'Hospital Itaipu' }));
+    const fetchLocal = globalThis.fetch;
+    let iniciou!: () => void;
+    let liberar!: () => void;
+    const iniciouUpload = new Promise<void>((resolve) => { iniciou = resolve; });
+    const aguardarReset = new Promise<void>((resolve) => { liberar = resolve; });
+    let caminho = '';
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      const prefixo = `/storage/v1/object/medico-documentos/${medico}/`;
+      if (init?.method === 'POST' && url.pathname.startsWith(prefixo)) {
+        caminho = decodeURIComponent(url.pathname.slice('/storage/v1/object/medico-documentos/'.length));
+        iniciou();
+        await aguardarReset;
+      }
+      return fetchLocal(input, init);
+    });
+    const importacao = criarPreviaImportacao(medico, {
+      nome, buf, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    }, { tipo: 'cirurgias', hospital_id: hospital, competencia: '11/2026' });
+    const resultado = importacao.then(() => 'aceita', () => 'cancelada');
+    try {
+      await Promise.race([iniciouUpload, resultado.then(() => { throw new Error('A importação terminou antes da pausa no Storage.'); })]);
+      const operacao = randomUUID();
+      await reiniciarDados(medico, operacao);
+      liberar();
+      expect(await resultado).toBe('cancelada');
+      expect(ok(await db.from('medico_documentos').select('id').eq('user_id', medico))).toHaveLength(0);
+      semErro(await db.from('medico_originais_upload').update({ limpar_em: new Date(0).toISOString() }).eq('caminho', caminho));
+      await limparOriginaisInterrompidos();
+      expect((await db.storage.from('medico-documentos').download(caminho)).error).not.toBeNull();
+      await expirar(medico, operacao);
+    } finally {
+      liberar();
+      await resultado;
+      vi.unstubAllGlobals();
+    }
+  }, 60_000);
 
   it('reprocessa o XLSX de produção já arquivado no Storage, sem baixar de novo do Resend', async () => {
     const userId = await novoMedico();
@@ -145,10 +276,13 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
       vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
         const url = new URL(input instanceof Request ? input.url : String(input));
         if (url.origin === 'http://127.0.0.1:54321') return realFetch(input, init);
-        consultasExternas++;
         if (offline) throw new Error('O reprocessamento deveria usar só o Storage local.');
-        if (url.hostname === 'anexos.example.test') return Promise.resolve(new Response(Uint8Array.from(bytes)));
-        if (url.hostname !== 'api.resend.com') throw new Error('Host inesperado no teste.');
+        if (url.hostname === 'anexos.example.test') {
+          consultasExternas++;
+          return Promise.resolve(new Response(Uint8Array.from(bytes)));
+        }
+        if (url.hostname !== 'api.resend.com' || !url.pathname.includes(`/${id}/`)) throw new Error('Anexo inesperado no teste.');
+        consultasExternas++;
         if (url.pathname.endsWith('/attachments')) return Promise.resolve(Response.json({ data: [anexo] }));
         return Promise.resolve(Response.json({ ...anexo, download_url: 'https://anexos.example.test/original' }));
       });
@@ -158,6 +292,9 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
       expect(docs).toHaveLength(1);
       const original = ok(await db.storage.from('medico-documentos').download(docs[0]!.caminho));
       expect(Buffer.from(await original.arrayBuffer())).toEqual(bytes);
+      await expect(criarPreviaImportacao(userId, { nome: 'renomeado.xlsx', buf: bytes, mime: anexo.content_type }, {
+        tipo: 'cirurgias', hospital_id: hospitalId, competencia: '11/2026',
+      })).rejects.toThrow('mesmo arquivo já foi recebido');
       expect(consultasExternas).toBe(3);
       expect(ok(await db.from('medico_cirurgias').select('id').eq('user_id', userId))).toHaveLength(0);
 

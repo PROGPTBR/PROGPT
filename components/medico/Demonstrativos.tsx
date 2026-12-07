@@ -12,6 +12,7 @@ import { TIPOS_ENTRADA } from '@/lib/medico/documento-leitura';
 import { hospitalPeloNome } from './Cirurgias';
 import { Anexar, ListaDeDocumentos } from './Documentos';
 import { Botao, brl, CAMPO, CARTAO, chamar, dataBr, Janela, JanelaDeMensagem, lerNumero, ROTULO, Selo, TD, TH, type PropsDaAba, Info } from './ui';
+import { ImportadorDocumentos } from './ImportadorDocumentos';
 
 // Demonstrativos e notas: cada demonstrativo que o hospital manda percorre
 // recebido → nota pedida ao contador → nota emitida → nota enviada → pago.
@@ -33,7 +34,7 @@ const DATA_DA_ETAPA: Record<Etapa, keyof Demonstrativo> = {
 };
 
 export function Demonstrativos(props: PropsDaAba & { abrir?: string | null }) {
-  const { estado, enviar } = props;
+  const { estado, enviar, hoje, recarregar } = props;
   const [novo, setNovo] = useState(props.abrir === 'demonstrativo');
   const [direto, setDireto] = useState(props.abrir === 'direto');
   const [conferindo, setConferindo] = useState<Entrada | null>(null);
@@ -47,9 +48,10 @@ export function Demonstrativos(props: PropsDaAba & { abrir?: string | null }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="flex items-center gap-1 text-xl font-semibold">
-          Notas <Info>Registre o demonstrativo assim que o hospital mandar: o sistema confere com as suas cirurgias e acompanha a nota até o pagamento. Cobrança direta é para quando o paciente paga na hora.</Info>
+          Demonstrativos e notas <Info>Registre o demonstrativo assim que o hospital mandar: o sistema confere com as suas cirurgias e acompanha a nota até o pagamento. Cobrança direta é para quando o paciente paga na hora.</Info>
         </h2>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <ImportadorDocumentos tipo="demonstrativo" estado={estado} hoje={hoje} recarregar={recarregar} abrirInicial={props.abrir === 'importar-demonstrativo'} />
           <Botao tipo="secundario" onClick={() => setDireto(true)}>
             <Zap className="h-4 w-4" aria-hidden /> Pagou na hora
           </Botao>
