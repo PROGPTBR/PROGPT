@@ -1,8 +1,10 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { lerDocumentoPdf } from '@/lib/medico/documento-pdf';
+import { lerDocumentoXlsx } from '@/lib/medico/documento-xlsx';
 
 const db = new PGlite();
 const user = randomUUID();
@@ -67,6 +69,50 @@ async function saldos() {
 }
 
 describe('conciliação no PostgreSQL descartável', () => {
+  it('importa os originais de partida e concilia os valores reais das fixtures sem criar fila de e-mail', async () => {
+    const dono = randomUUID(), hospitalId = randomUUID();
+    await db.query('insert into auth.users values ($1)', [dono]);
+    await db.query("insert into medico_hospitais(id,user_id,nome,email) values ($1,$2,'Hospital Itaipu','financas@example.invalid')", [hospitalId, dono]);
+    const preparar = async (nome: string, tipo: 'cirurgias' | 'demonstrativo') => {
+      const buf = await readFile(join('tests/fixtures/medico', nome));
+      const leitura = await (tipo === 'cirurgias' ? lerDocumentoXlsx(buf) : lerDocumentoPdf(buf));
+      const hash = `sha256:${createHash('sha256').update(buf).digest('hex')}`;
+      const doc = randomUUID(), id = randomUUID();
+      const caminho = `${dono}/${nome}`;
+      await db.query('insert into medico_documentos(id,user_id,tipo,nome,caminho) values ($1,$2,$3,$4,$5)', [doc, dono, tipo, nome, caminho]);
+      const entrada = () => db.query(`insert into medico_entradas
+        (id,user_id,canal,origem_id,texto,processar_em,autenticacao_consultada,contexto,leitura,anexos_guardados)
+        values ($1,$2,'upload',$3,'',$4,true,$5,$6,$7)`, [id,dono,hash,lease,
+        JSON.stringify({ tipo, hospital_id: hospitalId, competencia: '2026-11' }),
+        JSON.stringify(leitura), JSON.stringify([{ id: doc, nome, tipo: leitura.tipo }]),
+      ]);
+      await entrada();
+      const confirmar = (d = dono) => db.query<{ ok: boolean }>('select aplicar_documento_medico($1,$2,$3,$4,$5) as ok', [d,id,lease,
+        JSON.stringify(leitura), JSON.stringify(leitura.linhas.map((l) => ({ ...l, hospital_id: hospitalId })))]);
+      return { confirmar, caminho, doc, id, hash };
+    };
+    const planilha = await preparar('01_planilha_cirurgias_teste.xlsx', 'cirurgias');
+    const pdf = await preparar('02_demonstrativo_novembro_teste.pdf', 'demonstrativo');
+    await expect(pdf.confirmar()).rejects.toThrow('conferencia_necessaria');
+    expect((await planilha.confirmar(outro)).rows).toEqual([{ ok: false }]);
+    expect((await planilha.confirmar()).rows).toEqual([{ ok: true }]);
+    expect((await pdf.confirmar()).rows).toEqual([{ ok: true }]);
+    expect((await planilha.confirmar()).rows).toEqual([{ ok: false }]);
+    expect((await pdf.confirmar()).rows).toEqual([{ ok: false }]);
+    await expect(db.query("insert into medico_entradas(user_id,canal,origem_id,texto,contexto) select user_id,canal,origem_id,'',contexto from medico_entradas where id=$1", [planilha.id])).rejects.toMatchObject({ code: '23505' });
+    expect((await db.query(`select
+      (select count(*)::int from medico_cirurgias where user_id=$1) cirurgias,
+      (select sum(valor)::int from medico_cirurgias where user_id=$1) previsto,
+      (select sum(valor_total)::int from medico_demonstrativos where user_id=$1) autorizado,
+      (select count(*)::int from medico_cirurgias where user_id=$1 and demonstrativo_id is not null) conciliadas,
+      (select count(*)::int from medico_outbox where user_id=$1) fila`, [dono])).rows).toEqual([
+      { cirurgias: 5, previsto: 10_000, autorizado: 7_000, conciliadas: 3, fila: 0 },
+    ]);
+    expect((await db.query('select caminho,demonstrativo_id from medico_documentos where id=$1', [pdf.doc])).rows).toEqual([
+      { caminho: pdf.caminho, demonstrativo_id: expect.any(String) },
+    ]);
+  });
+
   it('descarta a repetição do Message-ID somente para a mesma identidade autenticada', async () => {
     const mensagem = JSON.stringify({ 'message-id': '<recibo.local@example.invalid>' });
     const inserir = async (dono: string, origem: string, autenticado: boolean) => (await db.query(

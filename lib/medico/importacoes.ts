@@ -5,7 +5,7 @@ import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 
 import { casarItens } from './conciliacao';
 import { dataDocumento, normalizarDocumento, pacienteValido, procedimentoValido, type LeituraDocumento, type LinhaDocumento } from './documento-leitura';
-import { guardarOriginalRecebido, TAMANHO_MAXIMO } from './documentos';
+import { guardarOriginalRecebido, lerOriginalRecebido, TAMANHO_MAXIMO } from './documentos';
 import { interpretarDocumento } from './processar-documentos';
 import { RegraMedica } from './service';
 import type { Cirurgia, Documento, Entrada } from './types';
@@ -36,6 +36,16 @@ export type PreviaImportacao = {
 
 type Contexto = { tipo: TipoImportacao; hospital_id: string; competencia: string; observacoes?: string };
 type Arquivo = { nome: string; mime: string; buf: Buffer };
+type SugestoesImportacao = {
+  tipo: TipoImportacao | null;
+  hospital: string;
+  hospitalId: string;
+  competencia: string;
+  dadosHospital?: LeituraDocumento['hospitalSugerido'];
+};
+export type LeituraOriginal =
+  | { estado: 'duplicado'; mensagem: string }
+  | { estado: 'aguardando_conferencia'; sugestoes: SugestoesImportacao; previa?: PreviaImportacao; mensagem?: string };
 type ImportacaoPendente = Pick<Entrada, 'id' | 'tratado_em' | 'processar_em' | 'anexos_guardados'>;
 const CAMPOS_DOCUMENTO = 'id, demonstrativo_id, tipo, nome, mime, tamanho, created_at';
 
@@ -50,14 +60,15 @@ function validarArquivo(arquivo: Arquivo) {
   if (xlsx && arquivo.buf.subarray(0, 2).toString('ascii') !== 'PK') throw new RegraMedica('O conteúdo não corresponde a uma planilha XLSX válida.');
 }
 
+function competenciaComparavel(valor: string) {
+  const iso = /^(\d{4})-(\d{2})$/.exec(valor.trim());
+  if (iso) return `${iso[1]}-${iso[2]}`;
+  const br = /^(\d{1,2})\/(\d{4})$/.exec(valor.trim());
+  if (br) return `${br[2]}-${br[1]!.padStart(2, '0')}`;
+  return normalizarDocumento(valor);
+}
+
 function contextualizar(leitura: LeituraDocumento, contexto: Contexto, hospital: string) {
-  const competenciaComparavel = (valor: string) => {
-    const iso = /^(\d{4})-(\d{2})$/.exec(valor.trim());
-    if (iso) return `${iso[1]}-${iso[2]}`;
-    const br = /^(\d{1,2})\/(\d{4})$/.exec(valor.trim());
-    if (br) return `${br[2]}-${br[1]!.padStart(2, '0')}`;
-    return normalizarDocumento(valor);
-  };
   let conflito = false;
   const linhas = leitura.linhas.map((linha) => {
     if (linha.hospital && normalizarDocumento(linha.hospital) !== normalizarDocumento(hospital)) conflito = true;
@@ -70,8 +81,9 @@ function contextualizar(leitura: LeituraDocumento, contexto: Contexto, hospital:
   });
   return {
     ...leitura,
-    linhas,
-    motivo: conflito
+    linhas: linhas.slice(0, 300),
+    motivo: linhas.length > 300 ? 'Divida o documento em arquivos com até 300 procedimentos.'
+      : conflito
       ? 'O hospital ou a competência do documento diverge do contexto informado. Confira antes de importar.'
       : leitura.motivo,
   };
@@ -102,9 +114,18 @@ function previaDasLinhas(leitura: LeituraDocumento, tipo: TipoImportacao, hospit
     if (tipo === 'demonstrativo' && !cirurgia) {
       return { ...linha, situacao: 'necessita_conferencia', motivo: 'Não há uma cirurgia correspondente única neste hospital.' };
     }
+    if (tipo === 'demonstrativo' && cirurgia) {
+      const previsto = cirurgia.valor ?? linha.previsto;
+      const diferente = previsto !== null && Math.abs(Number(previsto) - Number(linha.autorizado)) > 0.005;
+      return { ...linha, previsto, situacao: 'novo', motivo: diferente
+        ? 'O autorizado difere do previsto. Confira o valor antes de confirmar.'
+        : 'Procedimento correspondente encontrado.' };
+    }
     return { ...linha, situacao: 'novo', motivo: tipo === 'cirurgias' ? 'Novo procedimento.' : 'Correspondência segura encontrada.' };
   });
 }
+
+class ImportacaoDuplicada extends RegraMedica {}
 
 async function localizarImportacao(userId: string, sha256: string) {
   const db = getServerSupabase();
@@ -115,7 +136,7 @@ async function localizarImportacao(userId: string, sha256: string) {
   if (upload.error || email.error) throw new Error('Não foi possível verificar duplicidades do arquivo.');
   const existente = upload.data as ImportacaoPendente | null;
   if (existente?.tratado_em || email.data?.some((original) => original.entrada_id !== existente?.id)) {
-    throw new RegraMedica('Este mesmo arquivo já foi recebido ou importado. Abra o histórico para consultar o resultado.');
+    throw new ImportacaoDuplicada('Este mesmo arquivo já foi recebido ou importado. Consulte o histórico ou a caixa de entrada.');
   }
   if (existente?.processar_em && Date.parse(existente.processar_em) >= Date.now()) {
     throw new RegraMedica('A importação já está sendo processada.');
@@ -123,7 +144,49 @@ async function localizarImportacao(userId: string, sha256: string) {
   return existente;
 }
 
-export async function criarPreviaImportacao(userId: string, arquivo: Arquivo, contexto: Contexto): Promise<PreviaImportacao> {
+export async function prepararOriginalGuardado(userId: string, documentoId: string, hospitalId = '', competencia = ''): Promise<LeituraOriginal> {
+  const arquivo = await lerOriginalRecebido(userId, documentoId, 'avulso');
+  if (!arquivo) throw new RegraMedica('O original não está disponível para importação. Confira a aba Documentos.');
+  validarArquivo(arquivo);
+  const sha256 = createHash('sha256').update(arquivo.buf).digest('hex');
+  try {
+    const anterior = await localizarImportacao(userId, sha256);
+    const anexoAnterior = anterior?.anexos_guardados?.[0];
+    if (anexoAnterior && anexoAnterior.id !== documentoId) {
+      const canonico = await getServerSupabase().from('medico_documentos').select('id')
+        .eq('user_id', userId).eq('id', anexoAnterior.id).maybeSingle();
+      if (canonico.error) throw new Error('Não foi possível verificar o original da importação anterior.');
+      if (canonico.data) return { estado: 'duplicado', mensagem: 'O mesmo conteúdo já está na conferência de outro original.' };
+    }
+    const leitura = await interpretarDocumento(arquivo);
+    const nomes = [...new Map(leitura.linhas.filter((l) => l.hospital).map((l) => [normalizarDocumento(l.hospital), l.hospital])).values()];
+    const competencias = [...new Set(leitura.linhas.map((l) => competenciaComparavel(l.competencia)).filter(Boolean))];
+    const hospital = nomes.length === 1 ? nomes[0]! : '';
+    const hospitais = await getServerSupabase().from('medico_hospitais').select('id,nome')
+      .eq('user_id', userId).eq('exemplo', false);
+    if (hospitais.error) throw new Error('Não foi possível consultar os hospitais.');
+    const candidatos = hospital ? (hospitais.data ?? []).filter((h) => normalizarDocumento(h.nome) === normalizarDocumento(hospital)) : [];
+    const tipo = leitura.tipo === 'cirurgias' ? 'cirurgias' : ['autorizacao', 'complementar'].includes(leitura.tipo) ? 'demonstrativo' : null;
+    const sugestoes: SugestoesImportacao = {
+      tipo, hospital, hospitalId: candidatos.length === 1 ? candidatos[0]!.id : '',
+      competencia: competencias.length === 1 ? competencias[0]! : '', dadosHospital: leitura.hospitalSugerido,
+    };
+    const contexto = { hospital_id: hospitalId || sugestoes.hospitalId, competencia: competencia || sugestoes.competencia };
+    if (leitura.motivo || !tipo || !contexto.hospital_id || !contexto.competencia) {
+      return { estado: 'aguardando_conferencia', sugestoes, mensagem: leitura.motivo ??
+        (tipo ? 'Confirme o hospital e a competência para montar a prévia.' : 'O tipo do arquivo não pôde ser identificado com segurança.') };
+    }
+    const previa = await criarPreviaImportacao(userId, arquivo, { ...contexto, tipo }, { id: documentoId, leitura });
+    return { estado: 'aguardando_conferencia', sugestoes, previa };
+  } catch (error) {
+    if (error instanceof ImportacaoDuplicada) return { estado: 'duplicado', mensagem: error.message };
+    throw error;
+  }
+}
+
+export async function criarPreviaImportacao(userId: string, arquivo: Arquivo, contexto: Contexto,
+  guardado?: { id: string; leitura: LeituraDocumento },
+): Promise<PreviaImportacao> {
   validarArquivo(arquivo);
   if (!contexto.competencia.trim() || contexto.competencia.length > 120) throw new RegraMedica('Informe uma competência válida.');
   const db = getServerSupabase();
@@ -133,7 +196,7 @@ export async function criarPreviaImportacao(userId: string, arquivo: Arquivo, co
   const sha256 = createHash('sha256').update(arquivo.buf).digest('hex');
   const anterior = await localizarImportacao(userId, sha256);
 
-  const interpretada = await interpretarDocumento(arquivo);
+  const interpretada = guardado?.leitura ?? await interpretarDocumento(arquivo);
   const leitura = contextualizar(interpretada, contexto, hospitalResult.data.nome);
   const tipoCompativel = contexto.tipo === 'cirurgias'
     ? leitura.tipo === 'cirurgias'
@@ -142,8 +205,8 @@ export async function criarPreviaImportacao(userId: string, arquivo: Arquivo, co
 
   const detalhes = { contexto, leitura, texto: (contexto.observacoes ?? '').slice(0, 2_000) };
   const { id, documentoId } = anterior?.anexos_guardados?.[0]
-    ? await atualizarPrevia(userId, anterior, sha256, detalhes, arquivo)
-    : await guardarNovaPrevia(userId, anterior, sha256, detalhes, arquivo);
+    ? await atualizarPrevia(userId, anterior, sha256, detalhes, arquivo, guardado?.id)
+    : await guardarNovaPrevia(userId, anterior, sha256, detalhes, arquivo, guardado?.id);
 
   const [documentoResult, cirurgiasResult] = await Promise.all([
     db.from('medico_documentos').select(CAMPOS_DOCUMENTO)
@@ -173,12 +236,12 @@ export async function criarPreviaImportacao(userId: string, arquivo: Arquivo, co
 
 type DetalhesDaPrevia = { contexto: Contexto; leitura: LeituraDocumento; texto: string };
 
-async function atualizarPrevia(userId: string, anterior: ImportacaoPendente, sha256: string, detalhes: DetalhesDaPrevia, arquivo: Arquivo) {
+async function atualizarPrevia(userId: string, anterior: ImportacaoPendente, sha256: string, detalhes: DetalhesDaPrevia, arquivo: Arquivo, guardadoId?: string) {
   const db = getServerSupabase();
   const anexo = anterior.anexos_guardados![0]!;
   const documento = await db.from('medico_documentos').select('id').eq('user_id', userId).eq('id', anexo.id).maybeSingle();
   if (documento.error) throw new Error('Não foi possível consultar o arquivo original.');
-  if (!documento.data) return guardarNovaPrevia(userId, anterior, sha256, detalhes, arquivo);
+  if (!documento.data) return guardarNovaPrevia(userId, anterior, sha256, detalhes, arquivo, guardadoId);
   const atualizar = db.from('medico_entradas').update({ ...detalhes, processar_em: null, anexos_guardados: [{ ...anexo, tipo: detalhes.leitura.tipo }] })
     .eq('user_id', userId).eq('id', anterior.id).eq('canal', 'upload').is('tratado_em', null);
   const resultado = await (anterior.processar_em ? atualizar.eq('processar_em', anterior.processar_em) : atualizar.is('processar_em', null)).select('id').maybeSingle();
@@ -186,7 +249,7 @@ async function atualizarPrevia(userId: string, anterior: ImportacaoPendente, sha
   return { id: anterior.id, documentoId: anexo.id };
 }
 
-async function guardarNovaPrevia(userId: string, anterior: ImportacaoPendente | null, sha256: string, detalhes: DetalhesDaPrevia, arquivo: Arquivo) {
+async function guardarNovaPrevia(userId: string, anterior: ImportacaoPendente | null, sha256: string, detalhes: DetalhesDaPrevia, arquivo: Arquivo, guardadoId?: string) {
   const db = getServerSupabase();
   const lease = new Date(Date.now() + 15 * 60_000).toISOString();
   if (anterior) {
@@ -197,12 +260,15 @@ async function guardarNovaPrevia(userId: string, anterior: ImportacaoPendente | 
   }
   const entrada = await db.from('medico_entradas').insert({
     ...detalhes, user_id: userId, canal: 'upload', origem_id: `sha256:${sha256}`, remetente: 'upload autenticado',
-    assunto: arquivo.nome.slice(0, 300), autenticacao_consultada: true, anexos_listados: true, processar_em: lease,
+    assunto: arquivo.nome.slice(0, 300), autenticacao_consultada: true, anexos_listados: true,
+    processar_em: guardadoId ? null : lease,
+    ...(guardadoId ? { anexos_guardados: [{ id: guardadoId, nome: arquivo.nome, tipo: detalhes.leitura.tipo }] } : {}),
   }).select('id').single();
-  if (entrada.error?.code === '23505') throw new RegraMedica('Este arquivo já foi importado.');
+  if (entrada.error?.code === '23505') throw new ImportacaoDuplicada('O arquivo já consta no histórico. Abra a importação existente.');
   if (entrada.error?.code === '23514') throw new RegraMedica('A importação está indisponível durante a reinicialização dos dados.');
   if (entrada.error || !entrada.data) throw new Error('Não foi possível registrar a importação.');
   const id = entrada.data.id;
+  if (guardadoId) return { id, documentoId: guardadoId };
   const documentoId = randomUUID();
   try {
     await guardarOriginalRecebido(userId, id, lease, { id: documentoId, nome: arquivo.nome.slice(0, 160), tipo: detalhes.leitura.tipo }, arquivo);

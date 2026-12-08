@@ -1,12 +1,13 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { cloneElement, useId, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ArrowLeft, ArrowRight, Building2, Check, FileUp, Hospital as IconeHospital, Landmark, Paperclip, Trash2, UserRound, Users } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { BANCOS, DOCUMENTOS_DE_PARTIDA, documentosDePartida, faltaNoInicio } from '@/lib/medico/inicio';
 import { TIPO_DE_DOCUMENTO_LABEL, type EstadoMedico, type Hospital, type MedicoConfig, type TipoDeDocumento } from '@/lib/medico/types';
 import { Botao, CAMPO, chamar, Info, ROTULO } from './ui';
+import { ProcessarOriginais } from './ProcessarOriginais';
 
 // Formulário de início (sub-projeto 117): uma pergunta por tela. O médico já
 // tem a conta; aqui ele responde só o que a 2B Supply não sabe. Cada passo
@@ -23,12 +24,17 @@ const PASSOS: Passo[] = [
 ];
 
 const ACEITA = '.pdf,.xml,.xlsx,.xls,.docx,.csv,.ofx,.txt,image/*';
+const HOSPITAL_VAZIO = { nome: '', email: '', prazo: '30', meses: '2', dia: '10' };
 
 export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMedico }) {
   const [estado, setEstado] = useState(estadoInicial);
   const [config, setConfig] = useState<MedicoConfig>(estadoInicial.config);
   const [passo, setPasso] = useState(0);
   const [salvando, setSalvando] = useState(false);
+  const [hospital, setHospital] = useState(HOSPITAL_VAZIO);
+  const [erroHospital, setErroHospital] = useState('');
+  const hospitalPreenchido = Object.keys(HOSPITAL_VAZIO).some((chave) =>
+    hospital[chave as keyof typeof HOSPITAL_VAZIO] !== HOSPITAL_VAZIO[chave as keyof typeof HOSPITAL_VAZIO]);
   const faltam = useMemo(() => faltaNoInicio({ ...estado, config }), [estado, config]);
   const fim = passo === PASSOS.length;
 
@@ -40,6 +46,10 @@ export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMed
   /** Grava a config atual e anda um passo. */
   async function avancar() {
     setSalvando(true);
+    if (passo === 2 && hospitalPreenchido && !await adicionarHospital()) {
+      setSalvando(false);
+      return;
+    }
     const dados: Record<string, unknown> = { ...config };
     for (const k of ['inicio_status', 'inicio_em', 'grupo_jid', 'grupo_nome']) delete dados[k];
     const r = await chamar('PUT', '/inicio', dados);
@@ -47,6 +57,36 @@ export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMed
     if (!r.ok) return void toast.error(r.mensagem);
     setPasso((p) => p + 1);
     window.scrollTo?.({ top: 0 });
+  }
+
+  async function adicionarHospital() {
+    setErroHospital('');
+    const nome = hospital.nome.trim();
+    const email = hospital.email.trim();
+    if (nome.length < 2 || nome.length > 120) {
+      setErroHospital('Informe o nome do hospital, com 2 a 120 caracteres.');
+      return false;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 200) {
+      setErroHospital('Informe um e-mail principal válido para o hospital.');
+      return false;
+    }
+    const prazo = Number(hospital.prazo), meses = Number(hospital.meses), dia = Number(hospital.dia);
+    if (![hospital.prazo, hospital.meses, hospital.dia].every((valor) => /^\d+$/.test(valor)) ||
+        prazo < 0 || prazo > 365 || meses < 1 || meses > 6 || dia < 1 || dia > 28) {
+      setErroHospital('Informe um prazo de 0 a 365 dias e um ciclo de 1 a 6 meses, com dia de 1 a 28.');
+      return false;
+    }
+    const r = await chamar<{ hospital: Hospital }>('POST', '/hospitais', {
+      nome, email, prazo_pagamento_dias: prazo, demonstrativo_meses: meses, demonstrativo_dia: dia,
+    });
+    if (!r.ok || !r.dados?.hospital) {
+      setErroHospital(r.ok ? 'Não foi possível confirmar o cadastro do hospital. Atualize a página antes de tentar novamente.' : r.mensagem);
+      return false;
+    }
+    setEstado((atual) => ({ ...atual, hospitais: [...atual.hospitais, r.dados.hospital] }));
+    setHospital(HOSPITAL_VAZIO);
+    return true;
   }
 
   async function fechar(acao: 'concluir' | 'pular') {
@@ -123,7 +163,13 @@ export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMed
 
       {passo === 2 && (
         <Tela intro="Um por um, os hospitais onde você opera. O ciclo de cada um é o que o sistema usa para saber quando uma cirurgia ficou de fora.">
-          <Hospitais hospitais={estado.hospitais.filter((h) => !h.exemplo)} recarregar={recarregar} />
+          <Hospitais hospitais={estado.hospitais.filter((h) => !h.exemplo)} recarregar={recarregar}
+            novo={hospital} setNovo={(novo) => { setHospital(novo); setErroHospital(''); }} erro={erroHospital}
+            salvando={salvando} adicionar={async () => {
+              setSalvando(true);
+              await adicionarHospital();
+              setSalvando(false);
+            }} />
         </Tela>
       )}
 
@@ -148,8 +194,10 @@ export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMed
       )}
 
       {passo === 4 && (
-        <Tela intro="Com estes arquivos a equipe lança o primeiro mês no mesmo dia. Só o demonstrativo é obrigatório; o resto pode vir depois, pela aba Documentos.">
+        <Tela intro="Anexe a planilha de cirurgias e o demonstrativo do hospital. Confira a prévia das cirurgias antes de importar o demonstrativo. Você pode retomar pela aba Documentos.">
           <Documentos documentos={estado.documentos} recarregar={recarregar} />
+          <ProcessarOriginais documentos={estado.documentos} hospitais={estado.hospitais}
+            importacoes={estado.importacoes ?? []} recarregar={recarregar} automatico />
         </Tela>
       )}
 
@@ -185,17 +233,7 @@ export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMed
               <p className="mt-3 text-sm text-muted-foreground">Pode voltar e completar, ou entrar no app agora e terminar depois pelos primeiros passos.</p>
             </>
           ) : (
-            <>
-              <p className="mt-2 text-sm text-muted-foreground">O que acontece agora, do nosso lado:</p>
-              <ol className="mt-2 space-y-1.5 text-sm">
-                {['A equipe lê o demonstrativo e lança o primeiro mês na sua conta.', 'Suas pendências atuais entram como cobrança, no modelo do hospital.', `Começa a ligação com o ${config.banco_nome || 'banco'} para o sistema ver cada crédito.`, 'Você recebe no WhatsApp o primeiro resumo na manhã seguinte.'].map((t, i) => (
-                  <li key={t} className="flex gap-3">
-                    <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-medico/10 text-[11px] font-bold text-medico">{i + 1}</span>
-                    <span>{t}</span>
-                  </li>
-                ))}
-              </ol>
-            </>
+            <p className="mt-2 text-sm text-muted-foreground">Os arquivos guardados e as conferências pendentes ficam disponíveis na aba Documentos.</p>
           )}
           <div className="mt-6 flex flex-wrap gap-2">
             <Botao tipo="secundario" onClick={() => setPasso(0)}>
@@ -216,7 +254,7 @@ export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMed
 
       {!fim && (
         <div className="mt-6 flex items-center justify-between gap-2">
-          <button type="button" onClick={() => (passo === 0 ? void fechar('pular') : setPasso(passo - 1))} className="text-sm font-medium text-muted-foreground hover:text-foreground">
+          <button type="button" disabled={salvando} onClick={() => (passo === 0 ? void fechar('pular') : setPasso(passo - 1))} className="text-sm font-medium text-muted-foreground hover:text-foreground">
             {passo === 0 ? 'Responder depois' : 'Voltar'}
           </button>
           <Botao ocupado={salvando} onClick={avancar}>
@@ -237,35 +275,30 @@ function Tela({ intro, children }: { intro: string; children: React.ReactNode })
   );
 }
 
-function L({ rotulo, ajuda, children }: { rotulo: string; ajuda?: string; children: React.ReactNode }) {
+function L({ rotulo, ajuda, children }: { rotulo: string; ajuda?: string; children: ReactElement<{ id?: string }> }) {
+  const id = useId();
   return (
-    <label className="block">
+    <div>
       <span className={`${ROTULO} flex items-center gap-1`}>
-        {rotulo}
+        <label htmlFor={id}>{rotulo}</label>
         {ajuda && <Info>{ajuda}</Info>}
       </span>
-      {children}
-    </label>
+      {cloneElement(children, { id })}
+    </div>
   );
 }
 
 // --- Hospitais -------------------------------------------------------------
 
-function Hospitais({ hospitais, recarregar }: { hospitais: Hospital[]; recarregar: () => Promise<void> }) {
-  const vazio = { nome: '', email: '', prazo: '30', meses: '2', dia: '10' };
-  const [novo, setNovo] = useState(vazio);
-  const [salvando, setSalvando] = useState(false);
-  const entre = (v: string, min: number, max: number, padrao: number) => Math.min(max, Math.max(min, Number(v) || padrao));
-
-  async function adicionar() {
-    setSalvando(true);
-    const r = await chamar('POST', '/hospitais', { nome: novo.nome.trim(), email: novo.email.trim(), prazo_pagamento_dias: entre(novo.prazo, 0, 365, 30), demonstrativo_meses: entre(novo.meses, 1, 6, 2), demonstrativo_dia: entre(novo.dia, 1, 28, 10) });
-    setSalvando(false);
-    if (!r.ok) return void toast.error(r.mensagem);
-    setNovo(vazio);
-    await recarregar();
-  }
-
+function Hospitais({ hospitais, recarregar, novo, setNovo, salvando, erro, adicionar }: {
+  hospitais: Hospital[];
+  recarregar: () => Promise<void>;
+  novo: typeof HOSPITAL_VAZIO;
+  setNovo: (novo: typeof HOSPITAL_VAZIO) => void;
+  salvando: boolean;
+  erro: string;
+  adicionar: () => Promise<void>;
+}) {
   async function remover(h: Hospital) {
     if (!window.confirm(`Tirar ${h.nome}?`)) return;
     const r = await chamar('DELETE', `/hospitais/${h.id}`);
@@ -285,19 +318,19 @@ function Hospitais({ hospitais, recarregar }: { hospitais: Hospital[]; recarrega
                   {h.email || 'sem e-mail'} · paga em {h.prazo_pagamento_dias} dias · demonstrativo até dia {h.demonstrativo_dia ?? 10} do {h.demonstrativo_meses ?? 2}º mês
                 </span>
               </span>
-              <button type="button" onClick={() => void remover(h)} aria-label={`Tirar ${h.nome}`} className="rounded-full p-2 text-neutral-400 hover:bg-neutral-100 hover:text-red-600">
+              <button type="button" disabled={salvando} onClick={() => void remover(h)} aria-label={`Tirar ${h.nome}`} className="rounded-full p-2 text-neutral-400 hover:bg-neutral-100 hover:text-red-600">
                 <Trash2 className="h-4 w-4" aria-hidden />
               </button>
             </li>
           ))}
         </ul>
       )}
-      <div className="space-y-3 rounded-2xl bg-neutral-50 p-4">
+      <fieldset disabled={salvando} className="space-y-3 rounded-2xl bg-neutral-50 p-4">
         <p className="text-sm font-medium">{hospitais.length === 0 ? 'Primeiro hospital' : 'Mais um hospital'}</p>
         <L rotulo="Nome do hospital">
           <input value={novo.nome} onChange={(e) => setNovo({ ...novo, nome: e.target.value })} className={CAMPO} />
         </L>
-        <L rotulo="E-mail do setor de honorários" ajuda="Para onde vão a nota e a planilha de pendências. Está no rodapé do demonstrativo ou com a secretária do setor.">
+        <L rotulo="E-mail principal" ajuda="Usado quando o hospital não tem um destinatário específico cadastrado.">
           <input type="email" value={novo.email} onChange={(e) => setNovo({ ...novo, email: e.target.value })} className={CAMPO} />
         </L>
         <div className="grid grid-cols-3 gap-2">
@@ -314,7 +347,9 @@ function Hospitais({ hospitais, recarregar }: { hospitais: Hospital[]; recarrega
         <Botao tipo="secundario" ocupado={salvando} desabilitado={novo.nome.trim().length < 2} onClick={adicionar}>
           Adicionar hospital
         </Botao>
-      </div>
+        <p className="text-xs text-muted-foreground">Continuar também salva os dados preenchidos neste formulário.</p>
+        {erro && <p role="alert" className="text-sm text-red-700">{erro}</p>}
+      </fieldset>
     </div>
   );
 }

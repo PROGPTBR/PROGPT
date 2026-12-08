@@ -10,10 +10,10 @@ import {
   criarPacoteDeDados,
 } from '@/lib/medico/dados';
 import { BACKUPS_BUCKET, LIMITE_PARTE } from '@/lib/medico/backup-segmentado';
-import { retomarOriginalRecebido, limparOriginaisInterrompidos, linkDoDocumento } from '@/lib/medico/documentos';
+import { retomarOriginalRecebido, limparOriginaisInterrompidos, linkDoDocumento, guardarDocumento } from '@/lib/medico/documentos';
 import { processarDocumentoSobDemanda, processarDocumentosRecebidos } from '@/lib/medico/processar-documentos';
 import { executarAutomacao, executarAutomacoesAgendadas } from '@/lib/medico/automacao';
-import { confirmarImportacao, criarPreviaImportacao } from '@/lib/medico/importacoes';
+import { confirmarImportacao, criarPreviaImportacao, prepararOriginalGuardado } from '@/lib/medico/importacoes';
 import { linhasDaConciliacao } from '@/lib/medico/conciliacao-visao';
 import { carregarEstado } from '@/lib/medico/service';
 import { enviarPelaFila } from '@/lib/medico/outbox';
@@ -399,6 +399,71 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
     }));
     return { id, lease };
   }
+
+  it('reutiliza os originais guardados no primeiro acesso e protege a importação entre canais', async () => {
+    const medico = await novoMedico();
+    const outro = await novoMedico();
+    const hospital = randomUUID();
+    const remetente = 'teste@hospital.example.test';
+    const arquivo = async (nome: string) => ({
+      nome, mime: nome.endsWith('.pdf') ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buf: await readFile(`tests/fixtures/medico/${nome}`),
+    });
+    const xlsx = await arquivo('01_planilha_cirurgias_teste.xlsx');
+    const pdf = await arquivo('02_demonstrativo_novembro_teste.pdf');
+    semErro(await db.from('medico_hospitais').insert({ id: hospital, user_id: medico, nome: 'Hospital Itaipu', email: remetente }));
+    expect((await db.from('medico_hospitais').insert({ user_id: medico, nome: 'HOSPITAL ITAIPU' })).error?.message)
+      .toBe('hospital_medico_duplicado');
+    const original = await guardarDocumento(medico, xlsx, 'cirurgias', null);
+    const demonstrativo = await guardarDocumento(medico, pdf, 'demonstrativo', null);
+    await expect(prepararOriginalGuardado(outro, original.id)).rejects.toThrow('original não está disponível');
+    expect(await linkDoDocumento(outro, demonstrativo.id)).toBeNull();
+    const antes = await prepararOriginalGuardado(medico, demonstrativo.id);
+    if (antes.estado !== 'aguardando_conferencia' || !antes.previa) throw new Error('Prévia esperada');
+    expect(antes.previa.linhas.every((l) => l.situacao === 'necessita_conferencia')).toBe(true);
+    await expect(confirmarImportacao(medico, antes.previa.id)).rejects.toThrow('correspondências ambíguas');
+
+    const previa = await prepararOriginalGuardado(medico, original.id);
+    if (previa.estado !== 'aguardando_conferencia' || !previa.previa) throw new Error('Prévia esperada');
+    expect(previa.previa).toMatchObject({ documento: { id: original.id }, hospital_id: hospital, competencia: '2026-11', quantidade: 5, valor_total: 10_000 });
+    await confirmarImportacao(medico, previa.previa.id);
+    await expect(criarPreviaImportacao(medico, xlsx, { tipo: 'cirurgias', hospital_id: hospital, competencia: '11/2026' })).rejects.toThrow('mesmo arquivo');
+    await expect(prepararOriginalGuardado(medico, original.id)).resolves.toMatchObject({ estado: 'duplicado' });
+    const reprocessado = await prepararOriginalGuardado(medico, demonstrativo.id);
+    if (reprocessado.estado !== 'aguardando_conferencia' || !reprocessado.previa) throw new Error('Prévia esperada');
+    expect(reprocessado.previa).toMatchObject({ id: antes.previa.id, documento: { id: demonstrativo.id }, valor_total: 7000 });
+    await confirmarImportacao(medico, reprocessado.previa.id);
+    const base = await carregarEstado(medico);
+    expect(base.cirurgias).toHaveLength(5);
+    expect(base.cirurgias.reduce((total, cirurgia) => total + Number(cirurgia.valor), 0)).toBe(10_000);
+    expect(base.cirurgias.filter((cirurgia) => cirurgia.demonstrativo_id)).toHaveLength(3);
+    expect(base.demonstrativos.map((d) => d.valor_total)).toEqual([7000]);
+    expect(base.documentos.map((d) => d.id).sort()).toEqual([original.id, demonstrativo.id].sort());
+    expect(base.documentos.every((d) => d.origem === 'avulso' && !('caminho' in d))).toBe(true);
+    const { id: email } = await entradaDoTeste(medico, remetente);
+    const anexo = { id: 'anexo', filename: pdf.nome, content_type: pdf.mime };
+    semErro(await db.from('medico_entradas').update({ anexos_resend: [anexo], anexos_listados: true,
+      processar_em: null }).eq('id', email));
+    const fetchLocal = globalThis.fetch;
+    vi.stubEnv('RESEND_API_KEY', 'ficticio');
+    try {
+      vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        if (url.origin === 'http://127.0.0.1:54321') return fetchLocal(input, init);
+        if (url.hostname === 'api.resend.com') return Promise.resolve(Response.json({ ...anexo, download_url: 'https://anexos.example.test/original' }));
+        if (url.hostname === 'anexos.example.test') return Promise.resolve(new Response(Uint8Array.from(pdf.buf)));
+        throw new Error('Destino não autorizado no teste.');
+      });
+      expect(await processarDocumentoSobDemanda(medico, email)).toBe(true);
+      expect(ok(await db.from('medico_entradas').select('leitura').eq('id', email).single()).leitura.motivo).toMatch(/Arquivo duplicado/);
+      expect((await carregarEstado(medico)).demonstrativos).toHaveLength(1);
+      expect(ok(await db.from('medico_outbox').select('id').eq('user_id', medico))).toHaveLength(0);
+      expect(estado.emails).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  }, 30_000);
 
   it('importa e concilia os três originais por upload, protege os arquivos e inclui os registros no backup', async () => {
     const medico = await novoMedico();

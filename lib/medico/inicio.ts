@@ -5,8 +5,8 @@ import type { Documento, EstadoMedico, TipoDeDocumento } from './types';
 // O médico já tem a conta (a 2B Supply criou). O que falta para a automação
 // funcionar de cara é o que SÓ ELE sabe: empresa que emite a nota, contador,
 // hospitais e o ciclo de cada um, banco e quem opera no dia a dia. O resto a
-// equipe preenche pelo painel. Com as respostas e os documentos de partida a
-// equipe lança o primeiro mês e inicia a ligação com o banco.
+// equipe preenche pelo painel. Os documentos de partida entram na conferência
+// antes de gerar registros na Área Médica.
 
 export const BANCOS = ['BTG Pactual', 'Itaú', 'Bradesco', 'Santander', 'Banco do Brasil', 'Caixa', 'Nubank', 'Inter', 'Sicredi', 'Sicoob', 'Outro'] as const;
 
@@ -18,11 +18,11 @@ export const QUEM_PREENCHE: Record<'medico' | 'equipe', readonly string[]> = {
 
 /** Documentos de partida que o formulário pede, com o motivo em uma frase. */
 export const DOCUMENTOS_DE_PARTIDA: { tipo: TipoDeDocumento; titulo: string; porque: string; obrigatorio: boolean }[] = [
-  { tipo: 'demonstrativo', titulo: 'Um demonstrativo real de cada hospital', porque: 'É com ele que o sistema aprende o formato e lança o primeiro mês.', obrigatorio: true },
-  { tipo: 'pendencias', titulo: 'Sua planilha de pendências atual', porque: 'As cirurgias que o hospital ainda não pagou entram já como pendência.', obrigatorio: false },
+  { tipo: 'demonstrativo', titulo: 'Um demonstrativo de cada hospital', porque: 'Confira os procedimentos e os honorários autorizados para conciliar.', obrigatorio: true },
+  { tipo: 'pendencias', titulo: 'Sua planilha de pendências atual', porque: 'Guarde a planilha para consultar durante a conferência.', obrigatorio: false },
   { tipo: 'modelo_pendencias', titulo: 'O modelo de planilha que o hospital exige', porque: 'A cobrança sai exatamente no formato que o hospital aceita.', obrigatorio: false },
-  { tipo: 'cirurgias', titulo: 'As cirurgias do mês', porque: 'Planilha da secretária ou texto colado do grupo. Vira a lista do mês.', obrigatorio: false },
-  { tipo: 'extrato', titulo: 'Extrato do mês (OFX ou CSV)', porque: 'Primeira conciliação: o sistema casa cada crédito com a nota.', obrigatorio: false },
+  { tipo: 'cirurgias', titulo: 'As cirurgias do mês', porque: 'Confira a planilha para registrar os procedimentos e valores previstos.', obrigatorio: false },
+  { tipo: 'extrato', titulo: 'Extrato do mês (OFX ou CSV)', porque: 'Use a aba Banco para conferir e conciliar os créditos do extrato.', obrigatorio: false },
 ];
 
 export type Pendente = { id: string; titulo: string };

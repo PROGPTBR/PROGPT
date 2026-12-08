@@ -10,6 +10,21 @@ import { DemonstrativoSchema } from '@/lib/medico/types';
 import { linhaDemonstrativoComEvidencia } from '@/lib/medico/extrair';
 
 describe('leitura de documentos médicos', () => {
+  it('sugere somente dados explícitos do hospital e pede conferência quando o total diverge', () => {
+    const leitura = lerDocumentoTabular([
+      '# Cirurgias realizadas',
+      '| Hospital | Hospital Itaipu |',
+      '| CNPJ do hospital | 11.222.333/0001-81 |',
+      '| Razão social do hospital | Hospital Itaipu S.A. |',
+      '| E-mail do hospital | financeiro@example.invalid |',
+      '| Identificador | Paciente | Data | Procedimento | Valor previsto |',
+      '| Guia-1 | Pessoa Fictícia | 03/11/2026 | Procedimento A | 100 |',
+      '| Total previsto | | | | 200 |',
+    ].join('\n'));
+    expect(leitura?.hospitalSugerido).toEqual({ cnpj: '11222333000181', razaoSocial: 'Hospital Itaipu S.A.' });
+    expect(leitura?.motivo).toContain('total declarado na planilha diverge');
+  });
+
   it('extrai exatamente os cinco procedimentos do original reproduzido em produção', async () => {
     const bytes = await readFile('tests/fixtures/medico/01_planilha_cirurgias_teste.xlsx');
     expect(bytes.length).toBe(4367);

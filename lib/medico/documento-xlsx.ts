@@ -1,7 +1,7 @@
 import ExcelJS from 'exceljs';
 import { inflateRawSync } from 'node:zlib';
 import { readXlsxXml } from '@/lib/chat-attachments/xlsx-xml';
-import { CAMPOS_TABELA_DOCUMENTO as CAMPOS, classificarDocumento, dataDocumento, normalizarDocumento, pacienteValido, procedimentoValido, valorDocumento, type LeituraDocumento, type LinhaDocumento, type TipoEntrada } from './documento-leitura';
+import { CAMPOS_TABELA_DOCUMENTO as CAMPOS, classificarDocumento, dadosHospitalNoDocumento, dataDocumento, normalizarDocumento, pacienteValido, procedimentoValido, valorDocumento, type LeituraDocumento, type LinhaDocumento, type TipoEntrada } from './documento-leitura';
 
 type Celula = string | number | Date | null;
 type Aba = { nome: string; linhas: Celula[][] };
@@ -36,13 +36,17 @@ function dataCelula(valor: Celula | undefined, date1904: boolean) {
 export function lerAbas(abas: Aba[], date1904 = false): LeituraDocumento {
   const tipos = new Set<TipoEntrada>();
   const linhas: LinhaDocumento[] = [];
+  const cabecalhos: string[] = [];
   let incompleta = false;
+  let totalDivergente = false;
   for (const aba of abas) {
     const titulos: string[] = [aba.nome];
     let mapa: Partial<Record<Campo, number>> | undefined;
     let hospital = '';
     let competencia = '';
     let tipo: TipoEntrada = 'desconhecido';
+    const inicio = linhas.length;
+    const totais: { campo: 'previsto' | 'autorizado'; valor: number }[] = [];
     for (const row of aba.linhas) {
       const colunas = cabecalho(row);
       if (colunas.paciente !== undefined && (colunas.procedimento !== undefined || colunas.registro !== undefined)) {
@@ -55,6 +59,11 @@ export function lerAbas(abas: Aba[], date1904 = false): LeituraDocumento {
       }
       if (!mapa) {
         const etiqueta = chave(row[0]);
+        if (etiqueta === 'cnpj do hospital' || etiqueta === 'razao social do hospital') {
+          cabecalhos.push(row.length === 1 ? str(row[0]) : `${str(row[0]).replace(/:$/, '')}: ${str(row[1])}`);
+        } else if (etiqueta.startsWith('cnpj do hospital ') || etiqueta.startsWith('razao social do hospital ')) {
+          cabecalhos.push(str(row[0]));
+        }
         if (CAMPOS.hospital.test(etiqueta)) hospital = str(row[1]);
         if (CAMPOS.competencia.test(etiqueta)) competencia = str(row[1]);
         titulos.push(row.map(str).join(' '));
@@ -65,7 +74,15 @@ export function lerAbas(abas: Aba[], date1904 = false): LeituraDocumento {
       const registro = str(get('registro'));
       const procedimento = str(get('procedimento'));
       const semPacienteOuData = !pacienteValido(paciente) && !str(get('data'));
-      if (semPacienteOuData && row.some((v) => TOTALIZADOR.test(chave(v)))) continue;
+      if (semPacienteOuData && row.some((v) => TOTALIZADOR.test(chave(v)))) {
+        const rotulo = row.map(chave).find((v) => v === 'total previsto' || v === 'total autorizado');
+        if (rotulo) {
+          const campo = rotulo === 'total previsto' ? 'previsto' : 'autorizado';
+          const valor = valorDocumento(str(get(campo) ?? get('generico')));
+          if (valor !== null) totais.push({ campo, valor });
+        }
+        continue;
+      }
       if (semPacienteOuData && !procedimento && RODAPE.test(chave(row.find((v) => str(v))))) continue;
       if (!paciente && !registro && !procedimento && !str(get('data'))) continue;
       if (/\b(cancelad[oa]|agendad[oa]|planejad[oa]|nao realizad[oa])\b/.test(chave(get('situacao')))) continue;
@@ -89,14 +106,25 @@ export function lerAbas(abas: Aba[], date1904 = false): LeituraDocumento {
       const capa = classificarDocumento(titulos.join(' '));
       if (capa !== 'desconhecido') tipos.add(capa);
     }
+    const linhasDaAba = linhas.slice(inicio);
+    for (const { campo, valor } of totais) {
+      if (linhasDaAba.some((l) => l[campo] === null) ||
+          linhasDaAba.reduce((soma, l) => soma + Math.round(Number(l[campo]) * 100), 0) !== Math.round(valor * 100)) {
+        totalDivergente = true;
+      }
+    }
   }
   const tipo = tipos.size === 1 ? [...tipos][0]! : 'desconhecido';
+  const nomes = new Set(linhas.map((l) => normalizarDocumento(l.hospital)).filter(Boolean));
+  const hospitalSugerido = nomes.size === 1 ? dadosHospitalNoDocumento(cabecalhos) : undefined;
   return {
     tipo,
     linhas,
+    ...(hospitalSugerido ? { hospitalSugerido } : {}),
     motivo: tipos.size > 1 ? 'O arquivo reúne tipos diferentes de documentos.'
       : linhas.length === 0 ? 'Nenhuma linha de procedimento foi localizada.'
       : incompleta ? 'Há linhas sem dados suficientes. Confira paciente, data e procedimento no original.'
+      : totalDivergente ? 'O total declarado na planilha diverge da soma dos procedimentos. Confira o original.'
       : tipo === 'desconhecido' ? 'O documento não indica com segurança sua finalidade.' : null,
   };
 }

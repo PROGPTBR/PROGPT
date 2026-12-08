@@ -88,7 +88,23 @@ async function lerEntrada(entrada: EntradaDaFila, lease: string) {
       const imagemEmbutida = anexo.content_disposition?.toLowerCase().startsWith('inline') && arquivo.mime.startsWith('image/');
       const leitura = await interpretarDocumento(arquivo);
       guardados.push({ id, nome, tipo: leitura.tipo });
-      if (!imagemEmbutida) leituras.push(leitura);
+      if (!imagemEmbutida) {
+        if (['cirurgias', 'autorizacao', 'complementar'].includes(leitura.tipo)) {
+          const hash = createHash('sha256').update(arquivo.buf).digest('hex');
+          const db = getServerSupabase();
+          const origem = `sha256:${hash}`;
+          const [upload, descarte] = await Promise.all([
+            db.from('medico_entradas').select('id').eq('user_id', entrada.user_id)
+              .eq('canal', 'upload').eq('origem_id', origem).not('tratado_em', 'is', null).maybeSingle(),
+            db.from('medico_entrada_descartes').select('origem_id').eq('user_id', entrada.user_id)
+              .eq('canal', 'upload').eq('origem_id', origem).maybeSingle(),
+          ]);
+          if (upload.error || descarte.error) throw new Error('Não foi possível conferir o histórico de importação.');
+          if (descarte.data) leitura.motivo = 'Este conteúdo já foi descartado na reinicialização e não foi reimportado.';
+          else if (upload.data) leitura.motivo = 'Arquivo duplicado. O conteúdo já foi importado. O original deste e-mail foi preservado.';
+        }
+        leituras.push(leitura);
+      }
     } catch (error) {
       if (error instanceof AnexoGrande) leituras.push(revisar('Um anexo excede o limite de 20 MB. Encaminhe-o em um arquivo menor.'));
       else if (error instanceof OriginalDescartadoNoReset) leituras.push(revisar('Um anexo já foi descartado na reinicialização e não foi reimportado.'));

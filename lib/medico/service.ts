@@ -73,7 +73,7 @@ export async function carregarEstado(userId: string): Promise<Omit<EstadoMedico,
     // Nunca seleciona o refresh token: ele só é lido em lib/medico/btg.ts.
     db.from('medico_banco').select('cnpj, conectado_em, erro').eq('user_id', userId).maybeSingle(),
     db.from('medico_movimentos').select('id, data, sentido, valor, forma, descricao, contraparte, demonstrativo_id').eq('user_id', userId).order('data', { ascending: false }).limit(300),
-    db.from('medico_documentos').select('id, demonstrativo_id, tipo, nome, mime, tamanho, created_at').eq('user_id', userId).order('created_at', { ascending: false }).limit(500),
+    db.from('medico_documentos').select('id, demonstrativo_id, tipo, nome, mime, tamanho, created_at, caminho').eq('user_id', userId).order('created_at', { ascending: false }).limit(500),
     db.from('medico_indicacoes').select('id, nome, contato, especialidade, situacao, created_at').eq('user_id', userId).order('created_at', { ascending: false }).limit(300),
   ]);
   for (const r of [config, hospitais, cirurgias, demonstrativos, entradas, importacoes, conta, movimentos, documentos, indicacoes]) {
@@ -87,7 +87,10 @@ export async function carregarEstado(userId: string): Promise<Omit<EstadoMedico,
     entradas: (entradas.data ?? []) as Entrada[],
     importacoes: (importacoes.data ?? []) as Entrada[],
     conta: (conta.data as ContaBanco | null) ?? null,
-    documentos: (documentos.data ?? []) as Documento[],
+    documentos: (documentos.data ?? []).map(({ caminho, ...documento }) => ({
+      ...documento as Documento,
+      origem: caminho.startsWith(`${userId}/inbound/`) ? 'inbound' : 'avulso',
+    })),
     indicacoes: (indicacoes.data ?? []) as Indicacao[],
     movimentos: (movimentos.data ?? []).map((m) => ({ ...(m as MovimentoBanco), valor: Number(m.valor) })),
   };

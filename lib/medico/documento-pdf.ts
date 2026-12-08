@@ -1,5 +1,5 @@
 import {
-  CAMPOS_TABELA_DOCUMENTO, classificarDocumento, dataDocumento, normalizarDocumento,
+  CAMPOS_TABELA_DOCUMENTO, classificarDocumento, dataDocumento, dadosHospitalNoDocumento, normalizarDocumento,
   pacienteValido, procedimentoValido, valorDocumento, valorFiscalOuPago,
   type LeituraDocumento, type LinhaDocumento, type TipoEntrada,
 } from './documento-leitura';
@@ -209,7 +209,8 @@ function interpretarPaginas(paginas: Trecho[][][]): LeituraDocumento {
       || (tipo !== 'cirurgias' && completas.some((l) => !l.competencia))) {
       throw new Error('O PDF precisa indicar um único hospital e, para autorizações, uma única competência.');
     }
-    return { tipo, linhas: completas, motivo: null,
+    const hospitalSugerido = dadosHospitalNoDocumento(titulos);
+    return { tipo, linhas: completas, motivo: null, ...(hospitalSugerido ? { hospitalSugerido } : {}),
       ...(total === undefined ? {} : { valorDocumento: total / 100 }) };
   } catch (erro) {
     return revisar(erro instanceof Error ? erro.message : TABELA, tipo);

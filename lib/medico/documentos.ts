@@ -97,13 +97,16 @@ export async function limparOriginaisInterrompidos() {
   }
 }
 
-export async function lerOriginalRecebido(userId: string, id: string) {
+export async function lerOriginalRecebido(userId: string, id: string, origem: 'inbound' | 'avulso' = 'inbound') {
   const db = getServerSupabase();
-  const { data, error } = await db.from('medico_documentos').select('caminho, nome, mime')
+  const { data, error } = await db.from('medico_documentos').select('caminho, nome, mime, tipo, demonstrativo_id')
     .eq('id', id).eq('user_id', userId).maybeSingle();
   if (error) throw new Error('Não foi possível consultar o anexo original.');
   if (!data) return null;
-  if (!String(data.caminho).startsWith(`${userId}/inbound/`)) return null;
+  const caminho = String(data.caminho);
+  if (!caminho.startsWith(`${userId}/`)) return null;
+  if (origem === 'inbound' ? !caminho.startsWith(`${userId}/inbound/`)
+    : caminho.slice(userId.length + 1).includes('/') || data.demonstrativo_id || !['cirurgias', 'demonstrativo'].includes(data.tipo)) return null;
   const arquivo = await db.storage.from(BUCKET).download(data.caminho);
   if (arquivo.error || !arquivo.data) throw new Error('Não foi possível ler o anexo original guardado.');
   return { nome: data.nome as string, mime: data.mime as string, buf: Buffer.from(await arquivo.data.arrayBuffer()) };

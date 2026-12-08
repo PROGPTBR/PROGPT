@@ -127,6 +127,7 @@ export const TIPO_DE_DOCUMENTO_LABEL: Record<TipoDeDocumento, string> = {
   outro: 'Outro documento',
 };
 export type Documento = {
+  origem?: 'avulso' | 'inbound';
   id: string;
   demonstrativo_id: string | null;
   tipo: TipoDeDocumento;

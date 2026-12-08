@@ -294,6 +294,40 @@ sudo systemctl reload nginx
 
 Instale o certificado HTTPS do domínio antes do `nginx -t`. A CA do Mailpit serve apenas para o SMTP interno. Para abrir a captura localmente, use `ssh -N -L 8025:127.0.0.1:8025 usuario@vps`. Acesse `http://127.0.0.1:8025`.
 
+### Primeiro acesso com originais já guardados
+
+Esta atualização é de aplicação. Use o Supabase de homologação já inicializado e o Compose existente com Mailpit. Mantenha faturamento e cobrança automáticos desligados durante a conferência. O serviço de leitura prepara prévias na etapa Documentos. A gravação da importação precisa da confirmação do médico.
+
+No checkout de homologação da VPS, após disponibilizar o commit aprovado:
+
+```bash
+git status --short --branch
+git switch homologacao-area-medica
+git pull --ff-only origin homologacao-area-medica
+test "$(git rev-parse HEAD)" = "$SHA_APROVADO"
+dc() { docker compose -p 2bsupply-medico-hml --env-file .env.hml -f compose.hml.yaml "$@"; }
+anterior="$(dc ps -q web)"
+docker image tag "$(docker inspect --format '{{.Image}}' "$anterior")" 2bsupply-medico-hml:rollback-onboarding
+export HML_IMAGE_TAG="$(git rev-parse --short=12 HEAD)"
+dc config --quiet
+dc build web
+dc up -d --no-deps --no-build --wait web
+dc logs --tail=100 web
+```
+
+Use uma conta fictícia exclusiva para o teste. Preencha o Hospital Itaipu com um e-mail de `example.invalid` e confirme o salvamento por **Continuar**. Volte ao passo Hospitais e confirme que há um único cadastro. Anexe `01_planilha_cirurgias_teste.xlsx` e `02_demonstrativo_novembro_teste.pdf` de `tests/fixtures/medico`. Confirme primeiro a prévia das cinco cirurgias com R$ 10.000,00 previstos. Confirme a prévia do PDF com R$ 7.000,00 autorizados e três procedimentos conciliados. Na competência de novembro de 2026, confira os dois procedimentos restantes no controle de pendências.
+
+Confira que os originais continuam disponíveis, que a mesma planilha no importador manual é reconhecida como duplicada e que o mesmo PDF em evento de entrada fictício não cria um segundo demonstrativo. Em uma conta fictícia separada, anexe primeiro o PDF, confirme que ele pede conferência sem cirurgias correspondentes, importe a planilha e use **Reprocessar original**. Use uma segunda sessão para verificar que o documento e a importação estão inacessíveis fora da conta proprietária. Mantenha o SMTP direcionado ao Mailpit e confira que a confirmação das importações não acrescentou mensagens à caixa. Para simular a entrada, use o webhook do sandbox de homologação ou o teste local com evento e anexo simulados.
+
+Para voltar em homologação:
+
+```bash
+HML_IMAGE_TAG=rollback-onboarding dc up -d --no-deps --no-build --pull never --force-recreate --wait web
+dc ps
+```
+
+Em produção, depois da aprovação, preserve a imagem atual, o Compose, as variáveis e os webhooks. Promova somente o commit aprovado pelo fluxo vigente de `deploy-hostinger`. Fixe o contexto de build no SHA aprovado, prepare a imagem e recrie somente o serviço da aplicação. Não há migration nem mudança de flag exigida por esta atualização. Para rollback, recrie o serviço com o identificador da imagem imediatamente anterior a esta atualização e o Compose original, sem build e sem pull. As importações confirmadas usam o schema já publicado e devem continuar gravadas. Verifique o histórico e os originais após a troca. Não use para esse rollback uma imagem de antes das seis migrations da automação médica.
+
 ### Testes de aceitação
 
 1. Com as flags desligadas, abra `/area-medica` autenticado e confira o Banco. Sem sessão, `GET /api/medico/banco` deve recusar acesso. Com sessão, `GET /api/medico/btg/conectar` deve retornar `503 sem_btg`. `POST /api/medico/avisos` com `x-area-medica-token: invalido` e `POST /api/assistants/comprador/inbound` sem assinatura devem retornar `401` quando configurados.

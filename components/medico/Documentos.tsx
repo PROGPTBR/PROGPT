@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 
 import { TIPO_DE_DOCUMENTO_LABEL, TIPOS_DE_DOCUMENTO, type Documento, type TipoDeDocumento } from '@/lib/medico/types';
 import { Botao, CAMPO, CARTAO, dataBr, type PropsDaAba, Info } from './ui';
+import { ProcessarOriginais } from './ProcessarOriginais';
 
 // Documentos do médico (sub-projeto 108): nota fiscal, demonstrativo,
 // comprovante e o que mais ele quiser guardar. Dá para escolher o arquivo,
@@ -158,6 +159,8 @@ export function Documentos({ estado, recarregar }: PropsDaAba) {
         </div>
         <ListaDeDocumentos documentos={lista} recarregar={recarregar} vazio="Nenhum documento guardado ainda." />
       </section>
+      <ProcessarOriginais documentos={estado.documentos} hospitais={estado.hospitais}
+        importacoes={estado.importacoes ?? []} recarregar={recarregar} />
     </div>
   );
 }

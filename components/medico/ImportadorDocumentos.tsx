@@ -131,7 +131,7 @@ export function ImportadorDocumentos({ tipo, estado, hoje, recarregar, abrirInic
   );
 }
 
-function Previa({ previa }: { previa: PreviaImportacao }) {
+export function Previa({ previa }: { previa: PreviaImportacao }) {
   return <section className="rounded-2xl border border-border p-3">
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
       <div><strong>{previa.documento.nome}</strong><p className="text-xs text-muted-foreground">{previa.hospital} · {previa.competencia} · {previa.quantidade} procedimentos · {previa.valor_total === null ? 'total não informado por completo' : brl(previa.valor_total)}</p></div>

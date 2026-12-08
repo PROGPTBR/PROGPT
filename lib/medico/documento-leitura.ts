@@ -1,3 +1,5 @@
+import { isValidCnpj } from '@/lib/validators/cnpj';
+
 export const TIPOS_ENTRADA = {
   cirurgias: 'Planilha de cirurgias realizadas',
   autorizacao: 'Demonstrativo de honorários autorizados',
@@ -89,7 +91,27 @@ export type LeituraDocumento = {
   motivo: string | null;
   valorDocumento?: number;
   demonstrativoSugerido?: string;
+  hospitalSugerido?: { cnpj?: string; razaoSocial?: string };
 };
+
+export function dadosHospitalNoDocumento(cabecalhos: string[]): LeituraDocumento['hospitalSugerido'] {
+  const cnpjs = new Set<string>();
+  const razoes = new Set<string>();
+  for (const cabecalho of cabecalhos) {
+    const match = /^([^:]+):\s*(.+)$/.exec(cabecalho);
+    if (!match) continue;
+    const campo = normalizarDocumento(match[1]!);
+    const valor = match[2]!.trim();
+    if (campo === 'cnpj do hospital' && /^[\d.\/-]+$/.test(valor)) {
+      const cnpj = valor.replace(/\D/g, '');
+      cnpjs.add(cnpj);
+    }
+    if (campo === 'razao social do hospital' && valor.length <= 200) razoes.add(valor);
+  }
+  const cnpj = cnpjs.size === 1 ? [...cnpjs][0]! : '';
+  const razaoSocial = razoes.size === 1 ? [...razoes][0]! : undefined;
+  return isValidCnpj(cnpj) || razaoSocial ? { cnpj: isValidCnpj(cnpj) ? cnpj : undefined, razaoSocial } : undefined;
+}
 
 /** Um valor de nota ou comprovante só sai de um rótulo explícito, sem somar números do documento. */
 export function valorFiscalOuPago(texto: string, tipo: TipoEntrada) {
