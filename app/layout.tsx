@@ -1,21 +1,10 @@
 import type { Metadata, Viewport } from 'next';
-import { Inter } from 'next/font/google';
 import { ThemeProvider } from '@/components/theme-provider';
 import { Toaster } from '@/components/ui/sonner';
 import { CookieConsent } from '@/components/legal/CookieConsent';
 import { ServiceWorkerRegister } from '@/components/pwa/ServiceWorkerRegister';
 import { TourHost } from '@/components/onboarding/TourHost';
 import './globals.css';
-
-// Inter is the single typeface across the whole app (headings + body + UI),
-// matching the modern design language ported from the finance-insights-hub
-// reference. The legacy `font-outfit` utility now also resolves to Inter
-// (see tailwind.config.ts) so existing markup keeps rendering correctly.
-const inter = Inter({
-  subsets: ['latin'],
-  variable: '--font-inter',
-  display: 'swap',
-});
 
 export const metadata: Metadata = {
   title: '2BSUPPLY.IA · IA de procurement pra gestores brasileiros',
@@ -44,11 +33,10 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html
-      lang="pt-BR"
-      suppressHydrationWarning
-      className={inter.variable}
-    >
+    <html lang="pt-BR" suppressHydrationWarning>
+      <head>
+        <link rel="preload" href="/fonts/inter/latin.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
+      </head>
       <body>
         {/* Dark premium é o tema padrão da 2BSUPPLY.IA (paleta cyan→azul do logo).
             O modo claro fica disponível via o toggle no header — sem

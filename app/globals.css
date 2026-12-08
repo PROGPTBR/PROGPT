@@ -1,5 +1,6 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+@import "./inter.css";
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -53,6 +54,7 @@
 
     /* Back-compat: legacy `var(--font-outfit)` references (SVG previews, etc.)
        now resolve to Inter — the single typeface across the app. */
+    --font-inter: "Inter", "Inter Fallback";
     --font-outfit: var(--font-inter);
   }
 
@@ -92,7 +94,7 @@
   h4,
   h5,
   h6 {
-    font-family: var(--font-inter);
+    font-family: var(--font-inter, "Inter"), system-ui, sans-serif;
     font-weight: 600;
     letter-spacing: -0.015em;
   }

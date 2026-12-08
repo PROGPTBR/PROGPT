@@ -99,11 +99,11 @@ const config: Config = {
         'md-hero': '48px',
       },
       fontFamily: {
-        sans: ['var(--font-inter)', 'system-ui', 'sans-serif'],
+        sans: ['var(--font-inter, "Inter")', 'system-ui', 'sans-serif'],
         // `font-outfit` is kept as a back-compat alias so existing markup keeps
         // working, but now resolves to Inter — the single typeface across the
         // app, ported from the finance-insights-hub design language.
-        outfit: ['var(--font-inter)', 'system-ui', 'sans-serif'],
+        outfit: ['var(--font-inter, "Inter")', 'system-ui', 'sans-serif'],
       },
       boxShadow: {
         // Shadow-floated surfaces: the modern design language separates
