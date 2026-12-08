@@ -9,13 +9,14 @@ import { Botao, CAMPO, chamar, ROTULO, Selo } from './ui';
 
 type Leitura = { fase: 'processando' | 'importado' | 'falha'; mensagem?: string } | LeituraOriginal;
 
-export function ProcessarOriginais({ documentos, hospitais, importacoes, recarregar, automatico = false, pendentesDoInicio }: {
+export function ProcessarOriginais({ documentos, hospitais, importacoes, recarregar, automatico = false, pendentesDoInicio, previaCompacta = false }: {
   documentos: Documento[];
   hospitais: Hospital[];
   importacoes: Entrada[];
   recarregar: () => Promise<void>;
   automatico?: boolean;
   pendentesDoInicio?: string[];
+  previaCompacta?: boolean;
 }) {
   const [leituras, setLeituras] = useState<Record<string, Leitura>>({});
   const [contextos, setContextos] = useState<Record<string, { hospitalId?: string; competencia?: string }>>({});
@@ -57,7 +58,7 @@ export function ProcessarOriginais({ documentos, hospitais, importacoes, recarre
 
   if (!arquivos.length) return null;
   return (
-    <section className="space-y-3" aria-label="Processamento de documentos">
+    <section className="min-w-0 space-y-3" aria-label="Processamento de documentos">
       <h2 className="text-sm font-semibold">Processamento de documentos</h2>
       {pendente && arquivos.some((d) => d.tipo === 'demonstrativo' && !d.demonstrativo_id) &&
         <p className="text-xs text-muted-foreground">Confira as cirurgias primeiro para que o demonstrativo encontre os procedimentos correspondentes.</p>}
@@ -79,7 +80,7 @@ export function ProcessarOriginais({ documentos, hospitais, importacoes, recarre
         const bloqueada = Object.values(leituras).some((l) => fase(l) === 'processando')
           || (automatico && pendente && documento.tipo === 'demonstrativo');
         return (
-          <article key={documento.id} className="space-y-3 rounded-2xl border border-border p-3">
+          <article key={documento.id} className="min-w-0 space-y-3 rounded-2xl border border-border p-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
               <a className="break-all font-medium underline" href={`/api/medico/documentos/${documento.id}`}>{documento.nome}</a>
               <span aria-live="polite"><Selo cor={status === 'importado' ? 'verde' : status === 'falha' ? 'vermelho' : 'amarelo'}>{ROTULOS[status]}</Selo></span>
@@ -103,9 +104,9 @@ export function ProcessarOriginais({ documentos, hospitais, importacoes, recarre
                   onChange={(e) => setContextos({ ...contextos, [documento.id]: { ...contexto, competencia: e.target.value } })} /></label>
               </div>
             )}
-            {previa && <Previa previa={previa} />}
+            {previa && <Previa previa={previa} compacta={previaCompacta} />}
             {status !== 'importado' && status !== 'duplicado' && status !== 'processando' && (
-              <div className="flex flex-wrap gap-2">
+              <div className={`flex flex-wrap gap-2 ${previaCompacta ? 'sm:justify-end' : ''}`}>
                 <Botao tipo="secundario" desabilitado={bloqueada} onClick={() => void ler(documento.id, { hospitalId, competencia })}>
                   {leitura || registro ? 'Reprocessar original' : 'Ler original'}
                 </Botao>

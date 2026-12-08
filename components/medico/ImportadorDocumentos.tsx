@@ -131,14 +131,16 @@ export function ImportadorDocumentos({ tipo, estado, hoje, recarregar, abrirInic
   );
 }
 
-export function Previa({ previa }: { previa: PreviaImportacao }) {
-  return <section className="rounded-2xl border border-border p-3">
+export function Previa({ previa, compacta = false }: { previa: PreviaImportacao; compacta?: boolean }) {
+  return <section className="w-full min-w-0 rounded-2xl border border-border p-3">
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-      <div><strong>{previa.documento.nome}</strong><p className="text-xs text-muted-foreground">{previa.hospital} · {previa.competencia} · {previa.quantidade} procedimentos · {previa.valor_total === null ? 'total não informado por completo' : brl(previa.valor_total)}</p></div>
+      <div className="min-w-0 [overflow-wrap:anywhere]"><strong>{previa.documento.nome}</strong><p className="text-xs text-muted-foreground">{previa.hospital} · {previa.competencia} · {previa.quantidade} procedimentos · {previa.valor_total === null ? 'total não informado por completo' : brl(previa.valor_total)}</p></div>
       {previa.motivo && <Selo cor="amarelo">Necessita de conferência</Selo>}
     </div>
     {previa.motivo && <p className="mb-3 rounded-xl bg-amber-500/10 px-3 py-2 text-amber-900"><TriangleAlert className="mr-1 inline h-4 w-4" />{previa.motivo}</p>}
-    <div className="max-h-72 overflow-auto rounded-xl border border-border"><table className="w-full text-xs"><thead className="sticky top-0 bg-muted text-left"><tr>
+    <div role="region" aria-label="Tabela da prévia do documento" tabIndex={0}
+      className={`w-full max-w-full overflow-auto rounded-xl border border-border focus-visible:outline focus-visible:outline-2 focus-visible:outline-medico ${compacta ? 'max-h-52 sm:max-h-64' : 'max-h-72'}`}>
+      <table className={`w-full text-xs ${compacta ? 'min-w-[31rem] [&_td]:px-2 [&_th]:px-2' : ''}`}><thead className="sticky top-0 z-10 bg-muted text-left"><tr>
       <th className={TH}>ID</th><th className={TH}>Data</th><th className={TH}>Paciente</th><th className={TH}>Procedimento</th><th className={`${TH} text-right`}>Previsto</th><th className={`${TH} text-right`}>Autorizado</th><th className={TH}>Validação</th>
     </tr></thead><tbody className="divide-y divide-border">{previa.linhas.map((linha, i) => <tr key={`${linha.registro}-${i}`}>
       <td className={TD}>{linha.registro || '—'}</td><td className={TD}>{dataBr(linha.data)}</td><td className={TD}>{linha.paciente || '—'}</td><td className={TD}>{linha.procedimento || '—'}</td><td className={`${TD} text-right`}>{brl(linha.previsto)}</td><td className={`${TD} text-right`}>{brl(linha.autorizado)}</td><td className={TD}><Selo cor={COR[linha.situacao]}>{ROTULOS[linha.situacao]}</Selo><p className="mt-1 max-w-xs text-[11px] text-muted-foreground">{linha.motivo}</p></td>

@@ -1,7 +1,7 @@
 'use client';
 
 import { cloneElement, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactElement } from 'react';
-import { ArrowLeft, ArrowRight, Building2, Check, FileUp, Hospital as IconeHospital, Landmark, Paperclip, Trash2, UserRound, Users } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Building2, Check, FileUp, Hospital as IconeHospital, Landmark, Paperclip, Trash2, TriangleAlert, UserRound, Users } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { avisoDocumentosPendentes, BANCOS, DOCUMENTOS_DE_PARTIDA, documentosDePartida, faltaNoInicio, podeLerDocumentoParaImportacao, type DocumentosDoInicio } from '@/lib/medico/inicio';
@@ -249,23 +249,30 @@ export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMed
 
       {passo === 4 && (
         <Tela intro="Anexe a planilha de cirurgias e o demonstrativo do hospital. Confira a prévia das cirurgias antes de importar o demonstrativo. Você pode retomar pela aba Documentos.">
-          <fieldset disabled={salvando || !liberadoDocumentos} className="space-y-4">
+          <fieldset disabled={salvando || !liberadoDocumentos} className="w-full min-w-0 space-y-4">
             <Documentos documentos={estado.documentos} recarregar={recarregar} alterarUploads={(delta) => setUploads((q) => q + delta)} />
             <ProcessarOriginais documentos={estado.documentos} hospitais={estado.hospitais}
               importacoes={estado.importacoes ?? []} recarregar={recarregar} automatico={liberadoDocumentos}
-              pendentesDoInicio={documentosInicio?.pendentes} />
+              pendentesDoInicio={documentosInicio?.pendentes} previaCompacta />
           </fieldset>
-          <div className="space-y-2" aria-live="polite">
-            {uploads > 0 || conferindoDocumentos ? <p className="text-sm">Conferindo os arquivos anexados…</p>
-              : erroDocumentos ? <p className="text-sm text-red-700">{erroDocumentos}</p>
-              : pendentes > 0 ? <p className="text-sm text-amber-800">{avisoDocumentosPendentes(pendentes)}</p>
-              : documentosInicio?.total === 0 ? <p className="text-sm text-muted-foreground">Nenhuma planilha de cirurgias ou demonstrativo foi anexado. Você pode continuar e enviar os arquivos depois para alimentar os indicadores financeiros.</p>
+          <div aria-live="polite" className="empty:hidden">
+            {uploads > 0 || conferindoDocumentos ? <p className="rounded-2xl bg-muted/50 px-4 py-3 text-sm text-muted-foreground">Conferindo os arquivos anexados…</p>
+              : erroDocumentos ? (
+                <div className="space-y-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
+                  <p>{erroDocumentos}</p>
+                  <Botao tipo="secundario" onClick={() => void recarregar()}>Conferir situação novamente</Botao>
+                </div>
+              ) : pendentes > 0 ? (
+                <div className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900">
+                  <TriangleAlert aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div className="min-w-0 space-y-1">
+                    <p>{avisoDocumentosPendentes(pendentes)}</p>
+                    {formatoPendente && <p className="text-xs">Alguns arquivos pendentes estão em um formato sem leitura automática. Use XLSX ou PDF com texto para importar, ou deixe a conferência para depois.</p>}
+                  </div>
+                </div>
+              ) : documentosInicio?.total === 0 ? <p className="rounded-2xl bg-muted/50 px-4 py-3 text-sm text-muted-foreground">Nenhuma planilha de cirurgias ou demonstrativo foi anexado. Você pode continuar e enviar os arquivos depois para alimentar os indicadores financeiros.</p>
               : documentosInicio && <p className="text-sm text-emerald-800">Todos os documentos que exigem importação foram conferidos.</p>}
           </div>
-          {formatoPendente && <p className="text-xs text-muted-foreground">Alguns arquivos pendentes estão em um formato sem leitura automática. Use XLSX ou PDF com texto para importar, ou deixe a conferência para depois.</p>}
-          {erroDocumentos && <Botao tipo="secundario" onClick={() => void recarregar()}>Conferir situação novamente</Botao>}
-          {pendentes > 0 && <Botao tipo="secundario" desabilitado={!liberadoDocumentos || salvando}
-            onClick={() => { if (window.confirm(AVISO_ADIAMENTO)) void avancar(true); }}>Concluir documentos depois</Botao>}
         </Tela>
       )}
 
@@ -322,13 +329,21 @@ export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMed
       )}
 
       {!fim && (
-        <div className="mt-6 flex items-center justify-between gap-2">
-          <button type="button" disabled={salvando} onClick={() => (passo === 0 ? void fechar('pular') : setPasso(passo - 1))} className="text-sm font-medium text-muted-foreground hover:text-foreground">
+        <div role="group" aria-label="Ações da etapa" className="mt-6 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-3 sm:gap-x-3">
+          <button type="button" disabled={salvando} onClick={() => (passo === 0 ? void fechar('pular') : setPasso(passo - 1))} className="col-start-1 row-start-1 min-h-10 text-sm font-medium text-muted-foreground hover:text-foreground">
             {passo === 0 ? 'Responder depois' : 'Voltar'}
           </button>
-          <Botao ocupado={salvando} desabilitado={passo === 4 && (!liberadoDocumentos || pendentes > 0)} onClick={() => void avancar()}>
-            {passo === PASSOS.length - 1 ? 'Revisar' : 'Continuar'} <ArrowRight className="h-4 w-4" aria-hidden />
-          </Botao>
+          {passo === 4 && pendentes > 0 && (
+            <div className="col-span-3 row-start-2 justify-self-end min-[520px]:col-span-1 min-[520px]:col-start-2 min-[520px]:row-start-1">
+              <Botao tipo="secundario" desabilitado={!liberadoDocumentos || salvando}
+                onClick={() => { if (window.confirm(AVISO_ADIAMENTO)) void avancar(true); }}>Concluir documentos depois</Botao>
+            </div>
+          )}
+          <div className="col-start-3 row-start-1 justify-self-end">
+            <Botao ocupado={salvando} desabilitado={passo === 4 && (!liberadoDocumentos || pendentes > 0)} onClick={() => void avancar()}>
+              {passo === PASSOS.length - 1 ? 'Revisar' : 'Continuar'} <ArrowRight className="h-4 w-4" aria-hidden />
+            </Botao>
+          </div>
         </div>
       )}
     </div>
@@ -337,7 +352,7 @@ export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMed
 
 function Tela({ intro, children }: { intro: string; children: React.ReactNode }) {
   return (
-    <div className="space-y-4 rounded-3xl bg-white p-5 ring-1 ring-black/[0.06] sm:p-6">
+    <div className="min-w-0 space-y-4 rounded-3xl bg-white p-5 ring-1 ring-black/[0.06] sm:p-6">
       <p className="text-sm leading-relaxed text-neutral-700">{intro}</p>
       {children}
     </div>
