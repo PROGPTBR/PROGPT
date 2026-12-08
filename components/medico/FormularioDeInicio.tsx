@@ -1,10 +1,10 @@
 'use client';
 
-import { cloneElement, useId, useMemo, useRef, useState, type ReactElement } from 'react';
+import { cloneElement, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactElement } from 'react';
 import { ArrowLeft, ArrowRight, Building2, Check, FileUp, Hospital as IconeHospital, Landmark, Paperclip, Trash2, UserRound, Users } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { BANCOS, DOCUMENTOS_DE_PARTIDA, documentosDePartida, faltaNoInicio } from '@/lib/medico/inicio';
+import { avisoDocumentosPendentes, BANCOS, DOCUMENTOS_DE_PARTIDA, documentosDePartida, faltaNoInicio, podeLerDocumentoParaImportacao, type DocumentosDoInicio } from '@/lib/medico/inicio';
 import { TIPO_DE_DOCUMENTO_LABEL, type EstadoMedico, type Hospital, type MedicoConfig, type TipoDeDocumento } from '@/lib/medico/types';
 import { Botao, CAMPO, chamar, Info, ROTULO } from './ui';
 import { ProcessarOriginais } from './ProcessarOriginais';
@@ -25,6 +25,7 @@ const PASSOS: Passo[] = [
 
 const ACEITA = '.pdf,.xml,.xlsx,.xls,.docx,.csv,.ofx,.txt,image/*';
 const HOSPITAL_VAZIO = { nome: '', email: '', prazo: '30', meses: '2', dia: '10' };
+const AVISO_ADIAMENTO = 'Os documentos pendentes ainda não alimentarão os indicadores financeiros. Os originais ficam guardados e você pode retomar pela aba Documentos. Deseja concluir os documentos depois?';
 
 export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMedico }) {
   const [estado, setEstado] = useState(estadoInicial);
@@ -33,19 +34,62 @@ export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMed
   const [salvando, setSalvando] = useState(false);
   const [hospital, setHospital] = useState(HOSPITAL_VAZIO);
   const [erroHospital, setErroHospital] = useState('');
+  const [documentosInicio, setDocumentosInicio] = useState<DocumentosDoInicio | null>(null);
+  const [conferindoDocumentos, setConferindoDocumentos] = useState(false);
+  const [erroDocumentos, setErroDocumentos] = useState('');
+  const [uploads, setUploads] = useState(0);
+  const [documentosAdiados, setDocumentosAdiados] = useState(false);
+  const consultaDocumentos = useRef(0);
   const hospitalPreenchido = Object.keys(HOSPITAL_VAZIO).some((chave) =>
     hospital[chave as keyof typeof HOSPITAL_VAZIO] !== HOSPITAL_VAZIO[chave as keyof typeof HOSPITAL_VAZIO]);
   const faltam = useMemo(() => faltaNoInicio({ ...estado, config }), [estado, config]);
   const fim = passo === PASSOS.length;
+  const pendentes = documentosInicio?.pendentes.length ?? 0;
+  const formatoPendente = estado.documentos.some((d) => documentosInicio?.pendentes.includes(d.id) && !podeLerDocumentoParaImportacao(d));
+  const liberadoDocumentos = documentosInicio !== null && !conferindoDocumentos && uploads === 0 && !erroDocumentos;
+
+  const conferirDocumentos = useCallback(async () => {
+    const consulta = ++consultaDocumentos.current;
+    setConferindoDocumentos(true);
+    setErroDocumentos('');
+    const r = await chamar<DocumentosDoInicio>('GET', '/inicio');
+    if (consulta === consultaDocumentos.current) {
+      setConferindoDocumentos(false);
+      if (r.ok) setDocumentosInicio(r.dados);
+      else setErroDocumentos(r.mensagem);
+    }
+    return r.ok ? r.dados : null;
+  }, []);
+
+  useEffect(() => {
+    if (passo === 4) void conferirDocumentos();
+  }, [passo, conferirDocumentos]);
 
   async function recarregar() {
     const r = await chamar<EstadoMedico>('GET', '');
     if (r.ok) setEstado(r.dados);
+    if (passo === 4) await conferirDocumentos();
   }
 
   /** Grava a config atual e anda um passo. */
-  async function avancar() {
+  async function avancar(adiarDocumentos = false) {
     setSalvando(true);
+    if (passo === 4) {
+      const r = await chamar<DocumentosDoInicio>('POST', '/inicio', {
+        acao: 'avancar_documentos', confirmarDocumentosDepois: adiarDocumentos || undefined,
+      });
+      setSalvando(false);
+      if (!r.ok) {
+        toast.error(r.mensagem);
+        await recarregar();
+        return;
+      }
+      setDocumentosInicio(r.dados);
+      setDocumentosAdiados(adiarDocumentos && r.dados.pendentes.length > 0);
+      setPasso((p) => p + 1);
+      window.scrollTo?.({ top: 0 });
+      return;
+    }
     if (passo === 2 && hospitalPreenchido && !await adicionarHospital()) {
       setSalvando(false);
       return;
@@ -91,7 +135,17 @@ export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMed
 
   async function fechar(acao: 'concluir' | 'pular') {
     setSalvando(true);
-    const r = await chamar('POST', '/inicio', { acao });
+    const resumo = await conferirDocumentos();
+    if (!resumo) {
+      setSalvando(false);
+      return void toast.error('Não foi possível conferir os documentos. Tente novamente.');
+    }
+    const precisaAdiar = resumo.pendentes.length > 0;
+    if (precisaAdiar && !documentosAdiados && !window.confirm(AVISO_ADIAMENTO)) {
+      setSalvando(false);
+      return;
+    }
+    const r = await chamar('POST', '/inicio', { acao, confirmarDocumentosDepois: precisaAdiar || undefined });
     setSalvando(false);
     if (!r.ok) return void toast.error(r.mensagem);
     window.location.href = '/area-medica';
@@ -174,7 +228,7 @@ export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMed
       )}
 
       {passo === 3 && (
-        <Tela intro="Onde o pagamento do hospital cai. Com o banco certo, a equipe inicia a ligação para o sistema ver cada crédito sozinho.">
+        <Tela intro="Se quiser, informe onde o pagamento do hospital cai. Você pode completar esta etapa depois.">
           <L rotulo="Banco">
             <select {...campo('banco_nome')}>
               <option value="">Escolha...</option>
@@ -195,9 +249,23 @@ export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMed
 
       {passo === 4 && (
         <Tela intro="Anexe a planilha de cirurgias e o demonstrativo do hospital. Confira a prévia das cirurgias antes de importar o demonstrativo. Você pode retomar pela aba Documentos.">
-          <Documentos documentos={estado.documentos} recarregar={recarregar} />
-          <ProcessarOriginais documentos={estado.documentos} hospitais={estado.hospitais}
-            importacoes={estado.importacoes ?? []} recarregar={recarregar} automatico />
+          <fieldset disabled={salvando || !liberadoDocumentos} className="space-y-4">
+            <Documentos documentos={estado.documentos} recarregar={recarregar} alterarUploads={(delta) => setUploads((q) => q + delta)} />
+            <ProcessarOriginais documentos={estado.documentos} hospitais={estado.hospitais}
+              importacoes={estado.importacoes ?? []} recarregar={recarregar} automatico={liberadoDocumentos}
+              pendentesDoInicio={documentosInicio?.pendentes} />
+          </fieldset>
+          <div className="space-y-2" aria-live="polite">
+            {uploads > 0 || conferindoDocumentos ? <p className="text-sm">Conferindo os arquivos anexados…</p>
+              : erroDocumentos ? <p className="text-sm text-red-700">{erroDocumentos}</p>
+              : pendentes > 0 ? <p className="text-sm text-amber-800">{avisoDocumentosPendentes(pendentes)}</p>
+              : documentosInicio?.total === 0 ? <p className="text-sm text-muted-foreground">Nenhuma planilha de cirurgias ou demonstrativo foi anexado. Você pode continuar e enviar os arquivos depois para alimentar os indicadores financeiros.</p>
+              : documentosInicio && <p className="text-sm text-emerald-800">Todos os documentos que exigem importação foram conferidos.</p>}
+          </div>
+          {formatoPendente && <p className="text-xs text-muted-foreground">Alguns arquivos pendentes estão em um formato sem leitura automática. Use XLSX ou PDF com texto para importar, ou deixe a conferência para depois.</p>}
+          {erroDocumentos && <Botao tipo="secundario" onClick={() => void recarregar()}>Conferir situação novamente</Botao>}
+          {pendentes > 0 && <Botao tipo="secundario" desabilitado={!liberadoDocumentos || salvando}
+            onClick={() => { if (window.confirm(AVISO_ADIAMENTO)) void avancar(true); }}>Concluir documentos depois</Botao>}
         </Tela>
       )}
 
@@ -219,7 +287,8 @@ export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMed
           <span className={`grid h-12 w-12 place-items-center rounded-full ${faltam.length === 0 ? 'bg-emerald-500 text-white' : 'bg-amber-100 text-amber-700'}`}>
             <Check className="h-6 w-6" aria-hidden />
           </span>
-          <h1 className="mt-4 text-2xl font-semibold tracking-tight">{faltam.length === 0 ? 'Tudo pronto' : 'Quase lá'}</h1>
+          <h1 className="mt-4 text-2xl font-semibold tracking-tight">{faltam.length === 0 && !documentosAdiados ? 'Cadastro pronto' : 'Quase lá'}</h1>
+          {documentosAdiados && <p className="mt-2 text-sm text-muted-foreground">Retome os documentos pela aba Documentos. Os arquivos pendentes ainda não alimentam os indicadores financeiros.</p>}
           {faltam.length > 0 ? (
             <>
               <p className="mt-2 text-sm text-muted-foreground">Ainda falta:</p>
@@ -257,7 +326,7 @@ export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMed
           <button type="button" disabled={salvando} onClick={() => (passo === 0 ? void fechar('pular') : setPasso(passo - 1))} className="text-sm font-medium text-muted-foreground hover:text-foreground">
             {passo === 0 ? 'Responder depois' : 'Voltar'}
           </button>
-          <Botao ocupado={salvando} onClick={avancar}>
+          <Botao ocupado={salvando} desabilitado={passo === 4 && (!liberadoDocumentos || pendentes > 0)} onClick={() => void avancar()}>
             {passo === PASSOS.length - 1 ? 'Revisar' : 'Continuar'} <ArrowRight className="h-4 w-4" aria-hidden />
           </Botao>
         </div>
@@ -356,7 +425,11 @@ function Hospitais({ hospitais, recarregar, novo, setNovo, salvando, erro, adici
 
 // --- Documentos ------------------------------------------------------------
 
-function Documentos({ documentos, recarregar }: { documentos: EstadoMedico['documentos']; recarregar: () => Promise<void> }) {
+function Documentos({ documentos, recarregar, alterarUploads }: {
+  documentos: EstadoMedico['documentos'];
+  recarregar: () => Promise<void>;
+  alterarUploads: (delta: number) => void;
+}) {
   const contagem = documentosDePartida(documentos);
   return (
     <ul className="space-y-3">
@@ -375,7 +448,7 @@ function Documentos({ documentos, recarregar }: { documentos: EstadoMedico['docu
               </span>
             )}
           </div>
-          <Anexo tipo={d.tipo} recarregar={recarregar} />
+          <Anexo tipo={d.tipo} recarregar={recarregar} alterarUploads={alterarUploads} />
           {documentos.filter((x) => x.tipo === d.tipo).length > 0 && (
             <ul className="mt-2 space-y-0.5 text-xs text-muted-foreground">
               {documentos
@@ -393,7 +466,11 @@ function Documentos({ documentos, recarregar }: { documentos: EstadoMedico['docu
   );
 }
 
-function Anexo({ tipo, recarregar }: { tipo: TipoDeDocumento; recarregar: () => Promise<void> }) {
+function Anexo({ tipo, recarregar, alterarUploads }: {
+  tipo: TipoDeDocumento;
+  recarregar: () => Promise<void>;
+  alterarUploads: (delta: number) => void;
+}) {
   const input = useRef<HTMLInputElement>(null);
   const [enviando, setEnviando] = useState(false);
 
@@ -401,25 +478,30 @@ function Anexo({ tipo, recarregar }: { tipo: TipoDeDocumento; recarregar: () => 
     const arquivos = [...(lista ?? [])].slice(0, 10);
     if (arquivos.length === 0) return;
     setEnviando(true);
-    let ok = 0;
-    for (const arquivo of arquivos) {
-      const fd = new FormData();
-      fd.set('arquivo', arquivo);
-      fd.set('tipo', tipo);
-      try {
-        const res = await fetch('/api/medico/documentos', { method: 'POST', body: fd });
-        const dados = (await res.json().catch(() => ({}))) as { message?: string };
-        if (res.ok) ok += 1;
-        else toast.error(`${arquivo.name}: ${dados.message ?? 'não foi possível guardar.'}`);
-      } catch {
-        toast.error(`${arquivo.name}: sem conexão.`);
+    alterarUploads(1);
+    try {
+      let ok = 0;
+      for (const arquivo of arquivos) {
+        const fd = new FormData();
+        fd.set('arquivo', arquivo);
+        fd.set('tipo', tipo);
+        try {
+          const res = await fetch('/api/medico/documentos', { method: 'POST', body: fd });
+          const dados = (await res.json().catch(() => ({}))) as { message?: string };
+          if (res.ok) ok += 1;
+          else toast.error(`${arquivo.name}: ${dados.message ?? 'não foi possível guardar.'}`);
+        } catch {
+          toast.error(`${arquivo.name}: sem conexão.`);
+        }
       }
-    }
-    setEnviando(false);
-    if (input.current) input.current.value = '';
-    if (ok > 0) {
-      toast.success(`${TIPO_DE_DOCUMENTO_LABEL[tipo]}: ${ok === 1 ? 'arquivo guardado' : `${ok} arquivos guardados`}.`);
-      await recarregar();
+      if (ok > 0) {
+        toast.success(`${TIPO_DE_DOCUMENTO_LABEL[tipo]}: ${ok === 1 ? 'arquivo guardado' : `${ok} arquivos guardados`}.`);
+        await recarregar();
+      }
+    } finally {
+      if (input.current) input.current.value = '';
+      setEnviando(false);
+      alterarUploads(-1);
     }
   }
 

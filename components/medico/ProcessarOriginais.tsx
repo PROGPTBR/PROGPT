@@ -1,31 +1,33 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { podeLerDocumentoParaImportacao } from '@/lib/medico/inicio';
 import type { LeituraOriginal } from '@/lib/medico/importacoes';
 import type { Documento, Entrada, Hospital } from '@/lib/medico/types';
 import { Previa } from './ImportadorDocumentos';
 import { Botao, CAMPO, chamar, ROTULO, Selo } from './ui';
 
 type Leitura = { fase: 'processando' | 'importado' | 'falha'; mensagem?: string } | LeituraOriginal;
-const podeLer = (d: Documento) => ['cirurgias', 'demonstrativo'].includes(d.tipo)
-  && (/\.(xlsx|pdf)$/i.test(d.nome) || d.mime === 'application/pdf' || d.mime.endsWith('spreadsheetml.sheet'));
 
-export function ProcessarOriginais({ documentos, hospitais, importacoes, recarregar, automatico = false }: {
+export function ProcessarOriginais({ documentos, hospitais, importacoes, recarregar, automatico = false, pendentesDoInicio }: {
   documentos: Documento[];
   hospitais: Hospital[];
   importacoes: Entrada[];
   recarregar: () => Promise<void>;
   automatico?: boolean;
+  pendentesDoInicio?: string[];
 }) {
   const [leituras, setLeituras] = useState<Record<string, Leitura>>({});
   const [contextos, setContextos] = useState<Record<string, { hospitalId?: string; competencia?: string }>>({});
   const emCurso = useRef(false);
   const trabalhadoresIniciados = useRef(new Set<string>());
   const historico = new Map(importacoes.map((i) => [i.anexos_guardados?.[0]?.id, i]));
-  const arquivos = documentos.filter((d) => podeLer(d) && (d.origem !== 'inbound' || historico.has(d.id)))
+  const arquivos = documentos.filter((d) => podeLerDocumentoParaImportacao(d) && (d.origem !== 'inbound' || historico.has(d.id)))
     .sort((a, b) => Number(b.tipo === 'cirurgias') - Number(a.tipo === 'cirurgias'));
-  const pendente = arquivos.some((d) => d.tipo === 'cirurgias' && !historico.get(d.id)?.tratado_em
-    && !['importado', 'duplicado'].includes(fase(leituras[d.id]) ?? ''));
+  const pendente = pendentesDoInicio
+    ? documentos.some((d) => d.tipo === 'cirurgias' && pendentesDoInicio.includes(d.id))
+    : arquivos.some((d) => d.tipo === 'cirurgias' && !historico.get(d.id)?.tratado_em
+      && !['importado', 'duplicado'].includes(fase(leituras[d.id]) ?? ''));
 
   const ler = useCallback(async (documentoId: string, contexto?: { hospitalId?: string; competencia?: string }) => {
     if (emCurso.current) return;
@@ -74,7 +76,8 @@ export function ProcessarOriginais({ documentos, hospitais, importacoes, recarre
         const podeConfirmar = !!previa?.linhas.length && !previa.motivo
           && previa.hospital_id === hospitalId && previa.competencia === competencia
           && previa.linhas.every((l) => ['novo', 'duplicado'].includes(l.situacao));
-        const bloqueada = Object.values(leituras).some((l) => fase(l) === 'processando');
+        const bloqueada = Object.values(leituras).some((l) => fase(l) === 'processando')
+          || (automatico && pendente && documento.tipo === 'demonstrativo');
         return (
           <article key={documento.id} className="space-y-3 rounded-2xl border border-border p-3">
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm">

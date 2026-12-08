@@ -142,6 +142,7 @@ export async function marcarEntradasTratadas(userId: string, ids: string[]): Pro
     .from('medico_entradas')
     .update({ tratado_em: new Date().toISOString() })
     .eq('user_id', userId)
+    .in('canal', ['email', 'whatsapp'])
     .in('id', ids);
   return !error;
 }

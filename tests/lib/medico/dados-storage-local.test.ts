@@ -11,11 +11,12 @@ import {
 } from '@/lib/medico/dados';
 import { BACKUPS_BUCKET, LIMITE_PARTE } from '@/lib/medico/backup-segmentado';
 import { retomarOriginalRecebido, limparOriginaisInterrompidos, linkDoDocumento, guardarDocumento } from '@/lib/medico/documentos';
+import { consultarDocumentosDoInicio } from '@/lib/medico/documentos-inicio';
 import { processarDocumentoSobDemanda, processarDocumentosRecebidos } from '@/lib/medico/processar-documentos';
 import { executarAutomacao, executarAutomacoesAgendadas } from '@/lib/medico/automacao';
 import { confirmarImportacao, criarPreviaImportacao, prepararOriginalGuardado } from '@/lib/medico/importacoes';
 import { linhasDaConciliacao } from '@/lib/medico/conciliacao-visao';
-import { carregarEstado } from '@/lib/medico/service';
+import { carregarEstado, marcarEntradasTratadas } from '@/lib/medico/service';
 import { enviarPelaFila } from '@/lib/medico/outbox';
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 import { gerarPdfDeTexto } from '../../fixtures/medico/pdf-texto';
@@ -399,6 +400,36 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
     }));
     return { id, lease };
   }
+
+  it('libera o cadastro somente após a confirmação, inclusive para uma cópia idêntica do mesmo médico', async () => {
+    const medico = await novoMedico();
+    const outro = await novoMedico();
+    const hospital = randomUUID();
+    const bytes = await readFile('tests/fixtures/medico/01_planilha_cirurgias_teste.xlsx');
+    const xlsx = { nome: 'cirurgias.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buf: bytes };
+    semErro(await db.from('medico_hospitais').insert({ id: hospital, user_id: medico, nome: 'Hospital Itaipu' }));
+    const modelo = await guardarDocumento(medico, xlsx, 'modelo_pendencias', null);
+    expect(await consultarDocumentosDoInicio(medico)).toEqual({ total: 0, pendentes: [] });
+    const original = await guardarDocumento(medico, xlsx, 'cirurgias', null);
+    const copia = await guardarDocumento(medico, { ...xlsx, nome: 'outra-copia.xlsx' }, 'cirurgias', null);
+    const independente = await guardarDocumento(outro, xlsx, 'cirurgias', null);
+    const pendentes = async () => (await consultarDocumentosDoInicio(medico)).pendentes.sort();
+    expect(await pendentes()).toEqual([original.id, copia.id].sort());
+    const previa = await prepararOriginalGuardado(medico, original.id);
+    if (previa.estado !== 'aguardando_conferencia' || !previa.previa) throw new Error('Prévia esperada');
+    expect(await marcarEntradasTratadas(medico, [previa.previa.id])).toBe(true);
+    expect(ok(await db.from('medico_entradas').select('tratado_em').eq('id', previa.previa.id).single()).tratado_em).toBeNull();
+    expect(await prepararOriginalGuardado(medico, copia.id)).toMatchObject({ estado: 'duplicado' });
+    expect(await pendentes()).toEqual([original.id, copia.id].sort());
+    await confirmarImportacao(medico, previa.previa.id);
+    expect(await consultarDocumentosDoInicio(medico)).toEqual({ total: 2, pendentes: [] });
+    expect(await consultarDocumentosDoInicio(outro)).toEqual({ total: 1, pendentes: [independente.id] });
+    expect(await linkDoDocumento(medico, original.id)).toBeTruthy();
+    expect(await linkDoDocumento(medico, copia.id)).toBeTruthy();
+    expect(await linkDoDocumento(medico, modelo.id)).toBeTruthy();
+    expect(ok(await db.from('medico_cirurgias').select('id').eq('user_id', medico))).toHaveLength(5);
+    expect(estado.emails).toHaveLength(0);
+  }, 30_000);
 
   it('reutiliza os originais guardados no primeiro acesso e protege a importação entre canais', async () => {
     const medico = await novoMedico();

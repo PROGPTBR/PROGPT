@@ -19,22 +19,22 @@ describe('formulário de início', () => {
   });
 
   it('lista o que só o médico sabe e ainda falta, na ordem do formulário', () => {
-    expect(faltaNoInicio({ config: CONFIG_VAZIA, hospitais: [], documentos: [] }).map((f) => f.id)).toEqual(['empresa', 'contador', 'hospitais', 'banco', 'demonstrativo']);
+    expect(faltaNoInicio({ config: CONFIG_VAZIA, hospitais: [] }).map((f) => f.id)).toEqual(['empresa', 'contador', 'hospitais']);
     const ex = estadoDeExemplo(HOJE);
     const h = { ...ex.hospitais[0]!, exemplo: false, email: '' };
-    const cheio = { config: { ...ex.config, empresa_nome: 'X Ltda', empresa_cnpj: '00.000.000/0001-00', banco_nome: 'BTG Pactual' }, hospitais: [h], documentos: [doc('demonstrativo')] };
+    const cheio = { config: { ...ex.config, empresa_nome: 'X Ltda', empresa_cnpj: '00.000.000/0001-00', banco_nome: '' }, hospitais: [h], documentos: [doc('demonstrativo')] };
     expect(faltaNoInicio(cheio).map((f) => f.id)).toEqual(['hospital_email']);
     expect(faltaNoInicio({ ...cheio, hospitais: [{ ...h, email: 'h@h.com' }] })).toEqual([]);
   });
 
   it('o que a equipe preenche não aparece como falta do médico; os documentos pedidos existem como tipo', () => {
-    for (const campo of QUEM_PREENCHE.equipe) expect(faltaNoInicio({ config: CONFIG_VAZIA, hospitais: [], documentos: [] }).map((f) => f.id)).not.toContain(campo);
+    for (const campo of QUEM_PREENCHE.equipe) expect(faltaNoInicio({ config: CONFIG_VAZIA, hospitais: [] }).map((f) => f.id)).not.toContain(campo);
     for (const d of DOCUMENTOS_DE_PARTIDA) expect(TIPOS_DE_DOCUMENTO).toContain(d.tipo);
-    expect(DOCUMENTOS_DE_PARTIDA.filter((d) => d.obrigatorio).map((d) => d.tipo)).toEqual(['demonstrativo']);
+    expect(DOCUMENTOS_DE_PARTIDA.every((d) => !d.obrigatorio)).toBe(true);
   });
 
   it('situação para a equipe e o passo de volta quando o médico pulou', () => {
-    expect(situacaoDoInicio({ config: CONFIG_VAZIA, hospitais: [], documentos: [] })).toEqual({ status: 'pendente', faltam: 5, documentos: 0 });
+    expect(situacaoDoInicio({ config: CONFIG_VAZIA, hospitais: [], documentos: [] })).toEqual({ status: 'pendente', faltam: 3, documentos: 0 });
     const pulou = { ...estadoDeExemplo(HOJE), config: { ...CONFIG_VAZIA, inicio_status: 'pulado' as const } };
     expect(primeirosPassos(pulou)[0]).toMatchObject({ id: 'inicio', destino: 'inicio', feito: false });
     expect(primeirosPassos(estadoDeExemplo(HOJE)).some((p) => p.id === 'inicio')).toBe(false);

@@ -18,7 +18,7 @@ export const QUEM_PREENCHE: Record<'medico' | 'equipe', readonly string[]> = {
 
 /** Documentos de partida que o formulário pede, com o motivo em uma frase. */
 export const DOCUMENTOS_DE_PARTIDA: { tipo: TipoDeDocumento; titulo: string; porque: string; obrigatorio: boolean }[] = [
-  { tipo: 'demonstrativo', titulo: 'Um demonstrativo de cada hospital', porque: 'Confira os procedimentos e os honorários autorizados para conciliar.', obrigatorio: true },
+  { tipo: 'demonstrativo', titulo: 'Um demonstrativo de cada hospital', porque: 'Confira os procedimentos e os honorários autorizados para conciliar.', obrigatorio: false },
   { tipo: 'pendencias', titulo: 'Sua planilha de pendências atual', porque: 'Guarde a planilha para consultar durante a conferência.', obrigatorio: false },
   { tipo: 'modelo_pendencias', titulo: 'O modelo de planilha que o hospital exige', porque: 'A cobrança sai exatamente no formato que o hospital aceita.', obrigatorio: false },
   { tipo: 'cirurgias', titulo: 'As cirurgias do mês', porque: 'Confira a planilha para registrar os procedimentos e valores previstos.', obrigatorio: false },
@@ -26,9 +26,26 @@ export const DOCUMENTOS_DE_PARTIDA: { tipo: TipoDeDocumento; titulo: string; por
 ];
 
 export type Pendente = { id: string; titulo: string };
+export const TIPOS_PARA_IMPORTAR_NO_INICIO = ['cirurgias', 'demonstrativo'] as const;
+
+export type DocumentosDoInicio = {
+  total: number;
+  pendentes: string[];
+};
+
+export function podeLerDocumentoParaImportacao(d: Documento) {
+  return (d.tipo === 'cirurgias' || d.tipo === 'demonstrativo')
+    && (/\.(xlsx|pdf)$/i.test(d.nome) || d.mime === 'application/pdf' || d.mime.endsWith('spreadsheetml.sheet'));
+}
+
+export function avisoDocumentosPendentes(quantidade: number) {
+  return quantidade === 1
+    ? 'Há 1 documento pendente. Confira e confirme a importação ou resolva as inconsistências indicadas.'
+    : `Há ${quantidade} documentos pendentes. Confira e confirme as importações ou resolva as inconsistências indicadas.`;
+}
 
 /** Respostas obrigatórias que ainda faltam. Vazio = pode concluir. */
-export function faltaNoInicio(estado: Pick<EstadoMedico, 'config' | 'hospitais' | 'documentos'>): Pendente[] {
+export function faltaNoInicio(estado: Pick<EstadoMedico, 'config' | 'hospitais'>): Pendente[] {
   const { config } = estado;
   const reais = estado.hospitais.filter((h) => !h.exemplo);
   const falta: Pendente[] = [];
@@ -36,8 +53,6 @@ export function faltaNoInicio(estado: Pick<EstadoMedico, 'config' | 'hospitais' 
   if (!config.contador_email.trim()) falta.push({ id: 'contador', titulo: 'E-mail do contador' });
   if (reais.length === 0) falta.push({ id: 'hospitais', titulo: 'Pelo menos um hospital' });
   else if (reais.some((h) => !h.email.trim())) falta.push({ id: 'hospital_email', titulo: 'E-mail do setor de honorários de cada hospital' });
-  if (!config.banco_nome.trim()) falta.push({ id: 'banco', titulo: 'Banco onde o pagamento cai' });
-  if (!estado.documentos.some((d) => d.tipo === 'demonstrativo')) falta.push({ id: 'demonstrativo', titulo: 'Um demonstrativo real do hospital' });
   return falta;
 }
 

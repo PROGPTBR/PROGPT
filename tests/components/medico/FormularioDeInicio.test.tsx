@@ -14,16 +14,27 @@ const estado: EstadoMedico = {
 };
 const resposta = (dados: object, status = 200) => new Response(JSON.stringify(dados), { status });
 const chamada = () => fireEvent.click(screen.getByRole('button', { name: 'Continuar' }));
+const continuar = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Continuar' });
+const arquivo = (id: string, tipo: Documento['tipo'], nome: string): Documento =>
+  ({ id, tipo, nome, demonstrativo_id: null, mime: '', tamanho: 100, created_at: '2026-12-01' });
 
 beforeEach(() => vi.stubGlobal('scrollTo', vi.fn()));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-async function abrirHospitais() {
-  render(<FormularioDeInicio estadoInicial={estado} />);
+async function abrirHospitais(inicial = estado) {
+  render(<FormularioDeInicio estadoInicial={inicial} />);
   chamada();
   await screen.findByRole('heading', { name: 'Empresa e contador' });
   chamada();
   await screen.findByRole('heading', { name: 'Hospitais' });
+}
+
+async function abrirDocumentos(documentos: Documento[]) {
+  await abrirHospitais({ ...estado, hospitais: [hospital], documentos });
+  chamada();
+  await screen.findByRole('heading', { name: 'Banco' });
+  chamada();
+  await screen.findByRole('heading', { name: 'Documentos' });
 }
 
 function preencher() {
@@ -70,8 +81,6 @@ describe('primeiro acesso', () => {
   });
 
   it('reprocessa pelo ID do original e só prepara o demonstrativo automaticamente após confirmar as cirurgias', async () => {
-    const arquivo = (id: string, tipo: Documento['tipo'], nome: string): Documento =>
-      ({ id, tipo, nome, demonstrativo_id: null, mime: '', tamanho: 100, created_at: '2026-12-01' });
     const planilha = arquivo('planilha', 'cirurgias', 'cirurgias.xlsx');
     const pdf = arquivo('pdf', 'demonstrativo', 'demonstrativo.pdf');
     let tentativas = 0;
@@ -101,4 +110,84 @@ describe('primeiro acesso', () => {
       '/api/medico/importacoes/importacao', '/api/medico/importacoes/original',
     ]);
   });
+});
+
+describe('controle de documentos do primeiro acesso', () => {
+  const planilha = arquivo('planilha', 'cirurgias', 'cirurgias.xlsx');
+  const pdf = arquivo('pdf', 'demonstrativo', 'demonstrativo.pdf');
+
+  it('bloqueia durante leitura e conferência e libera após a última confirmação', async () => {
+    let pendentes = [planilha.id, pdf.id];
+    const emLeitura = Promise.withResolvers<Response>();
+    const montarPrevia = (doc: Documento) => resposta({ estado: 'aguardando_conferencia',
+      sugestoes: { tipo: doc.tipo, hospital: hospital.nome, hospitalId: hospital.id, competencia: '2026-11' },
+      previa: { id: doc.id, documento: doc, hospital: hospital.nome, hospital_id: hospital.id,
+        competencia: '2026-11', quantidade: 1, valor_total: 2500,
+        linhas: [{ situacao: 'novo', motivo: '', registro: '1', data: '2026-11-03', previsto: 2500 }] },
+    });
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/inicio') && init?.method !== 'PUT') return resposta({ total: 2, pendentes });
+      if (url === '/api/medico') return resposta({ ...estado, hospitais: [hospital], documentos: [planilha, pdf] });
+      if (url.endsWith('/importacoes/original')) {
+        return JSON.parse(String(init?.body)).documentoId === planilha.id ? emLeitura.promise : montarPrevia(pdf);
+      }
+      if (/\/importacoes\/(planilha|pdf)$/.test(url)) {
+        pendentes = pendentes.filter((id) => !url.endsWith(id));
+      }
+      return resposta({});
+    });
+    vi.stubGlobal('fetch', fetcher);
+    await abrirDocumentos([planilha, pdf]);
+    await screen.findByText(/Há 2 documentos pendentes/);
+    await screen.findByText('Processando');
+    expect(continuar().disabled).toBe(true);
+    expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/importacoes/original'))).toHaveLength(1);
+    emLeitura.resolve(montarPrevia(planilha));
+    const confirmarPrimeiro = await screen.findByRole('button', { name: 'Confirmar importação' });
+    expect(continuar().disabled).toBe(true);
+    fireEvent.click(confirmarPrimeiro);
+    await screen.findByText(/Há 1 documento pendente/);
+    expect(continuar().disabled).toBe(true);
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar importação' }));
+    await screen.findByText('Todos os documentos que exigem importação foram conferidos.');
+    expect(continuar().disabled).toBe(false);
+    chamada();
+    await screen.findByRole('heading', { name: 'Quem opera' });
+    expect(fetcher.mock.calls.some(([url, init]) => url.endsWith('/inicio') && init?.body === '{"acao":"avancar_documentos"}')).toBe(true);
+  });
+
+  it('só adia após confirmar o aviso e preserva o original em caso de falha', async () => {
+    const confirmar = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.stubGlobal('confirm', confirmar);
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/inicio') && init?.method !== 'PUT') return resposta({ total: 1, pendentes: [planilha.id] });
+      if (url.endsWith('/importacoes/original')) return resposta({ message: 'Falha de leitura.' }, 409);
+      return resposta({});
+    });
+    vi.stubGlobal('fetch', fetcher);
+    await abrirDocumentos([planilha]);
+    await screen.findByText('Falha no processamento');
+    expect(screen.getByRole('link', { name: planilha.nome }).getAttribute('href')).toContain(planilha.id);
+    expect(continuar().disabled).toBe(true);
+    const depois = screen.getByRole('button', { name: 'Concluir documentos depois' });
+    fireEvent.click(depois);
+    expect(fetcher.mock.calls.some(([url, init]) => url.endsWith('/inicio') && init?.method === 'POST')).toBe(false);
+    fireEvent.click(depois);
+    await screen.findByRole('heading', { name: 'Quem opera' });
+    expect(confirmar).toHaveBeenCalledWith(expect.stringContaining('não alimentarão os indicadores financeiros'));
+    expect(fetcher.mock.calls.some(([, init]) => init?.body === '{"acao":"avancar_documentos","confirmarDocumentosDepois":true}')).toBe(true);
+  });
+
+  it.each([[], [arquivo('modelo', 'modelo_pendencias', 'modelo.xlsx')]])(
+    'avisa e permite avançar sem arquivos de importação',
+    async (...itens) => {
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) =>
+        resposta(url.endsWith('/inicio') && init?.method !== 'PUT' ? { total: 0, pendentes: [] } : {})));
+      await abrirDocumentos(itens);
+      await screen.findByText(/Nenhuma planilha de cirurgias ou demonstrativo foi anexado/);
+      expect(continuar().disabled).toBe(false);
+      chamada();
+      await screen.findByRole('heading', { name: 'Quem opera' });
+    },
+  );
 });
