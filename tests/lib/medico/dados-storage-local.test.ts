@@ -20,6 +20,7 @@ import { carregarEstado, marcarEntradasTratadas } from '@/lib/medico/service';
 import { enviarPelaFila } from '@/lib/medico/outbox';
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 import { gerarPdfDeTexto } from '../../fixtures/medico/pdf-texto';
+import { CNPJ_ALFANUMERICO_SINTETICO, CNPJ_INVALIDO_SINTETICO, CNPJ_NUMERICO_SINTETICO } from '../../fixtures/medico/cnpj-sintetico';
 
 const estado = vi.hoisted(() => ({
   chave: process.env.MEDICO_TEST_LOCAL_SERVICE_ROLE,
@@ -140,8 +141,8 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
     const hospital = randomUUID();
     const remetente = 'hospital@ficticio.example.test';
     const contador = 'contador@ficticio.example.test';
-    const emitente = '11222333000181';
-    const tomador = '12345678000195';
+    const emitente = CNPJ_NUMERICO_SINTETICO;
+    const tomador = CNPJ_ALFANUMERICO_SINTETICO;
     const chave = '9'.repeat(50);
     const hoje = hojeEmBrasilia();
     const dia = (dias: number) => new Date(Date.parse(`${hoje}T12:00:00Z`) + dias * 86400_000).toISOString().slice(0,10);
@@ -191,7 +192,10 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
         id: hospital, user_id: medico, nome: 'Hospital Itaipu', razao_social: 'Hospital Itaipu', email: remetente,
         cnpj: tomador, prazo_pagamento_dias: 3, cobrar_intervalo: 1, pedido_nota_automatico: true, encaminhar_nota_auto: true,
       }));
-      semErro(await db.from('medico_config').insert({ user_id: medico, empresa_cnpj: emitente, contador_email: contador, documentos_auto: true }));
+      semErro(await db.from('medico_config').insert({
+        user_id: medico, empresa_nome: 'Empresa médica fictícia', empresa_cnpj: CNPJ_INVALIDO_SINTETICO,
+        contador_email: contador, documentos_auto: true,
+      }));
       semErro(await db.from('medico_automacao_config').insert([medico, naoPiloto].map((id) => ({
         user_id: id, estado: 'ativa', proxima_execucao_em: new Date(0).toISOString(),
       }))));
@@ -220,6 +224,11 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
       const estadoInicial = await carregarEstado(medico);
       const nota = estadoInicial.demonstrativos[0]!.id;
       expect(estadoInicial.cirurgias.filter((c) => !c.demonstrativo_id)).toHaveLength(2);
+      expect(estadoInicial.config.empresa_cnpj).toBe(CNPJ_INVALIDO_SINTETICO);
+      expect(estado.emails).toHaveLength(0);
+      expect(await fila()).toHaveLength(0);
+      semErro(await db.from('medico_config').update({ empresa_cnpj: emitente }).eq('user_id', medico));
+      await rodar();
       expect(estado.emails).toHaveLength(1);
       expect(estado.emails[0]?.to).toBe(contador);
       const notaPdf = gerarPdfDeTexto([[

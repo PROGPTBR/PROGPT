@@ -7,6 +7,8 @@ import { demonstrativoDoUsuario, carregarEstado, RegraMedica } from './service';
 import { aliasDoMedico } from './integracoes';
 import { pedidoDeNota, type Mensagem } from './mensagens';
 import { medicoEhPiloto } from './pilotos';
+import { empresaMedicaCompleta, hospitalFiscalmenteCompleto } from './identificacao-fiscal';
+import { normalizarCnpj } from '@/lib/validators/cnpj';
 
 const valido = (email: string) => /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email);
 const habilitada = () => process.env.AREA_MEDICA_FATURAMENTO_AUTO === 'true';
@@ -16,6 +18,25 @@ function envioPermitido(userId: string, acao: AcaoOutbox, manual: boolean) {
   if (manual) return acao === 'pedido_nota' || acao === 'envio_nota';
   return medicoEhPiloto(userId) && (acao.startsWith('cobranca_')
     ? process.env.AREA_MEDICA_COBRANCA_AUTO === 'true' : habilitada());
+}
+
+async function identificacaoDoDespacho(userId: string, id: string, acao: AcaoOutbox) {
+  const [nota, config] = await Promise.all([
+    demonstrativoDoUsuario(userId, id),
+    getServerSupabase().from('medico_config').select('empresa_nome, empresa_cnpj, contador_email').eq('user_id', userId).maybeSingle(),
+  ]);
+  if (!nota || nota.d.tipo !== 'hospital' || nota.d.exemplo || nota.hospital.exemplo || config.error || !config.data
+    || !empresaMedicaCompleta(config.data) || !hospitalFiscalmenteCompleto(nota.hospital)) return null;
+  const destino = (acao === 'envio_nota'
+    ? nota.hospital.email_notas || nota.hospital.email_financeiro || nota.hospital.email
+    : config.data.contador_email).trim().toLowerCase();
+  return {
+    destino,
+    emitente: normalizarCnpj(config.data.empresa_cnpj),
+    empresa: config.data.empresa_nome.trim(),
+    tomador: normalizarCnpj(nota.hospital.cnpj ?? ''),
+    hospital: nota.hospital.razao_social?.trim(),
+  };
 }
 
 async function enviarPedido(userId: string, id: string, manual?: { corpo?: string }) {
@@ -31,18 +52,16 @@ async function enviarPedido(userId: string, id: string, manual?: { corpo?: strin
     (!manual && !nota.hospital.pedido_nota_automatico)) return 'ignorado';
   const { hasKey, isSandboxFrom } = getEmailConfigStatus();
   const replyTo = aliasDoMedico(userId) || (manual ? config.medico_email.trim() : '');
-  if (!manual && (!nota.hospital.cnpj || !nota.hospital.razao_social?.trim())) {
-    throw new RegraMedica('Complete o CNPJ e a razão social do hospital para solicitar a nota automaticamente.');
-  }
   const mensagem = pedidoDeNota(nota.d, nota.hospital, config, !!manual);
   if (!hasKey || isSandboxFrom || !valido(mensagem.para.trim()) || !valido(replyTo)) {
     throw new RegraMedica('Confira SMTP, e-mail do contador e endereço de resposta.');
   }
   return enviarPelaFila(userId, id, 'pedido_nota', 1, replyTo, async () => {
-    const atual = await demonstrativoDoUsuario(userId, id);
+    const [atual, cadastro] = await Promise.all([demonstrativoDoUsuario(userId, id), carregarEstado(userId)]);
     if (!atual || atual.d.nota_pedida_em || atual.d.nota_emitida_em ||
       (!manual && !atual.hospital.pedido_nota_automatico)) return null;
-    return { ...mensagem, corpo: manual?.corpo?.trim().slice(0, 20_000) || mensagem.corpo };
+    const pronta = pedidoDeNota(atual.d, atual.hospital, cadastro.config, !!manual);
+    return { ...pronta, corpo: manual?.corpo?.trim().slice(0, 20_000) || pronta.corpo };
   }, { manual: !!manual });
 }
 
@@ -69,6 +88,10 @@ export async function enviarPelaFila(
   const db = getServerSupabase();
   const { from, hasKey, isSandboxFrom } = getEmailConfigStatus();
   if (!hasKey || isSandboxFrom || !valido(replyTo)) return 'ignorado';
+  const fiscal = !manual && (acao === 'pedido_nota' || acao === 'envio_nota' || acao === 'lembrete_contador');
+  if (fiscal && typeof alvo !== 'string') return 'ignorado';
+  const identificacao = fiscal && typeof alvo === 'string' ? await identificacaoDoDespacho(userId, alvo, acao) : null;
+  if (fiscal && !identificacao) return 'ignorado';
   const escopo = typeof alvo === 'string' ? { demonstrativo_id: alvo } : alvo;
   const inscricao = await db.from('medico_outbox').upsert({
     user_id: userId, ...escopo, acao, rodada,
@@ -96,7 +119,8 @@ export async function enviarPelaFila(
   const atualizarReserva = (dados: Record<string, unknown>) => db.from('medico_outbox').update(dados)
     .eq('id', id).eq('user_id', userId).eq('status', 'processando').eq('reserva_token', reservaToken);
   const devolverReserva = () => atualizarReserva({
-    status: 'pendente', tentativas: anteriores, proxima_em: new Date(Date.now() + 3600_000).toISOString(),
+    status: 'pendente', tentativas: anteriores, iniciado_em: null, reserva_token: null, destinatario: null,
+    proxima_em: new Date(Date.now() + 3600_000).toISOString(),
   });
   const tentativa = { p_user_id: userId, p_id: id, p_reserva: reservaToken };
   const mensagem = await preparar();
@@ -113,12 +137,6 @@ export async function enviarPelaFila(
     return 'ignorado';
   }
   const destino = mensagem.para.trim().toLowerCase();
-  const porta = Number(process.env.SMTP_PORT ?? 587);
-  const smtp = nodemailer.createTransport({
-    host: process.env.SMTP_HOST, port: porta, secure: porta === 465, requireTLS: porta !== 465,
-    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD },
-    connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 15_000,
-  });
   if (cobrancaDeNota(acao)) {
     const { data, error } = await db.rpc('autorizar_despacho_cobranca_medica', {
       ...tentativa, p_destinatario: destino, p_saldo_centavos: mensagem.saldoCentavos ?? null,
@@ -130,6 +148,14 @@ export async function enviarPelaFila(
     if (salvo.error) throw new RegraMedica('Não foi possível registrar o destinatário.');
     if (!salvo.data) return 'ignorado';
   }
+  if (identificacao && typeof alvo === 'string') {
+    const atual = await identificacaoDoDespacho(userId, alvo, acao).catch(() => null);
+    if (!atual || atual.destino !== destino || JSON.stringify(atual) !== JSON.stringify(identificacao)) {
+      const { error } = await devolverReserva();
+      if (error) throw new RegraMedica('Não foi possível devolver a reserva fiscal à fila.');
+      return 'ignorado';
+    }
+  }
   if (!envioPermitido(userId, acao, manual)) {
     const { error } = cobrancaDeNota(acao)
       ? await db.rpc('reagendar_cobranca_medica', { ...tentativa, p_proxima: new Date().toISOString(), p_contar_tentativa: false })
@@ -137,6 +163,12 @@ export async function enviarPelaFila(
     if (error) throw new RegraMedica('Não foi possível devolver a reserva à fila.');
     return 'ignorado';
   }
+  const porta = Number(process.env.SMTP_PORT ?? 587);
+  const smtp = nodemailer.createTransport({
+    host: process.env.SMTP_HOST, port: porta, secure: porta === 465, requireTLS: porta !== 465,
+    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD },
+    connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 15_000,
+  });
   let provedorId: string;
   try {
     const info = await smtp.sendMail({

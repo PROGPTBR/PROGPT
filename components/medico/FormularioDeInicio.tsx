@@ -8,6 +8,8 @@ import { avisoDocumentosPendentes, BANCOS, DOCUMENTOS_DE_PARTIDA, documentosDePa
 import { TIPO_DE_DOCUMENTO_LABEL, type EstadoMedico, type Hospital, type MedicoConfig, type TipoDeDocumento } from '@/lib/medico/types';
 import { Botao, CAMPO, chamar, Info, ROTULO } from './ui';
 import { ProcessarOriginais } from './ProcessarOriginais';
+import { CampoCnpj } from './CampoCnpj';
+import { cnpjPreenchidoInvalido } from '@/lib/medico/identificacao-fiscal';
 
 // Formulário de início (sub-projeto 117): uma pergunta por tela. O médico já
 // tem a conta; aqui ele responde só o que a 2B Supply não sabe. Cada passo
@@ -24,12 +26,14 @@ const PASSOS: Passo[] = [
 ];
 
 const ACEITA = '.pdf,.xml,.xlsx,.xls,.docx,.csv,.ofx,.txt,image/*';
-const HOSPITAL_VAZIO = { nome: '', email: '', prazo: '30', meses: '2', dia: '10' };
+const HOSPITAL_VAZIO = { nome: '', email: '', cnpj: '', prazo: '30', meses: '2', dia: '10' };
 const AVISO_ADIAMENTO = 'Os documentos pendentes ainda não alimentarão os indicadores financeiros. Os originais ficam guardados e você pode retomar pela aba Documentos. Deseja concluir os documentos depois?';
 
 export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMedico }) {
   const [estado, setEstado] = useState(estadoInicial);
   const [config, setConfig] = useState<MedicoConfig>(estadoInicial.config);
+  const cnpjGravado = useRef(estadoInicial.config.empresa_cnpj);
+  const cnpjEmpresaInvalido = cnpjPreenchidoInvalido(config.empresa_cnpj);
   const [passo, setPasso] = useState(0);
   const [salvando, setSalvando] = useState(false);
   const [hospital, setHospital] = useState(HOSPITAL_VAZIO);
@@ -72,7 +76,8 @@ export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMed
   }
 
   /** Grava a config atual e anda um passo. */
-  async function avancar(adiarDocumentos = false) {
+  async function avancar(adiarDocumentos = false, adiarCnpj = false) {
+    if (passo === 1 && cnpjEmpresaInvalido && !adiarCnpj) return;
     setSalvando(true);
     if (passo === 4) {
       const r = await chamar<DocumentosDoInicio>('POST', '/inicio', {
@@ -96,15 +101,19 @@ export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMed
     }
     const dados: Record<string, unknown> = { ...config };
     for (const k of ['inicio_status', 'inicio_em', 'grupo_jid', 'grupo_nome']) delete dados[k];
+    if (cnpjEmpresaInvalido || adiarCnpj) delete dados.empresa_cnpj;
     const r = await chamar('PUT', '/inicio', dados);
     setSalvando(false);
     if (!r.ok) return void toast.error(r.mensagem);
+    if (adiarCnpj) setConfig((atual) => ({ ...atual, empresa_cnpj: cnpjGravado.current }));
+    else if (!cnpjEmpresaInvalido) cnpjGravado.current = config.empresa_cnpj;
     setPasso((p) => p + 1);
     window.scrollTo?.({ top: 0 });
   }
 
   async function adicionarHospital() {
     setErroHospital('');
+    if (cnpjPreenchidoInvalido(hospital.cnpj)) return false;
     const nome = hospital.nome.trim();
     const email = hospital.email.trim();
     if (nome.length < 2 || nome.length > 120) {
@@ -122,7 +131,7 @@ export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMed
       return false;
     }
     const r = await chamar<{ hospital: Hospital }>('POST', '/hospitais', {
-      nome, email, prazo_pagamento_dias: prazo, demonstrativo_meses: meses, demonstrativo_dia: dia,
+      nome, email, cnpj: hospital.cnpj || undefined, prazo_pagamento_dias: prazo, demonstrativo_meses: meses, demonstrativo_dia: dia,
     });
     if (!r.ok || !r.dados?.hospital) {
       setErroHospital(r.ok ? 'Não foi possível confirmar o cadastro do hospital. Atualize a página antes de tentar novamente.' : r.mensagem);
@@ -201,9 +210,9 @@ export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMed
           <L rotulo="Razão social da empresa">
             <input {...campo('empresa_nome')} placeholder="Nome Sobrenome Serviços Médicos Ltda" />
           </L>
-          <L rotulo="CNPJ">
-            <input {...campo('empresa_cnpj')} inputMode="numeric" placeholder="00.000.000/0001-00" />
-          </L>
+          <CampoCnpj rotulo="CNPJ da empresa (opcional)" valor={config.empresa_cnpj}
+            alterar={(empresa_cnpj) => setConfig({ ...config, empresa_cnpj })} />
+          {cnpjEmpresaInvalido && <Botao tipo="secundario" desabilitado={salvando} onClick={() => void avancar(false, true)}>Regularizar CNPJ depois</Botao>}
           <div className="grid gap-3 sm:grid-cols-2">
             <L rotulo="Nome do contador">
               <input {...campo('contador_nome')} />
@@ -340,7 +349,9 @@ export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMed
             </div>
           )}
           <div className="col-start-3 row-start-1 justify-self-end">
-            <Botao ocupado={salvando} desabilitado={passo === 4 && (!liberadoDocumentos || pendentes > 0)} onClick={() => void avancar()}>
+            <Botao ocupado={salvando} desabilitado={(passo === 1 && cnpjEmpresaInvalido)
+              || (passo === 2 && cnpjPreenchidoInvalido(hospital.cnpj))
+              || (passo === 4 && (!liberadoDocumentos || pendentes > 0))} onClick={() => void avancar()}>
               {passo === PASSOS.length - 1 ? 'Revisar' : 'Continuar'} <ArrowRight className="h-4 w-4" aria-hidden />
             </Botao>
           </div>
@@ -417,6 +428,7 @@ function Hospitais({ hospitais, recarregar, novo, setNovo, salvando, erro, adici
         <L rotulo="E-mail principal" ajuda="Usado quando o hospital não tem um destinatário específico cadastrado.">
           <input type="email" value={novo.email} onChange={(e) => setNovo({ ...novo, email: e.target.value })} className={CAMPO} />
         </L>
+        <CampoCnpj rotulo="CNPJ do hospital (opcional)" valor={novo.cnpj} alterar={(cnpj) => setNovo({ ...novo, cnpj })} />
         <div className="grid grid-cols-3 gap-2">
           <L rotulo="Paga em (dias)" ajuda="Depois de receber a nota, em quantos dias o hospital costuma pagar.">
             <input value={novo.prazo} onChange={(e) => setNovo({ ...novo, prazo: e.target.value })} inputMode="numeric" className={CAMPO} />
@@ -428,7 +440,7 @@ function Hospitais({ hospitais, recarregar, novo, setNovo, salvando, erro, adici
             <input value={novo.meses} onChange={(e) => setNovo({ ...novo, meses: e.target.value })} inputMode="numeric" className={CAMPO} />
           </L>
         </div>
-        <Botao tipo="secundario" ocupado={salvando} desabilitado={novo.nome.trim().length < 2} onClick={adicionar}>
+        <Botao tipo="secundario" ocupado={salvando} desabilitado={novo.nome.trim().length < 2 || cnpjPreenchidoInvalido(novo.cnpj)} onClick={adicionar}>
           Adicionar hospital
         </Botao>
         <p className="text-xs text-muted-foreground">Continuar também salva os dados preenchidos neste formulário.</p>

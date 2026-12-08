@@ -5,6 +5,7 @@ import { consultarDocumentosDoInicio } from '@/lib/medico/documentos-inicio';
 import { medicoOuErro } from '@/lib/medico/acesso-servidor';
 import { carregarEstado, salvarConfig } from '@/lib/medico/service';
 import { CONFIG_VAZIA } from '@/lib/medico/types';
+import { CNPJ_INVALIDO_SINTETICO, CNPJ_NUMERICO_SINTETICO_FORMATADO } from '../../fixtures/medico/cnpj-sintetico';
 
 vi.mock('@/lib/medico/acesso-servidor', () => ({ medicoOuErro: vi.fn() }));
 vi.mock('@/lib/medico/documentos-inicio', () => ({ consultarDocumentosDoInicio: vi.fn() }));
@@ -20,7 +21,7 @@ beforeEach(() => {
   vi.mocked(medicoOuErro).mockResolvedValue({ id: dono });
   vi.mocked(salvarConfig).mockResolvedValue(true);
   vi.mocked(carregarEstado).mockResolvedValue({
-    config: { ...CONFIG_VAZIA, empresa_nome: 'Empresa fictícia', empresa_cnpj: '11.222.333/0001-81', contador_email: 'contador@example.invalid' },
+    config: { ...CONFIG_VAZIA, empresa_nome: 'Empresa fictícia', empresa_cnpj: CNPJ_NUMERICO_SINTETICO_FORMATADO, contador_email: 'contador@example.invalid' },
     hospitais: [{ id: 'h1', nome: 'Hospital fictício', email: 'hospital@example.invalid', prazo_pagamento_dias: 30, exemplo: false }],
     documentos: [], cirurgias: [], demonstrativos: [], entradas: [], conta: null, movimentos: [], indicacoes: [],
   });
@@ -50,6 +51,17 @@ describe('validação documental no servidor', () => {
     expect((await post({ acao: 'avancar_documentos' })).status).toBe(200);
     expect((await post({ acao: 'concluir' })).status).toBe(200);
     expect(salvarConfig).toHaveBeenCalledWith(dono, expect.objectContaining({ inicio_status: 'respondido' }));
+  });
+
+  it('libera o cadastro com pendência fiscal e conserva o CNPJ legado', async () => {
+    vi.mocked(consultarDocumentosDoInicio).mockResolvedValue({ total: 0, pendentes: [] });
+    const estado = await carregarEstado(dono);
+    vi.mocked(carregarEstado).mockResolvedValue({ ...estado, config: { ...estado.config, empresa_cnpj: CNPJ_INVALIDO_SINTETICO } });
+    const incompleto = await post({ acao: 'concluir' });
+    expect(incompleto.status).toBe(409);
+    expect(await incompleto.json()).toMatchObject({ faltam: [expect.objectContaining({ id: 'empresa' })] });
+    expect((await post({ acao: 'pular' })).status).toBe(200);
+    expect(salvarConfig).toHaveBeenCalledWith(dono, { inicio_status: 'pulado', inicio_em: expect.any(String) });
   });
 
   it('falha de forma segura se o status documental não está disponível', async () => {

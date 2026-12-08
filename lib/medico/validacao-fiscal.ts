@@ -4,11 +4,13 @@ import { z } from 'zod';
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 import { normalizarDocumento, dataDocumento } from './documento-leitura';
 import { medicoEhPiloto } from './pilotos';
+import { isValidCnpj, normalizarCnpj } from '@/lib/validators/cnpj';
 
 const retorno = z.object({
   chave: z.string().regex(/^\d{50}$/), sha256: z.string().regex(/^[a-f0-9]{64}$/),
   situacao: z.enum(['autorizada', 'cancelada', 'substituida', 'desconhecida']),
-  emitenteCnpj: z.string().regex(/^\d{14}$/), tomadorCnpj: z.string().regex(/^\d{14}$/),
+  emitenteCnpj: z.string().refine(isValidCnpj).transform(normalizarCnpj),
+  tomadorCnpj: z.string().refine(isValidCnpj).transform(normalizarCnpj),
   tomadorRazaoSocial: z.string().min(1).max(300), numero: z.string().regex(/^\d{1,13}$/),
   emitidaEm: z.string().refine((s) => dataDocumento(s) === s),
   brutoCentavos: z.number().int().positive(), liquidoCentavos: z.number().int().positive(),
@@ -38,10 +40,13 @@ export async function validarNfseNacional(userId: string, xml: Buffer, esperado:
   emitente: string; tomador: string; razao: string; total: number; pedidoEm: string;
 }) {
   if (!medicoEhPiloto(userId)) return { ok: false, motivo: 'Validação fiscal automática indisponível para esta conta.' } as const;
+  if (!isValidCnpj(esperado.emitente) || !isValidCnpj(esperado.tomador) || !esperado.razao.trim()) {
+    return { ok: false, motivo: 'Regularize a identificação fiscal da empresa médica e do hospital.' } as const;
+  }
   const chave = chaveNfseNacional(xml);
   const destino = process.env.AREA_MEDICA_VALIDACAO_FISCAL_URL;
   const token = process.env.AREA_MEDICA_VALIDACAO_FISCAL_TOKEN;
-  if (!chave || !destino || !token || !esperado.razao) return { ok: false, motivo: 'Validação fiscal automática indisponível para este original.' } as const;
+  if (!chave || !destino || !token) return { ok: false, motivo: 'Validação fiscal automática indisponível para este original.' } as const;
   try {
     const url = new URL(destino);
     if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Configuração fiscal inválida');
@@ -56,7 +61,7 @@ export async function validarNfseNacional(userId: string, xml: Buffer, esperado:
       return { ok: false, chave, situacao: verificada.situacao, motivo: `Situação informada pelo verificador fiscal: ${verificada.situacao}.` } as const;
     }
     if (verificada.sha256 !== createHash('sha256').update(xml).digest('hex') ||
-      verificada.emitenteCnpj !== esperado.emitente.replace(/\D/g, '') || verificada.tomadorCnpj !== esperado.tomador.replace(/\D/g, '') ||
+      verificada.emitenteCnpj !== normalizarCnpj(esperado.emitente) || verificada.tomadorCnpj !== normalizarCnpj(esperado.tomador) ||
       normalizarDocumento(verificada.tomadorRazaoSocial) !== normalizarDocumento(esperado.razao) ||
       verificada.brutoCentavos !== Math.round(esperado.total * 100) || verificada.liquidoCentavos > verificada.brutoCentavos ||
       verificada.emitidaEm < esperado.pedidoEm || verificada.emitidaEm > hojeEmBrasilia()) {

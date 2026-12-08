@@ -1,0 +1,6 @@
+// Bases com ordem 0000, geradas somente para testar os dígitos verificadores.
+export const CNPJ_NUMERICO_SINTETICO = '99123456000025';
+export const CNPJ_NUMERICO_SINTETICO_FORMATADO = '99.123.456/0000-25';
+export const CNPJ_ALFANUMERICO_SINTETICO = 'QATESTAB000084';
+export const CNPJ_ALFANUMERICO_SINTETICO_FORMATADO = 'QA.TES.TAB/0000-84';
+export const CNPJ_INVALIDO_SINTETICO = '00.000.000/0000-00';

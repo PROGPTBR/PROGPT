@@ -22,9 +22,11 @@ describe('formulário de início', () => {
     expect(faltaNoInicio({ config: CONFIG_VAZIA, hospitais: [] }).map((f) => f.id)).toEqual(['empresa', 'contador', 'hospitais']);
     const ex = estadoDeExemplo(HOJE);
     const h = { ...ex.hospitais[0]!, exemplo: false, email: '' };
-    const cheio = { config: { ...ex.config, empresa_nome: 'X Ltda', empresa_cnpj: '00.000.000/0001-00', banco_nome: '' }, hospitais: [h], documentos: [doc('demonstrativo')] };
+    const cheio = { config: { ...ex.config, empresa_nome: 'X Ltda', empresa_cnpj: '99.123.456/0000-25', banco_nome: '' }, hospitais: [h], documentos: [doc('demonstrativo')] };
     expect(faltaNoInicio(cheio).map((f) => f.id)).toEqual(['hospital_email']);
     expect(faltaNoInicio({ ...cheio, hospitais: [{ ...h, email: 'h@h.com' }] })).toEqual([]);
+    expect(faltaNoInicio({ ...cheio, config: { ...cheio.config, empresa_cnpj: '00.000.000/0000-00' } }))
+      .toContainEqual({ id: 'empresa', titulo: 'Regularizar o CNPJ da empresa que emite as notas' });
   });
 
   it('o que a equipe preenche não aparece como falta do médico; os documentos pedidos existem como tipo', () => {

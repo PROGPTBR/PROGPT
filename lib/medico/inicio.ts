@@ -1,4 +1,5 @@
 import type { Documento, EstadoMedico, TipoDeDocumento } from './types';
+import { cnpjPreenchidoInvalido, empresaMedicaCompleta } from './identificacao-fiscal';
 
 // Formulário de início (sub-projeto 117). PURO.
 //
@@ -49,7 +50,10 @@ export function faltaNoInicio(estado: Pick<EstadoMedico, 'config' | 'hospitais'>
   const { config } = estado;
   const reais = estado.hospitais.filter((h) => !h.exemplo);
   const falta: Pendente[] = [];
-  if (!config.empresa_nome.trim() || !config.empresa_cnpj.trim()) falta.push({ id: 'empresa', titulo: 'Empresa que emite as notas (razão social e CNPJ)' });
+  if (!empresaMedicaCompleta(config)) falta.push({
+    id: 'empresa',
+    titulo: cnpjPreenchidoInvalido(config.empresa_cnpj) ? 'Regularizar o CNPJ da empresa que emite as notas' : 'Empresa que emite as notas (razão social e CNPJ)',
+  });
   if (!config.contador_email.trim()) falta.push({ id: 'contador', titulo: 'E-mail do contador' });
   if (reais.length === 0) falta.push({ id: 'hospitais', titulo: 'Pelo menos um hospital' });
   else if (reais.some((h) => !h.email.trim())) falta.push({ id: 'hospital_email', titulo: 'E-mail do setor de honorários de cada hospital' });

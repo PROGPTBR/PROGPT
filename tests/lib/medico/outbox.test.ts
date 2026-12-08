@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CNPJ_ALFANUMERICO_SINTETICO, CNPJ_INVALIDO_SINTETICO, CNPJ_NUMERICO_SINTETICO } from '../../fixtures/medico/cnpj-sintetico';
 
 const mocks = vi.hoisted(() => {
   const sendMail = vi.fn();
   const writes: Record<string, unknown>[] = [];
+  const configFiscal = { empresa_nome: 'Empresa fictícia', empresa_cnpj: '', contador_email: 'contador@example.invalid' };
+  const hospitalFiscal = { nome: 'Hospital fictício', razao_social: 'Hospital fictício', cnpj: '', email: 'hospital@example.invalid' };
   const db = {
     rpc: vi.fn(),
-    from: vi.fn(() => {
+    from: vi.fn((tabela: string) => {
       const query = {
         select: vi.fn(() => query),
         eq: vi.fn(() => query),
@@ -14,12 +17,12 @@ const mocks = vi.hoisted(() => {
         limit: vi.fn(async () => ({ data: [] })),
         upsert: vi.fn(async () => ({ error: null })),
         update: vi.fn((dados: Record<string, unknown>) => { writes.push(dados); return query; }),
-        maybeSingle: vi.fn(async () => ({ data: { id: 'outbox', tentativas: 0 } })),
+        maybeSingle: vi.fn(async () => ({ data: tabela === 'medico_config' ? configFiscal : { id: 'outbox', tentativas: 0 } })),
       };
       return query;
     }),
   };
-  return { sendMail, writes, db };
+  return { sendMail, writes, db, configFiscal, hospitalFiscal };
 });
 
 vi.mock('nodemailer', () => ({ default: { createTransport: () => ({ sendMail: mocks.sendMail }) } }));
@@ -31,7 +34,7 @@ vi.mock('@/lib/medico/service', () => ({
   carregarEstado: async () => ({ config: { contador_email: 'contador@example.invalid' } }),
   demonstrativoDoUsuario: async () => ({
     d: { tipo: 'hospital', itens: [], valor_total: 100 },
-    hospital: { nome: 'Hospital fictício' },
+    hospital: mocks.hospitalFiscal,
   }),
 }));
 
@@ -45,6 +48,9 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe('envio de pedido de nota via fila', () => {
   beforeEach(() => {
+    mocks.configFiscal.empresa_nome = 'Empresa fictícia';
+    mocks.configFiscal.empresa_cnpj = CNPJ_NUMERICO_SINTETICO;
+    mocks.hospitalFiscal.cnpj = CNPJ_ALFANUMERICO_SINTETICO;
     mocks.writes.length = 0;
     mocks.sendMail.mockReset();
     mocks.db.rpc.mockReset().mockResolvedValue({ data: false });
@@ -102,4 +108,38 @@ describe('envio de pedido de nota via fila', () => {
     expect(mocks.sendMail).not.toHaveBeenCalled();
     expect(mocks.writes.at(-1)).toMatchObject({ status: 'pendente', tentativas: 0 });
   });
+
+  it.each<AcaoOutbox>(['pedido_nota', 'envio_nota', 'lembrete_contador'])(
+    'impede %s quando a empresa tem CNPJ legado inválido ou o hospital não tem CNPJ',
+    async (acao) => {
+      vi.stubEnv('AREA_MEDICA_AUTOMACOES_PILOTOS', piloto);
+      vi.stubEnv('AREA_MEDICA_FATURAMENTO_AUTO', 'true');
+      const preparar = vi.fn();
+      mocks.configFiscal.empresa_cnpj = CNPJ_INVALIDO_SINTETICO;
+      expect(await enviarPelaFila(piloto, 'nota', acao, 1, replyTo, preparar)).toBe('ignorado');
+      mocks.configFiscal.empresa_cnpj = CNPJ_NUMERICO_SINTETICO;
+      mocks.hospitalFiscal.cnpj = '';
+      expect(await enviarPelaFila(piloto, 'nota', acao, 1, replyTo, preparar)).toBe('ignorado');
+      expect(preparar).not.toHaveBeenCalled();
+      expect(mocks.sendMail).not.toHaveBeenCalled();
+      expect(mocks.writes).toEqual([]);
+    },
+  );
+
+  it.each<AcaoOutbox>(['pedido_nota', 'envio_nota', 'lembrete_contador'])(
+    'devolve a reserva de %s se os dados fiscais mudarem antes do SMTP',
+    async (acao) => {
+      vi.stubEnv('AREA_MEDICA_AUTOMACOES_PILOTOS', piloto);
+      vi.stubEnv('AREA_MEDICA_FATURAMENTO_AUTO', 'true');
+      const preparar = async () => {
+        mocks.hospitalFiscal.cnpj = CNPJ_INVALIDO_SINTETICO;
+        const para = acao === 'envio_nota' ? mocks.hospitalFiscal.email : mocks.configFiscal.contador_email;
+        return { para, assunto: 'Teste', corpo: 'Teste' };
+      };
+      expect(await enviarPelaFila(piloto, 'nota', acao, 1, replyTo, preparar)).toBe('ignorado');
+      expect(mocks.writes[0]).toMatchObject({ status: 'processando', tentativas: 1 });
+      expect(mocks.writes.at(-1)).toMatchObject({ status: 'pendente', reserva_token: null, tentativas: 0 });
+      expect(mocks.sendMail).not.toHaveBeenCalled();
+    },
+  );
 });

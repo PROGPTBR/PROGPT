@@ -19,7 +19,7 @@ export async function POST(req: Request, { params }: { params: { recurso: string
   try {
     if (params.recurso === 'hospitais') {
       const body = HospitalSchema.safeParse(json);
-      if (!body.success) return invalido('Informe o nome do hospital.');
+      if (!body.success) return invalido(body.error.flatten().fieldErrors.cnpj?.[0] ?? 'Informe o nome do hospital.');
       const hospital = await criarHospital(u.id, body.data);
       if (!hospital) return NextResponse.json({ error: 'persist_failed', message: 'Não foi possível salvar agora.' }, { status: 500 });
       return NextResponse.json({ hospital });

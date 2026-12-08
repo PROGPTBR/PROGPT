@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cabecalhosDeResposta, referenciasOutbox } from '@/lib/medico/correlacao-email';
 import { chaveNfseNacional, validarNfseNacional } from '@/lib/medico/validacao-fiscal';
 import { rodadaDeEnvio } from '@/lib/medico/faturamento-automatico';
+import { CNPJ_NUMERICO_SINTETICO, CNPJ_ALFANUMERICO_SINTETICO, CNPJ_INVALIDO_SINTETICO } from '../../fixtures/medico/cnpj-sintetico';
 
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
@@ -10,7 +11,7 @@ const a = 'ec393dc4-8020-40a2-afd4-b2ad0b96de10';
 const b = '7d35a7dc-975c-4297-93c2-31a2a7146ada';
 const chave = '1'.repeat(50);
 const xml = Buffer.from(`<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS${chave}"/></NFSe>`);
-const esperado = { emitente: '11111111000111', tomador: '22222222000122', razao: 'Hospital Fictício', total: 100, pedidoEm: '2026-01-01' };
+const esperado = { emitente: CNPJ_NUMERICO_SINTETICO, tomador: CNPJ_ALFANUMERICO_SINTETICO, razao: 'Hospital Fictício', total: 100, pedidoEm: '2026-01-01' };
 
 describe('automação de e-mail sem acesso externo', () => {
   it('usa a referência da resposta direta e rejeita referências conflitantes no assunto', () => {
@@ -32,6 +33,7 @@ describe('automação de e-mail sem acesso externo', () => {
     const fetch = vi.fn(async () => Response.json(dados));
     vi.stubGlobal('fetch', fetch);
     expect(await validarNfseNacional(b, xml, esperado)).toMatchObject({ ok: false });
+    expect(await validarNfseNacional(a, xml, { ...esperado, emitente: CNPJ_INVALIDO_SINTETICO })).toMatchObject({ ok: false });
     expect(fetch).not.toHaveBeenCalled();
     expect(await validarNfseNacional(a, xml, esperado)).toMatchObject({ ok: true });
     expect(fetch.mock.calls).toHaveLength(1);

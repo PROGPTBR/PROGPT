@@ -11,8 +11,9 @@ Este procedimento inicializa o projeto Supabase separado `2bsupply-medico-hml` p
 | `0043–0065` | Perfis, fornecedores, cockpit/plataforma, contratos, compras e atualizações. `0048` recupera alterações históricas de perfis e planos feitas fora da cadeia. A view administrativa ganha novas colunas no fim em `0051` e `0053`. `0056` cria os campos de quantidade e e-mails na assinatura. `0057` cria a tabela de licenças e a RPC de acesso. Ambos seguem na ordem original. `0063` cria o bucket privado de recebimento. |
 | `0066–0079`, `20261203202758`, `20261204164507`, `20261207002142` | Fundação médica, recebimento, geração de documentos, agendador, reinicialização e importação. Dependem de `profiles`, `auth.users`, `storage.buckets`, `storage.objects` e papéis do Supabase. Originais e backups médicos são privados. |
 | `20261207192440` a `20261207203656` | Seis arquivos, na ordem financeiro, hospital, outbox, fluxo de e-mail, reserva do agendador e proteção de despacho. O fluxo de e-mail altera constraints criadas pela outbox. A proteção de despacho usa a outbox ampliada e substitui a rotina de reserva. Todos foram aplicados na cadeia integral local. |
+| `20261208194303` | Amplia a constraint de formato do CNPJ de hospitais para aceitar o formato alfanumérico. Mantém o valor em branco e os valores numéricos existentes. |
 
-Os 91 arquivos têm 89 versões numéricas distintas. Não use `supabase db push` com essa pasta para inicializar o banco vazio. O controle nativo usa a versão numérica como identidade. No dry-run local da CLI 3.5.0, o plano listou ambos os pares e omitiu `00000000000000_init.sql`. O bootstrap usa a ordem alfabética pelo **nome completo**, sem renomear arquivos históricos. `bootstrap_area_medica.arquivos` guarda a ordem e os SHA-256 do texto-fonte e do texto aplicado em UTF-8 com quebra de linha LF. Os 91 arquivos, o complemento de permissões e as verificações são registrados nessa tabela privada. `supabase_migrations.schema_migrations` fica intacta.
+Os 91 arquivos históricos têm 89 versões numéricas distintas. Com a migration de CNPJ, o bootstrap executa 92 migrations. Não use `supabase db push` com essa pasta para inicializar o banco vazio. O controle nativo usa a versão numérica como identidade. No dry-run local da CLI 3.5.0, o plano listou ambos os pares e omitiu `00000000000000_init.sql`. O bootstrap usa a ordem alfabética pelo **nome completo**, sem renomear arquivos históricos. `bootstrap_area_medica.arquivos` guarda a ordem e os SHA-256 do texto-fonte e do texto aplicado em UTF-8 com quebra de linha LF. As 92 migrations, o complemento de permissões e as verificações são registrados nessa tabela privada. `supabase_migrations.schema_migrations` fica intacta.
 
 O teste anterior da Área Médica usava um Supabase Docker descartável com uma **seleção** de migrations médicas, além do ensaio com PGlite. Os scripts `apply_migrations.py` e `apply-migration.cjs` fazem execução SQL direta, mas usam configurações de conexão locais que podem apontar para outro projeto e não fazem o controle de destino e permissões deste bootstrap. O novo gerador só lê arquivos e escreve SQL.
 
@@ -94,3 +95,14 @@ psql -X -W -v ON_ERROR_STOP=1 -c \
 A consulta inicial deve mostrar `postgres` como banco e papel efetivo e a coluna `profiles` vazia. Se o pooler com a referência confirmada devolver outro resultado, interrompa. O SQL também se recusa a prosseguir diante de objetos existentes da aplicação, usuários do Auth, histórico nativo preenchido ou outro bootstrap em andamento.
 
 Se houver erro antes de `COMMIT`, o PostgreSQL desfaz o lote automaticamente. Confirme que `public.profiles` e `bootstrap_area_medica.arquivos` continuam ausentes antes de corrigir a causa e repetir. Depois de um bootstrap bem-sucedido, execute apenas `verificar.sql` para conferência. Mantenha evolução incremental em um procedimento que use o registro desta homologação. Evite misturar o registro com `db push` ou `migration repair`. A regularização de versões duplicadas para uso da CLI em produção exigiria inventário independente e revisão de paridade, fora deste procedimento.
+
+## Atualizar um banco de homologação inicializado com 91 migrations
+
+Confirme a conexão de homologação pelos passos acima e consulte `pg_get_constraintdef(oid)` em `pg_constraint` para o nome `medico_hospitais_cnpj_check` e a tabela `public.medico_hospitais`. Se a constraint ainda aceitar somente dígitos, aplique somente a migration incremental, em transação, antes de disponibilizar o cadastro alfanumérico. Registre o SHA do arquivo no registro operacional da homologação. Se a constraint já aceitar a base alfanumérica, a migration já está refletida no schema.
+
+```bash
+psql -X -W --single-transaction -v ON_ERROR_STOP=1 \
+  -f supabase/migrations/20261208194303_area_medica_cnpj_alfanumerico.sql
+```
+
+Para homologar com dados fictícios, use `99.123.456/0000-25` (numérico válido), `QA.TES.TAB/0000-84` (alfanumérico válido), `00.000.000/0000-00` (inválido) e o campo em branco. Os dois exemplos válidos usam ordem de estabelecimento `0000` e servem para conferir o algoritmo de dígitos, sem consultar cadastros fiscais.

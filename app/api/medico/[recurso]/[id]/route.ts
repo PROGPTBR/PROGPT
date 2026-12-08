@@ -33,13 +33,14 @@ export async function PATCH(req: Request, ctx: Ctx) {
   const e = await entrada(ctx);
   if (e instanceof NextResponse) return e;
   const json = await req.json().catch(() => null);
-  const invalido = () => NextResponse.json({ error: 'invalid_body', message: 'Confira os dados.' }, { status: 400 });
+  const invalido = (message = 'Confira os dados.') => NextResponse.json({ error: 'invalid_body', message }, { status: 400 });
   const vazio = (d: object) => Object.keys(d).length === 0;
   try {
     let ok: boolean;
     if (e.recurso === 'hospitais') {
       const body = HospitalSchema.partial().safeParse(json);
-      if (!body.success || vazio(body.data)) return invalido();
+      if (!body.success) return invalido(body.error.flatten().fieldErrors.cnpj?.[0]);
+      if (vazio(body.data)) return invalido();
       ok = await atualizarHospital(e.userId, e.id, body.data);
     } else if (e.recurso === 'cirurgias') {
       const body = CirurgiaPatchSchema.safeParse(json);

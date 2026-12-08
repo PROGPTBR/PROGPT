@@ -7,11 +7,13 @@ const root = join(__dirname, '..', 'supabase');
 const pasta = join(root, 'migrations');
 const controle = join(root, 'bootstrap-area-medica');
 const sha256Historico = '9580f9dedc31d5f49e0664eec9adaa8fb2d955ea56dd7358756cea9f87dd20a0';
+const arquivoCnpjMedico = '20261208194303_area_medica_cnpj_alfanumerico.sql';
+const sha256CnpjMedico = 'ce57b0699633d2055babdabd30c9d3d8534bfe7542d3c7649a52cdc11aa6d790';
 const arquivos = readdirSync(pasta).filter((nome) => nome.endsWith('.sql')).sort();
 const lerSql = (p) => readFileSync(p, 'utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
 const hash = (sql) => createHash('sha256').update(sql, 'utf8').digest('hex');
 
-if (arquivos.length !== 91 || arquivos.some((nome) => !/^\d{14}_[a-z0-9_]+\.sql$/.test(nome))) {
+if (arquivos.length !== 92 || arquivos.at(-1) !== arquivoCnpjMedico || arquivos.some((nome) => !/^\d{14}_[a-z0-9_]+\.sql$/.test(nome))) {
   throw new Error('O conjunto histórico mudou. Revise o plano de bootstrap antes de prosseguir.');
 }
 
@@ -25,8 +27,11 @@ const entrada = arquivos.map((nome) => {
   }
   return { nome, original, sql };
 });
-if (hash(entrada.map(({ nome, original }) => `${nome}:${hash(original)}`).join('\n')) !== sha256Historico) {
+if (hash(entrada.slice(0, 91).map(({ nome, original }) => `${nome}:${hash(original)}`).join('\n')) !== sha256Historico) {
   throw new Error('As migrations não correspondem ao histórico auditado do candidato 55f768c.');
+}
+if (hash(entrada.at(-1).original) !== sha256CnpjMedico) {
+  throw new Error('A migration incremental de CNPJ mudou. Revise o plano de bootstrap.');
 }
 for (const nome of ['permissoes.sql', 'verificar.sql']) {
   const sql = lerSql(join(controle, nome));

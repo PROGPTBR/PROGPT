@@ -6,6 +6,8 @@ import { Plus, Trash2 } from 'lucide-react';
 import { lerRegua, reguaDo, reguaTexto } from '@/lib/medico/regua';
 import { normalizarDocumento } from '@/lib/medico/documento-leitura';
 import type { Hospital } from '@/lib/medico/types';
+import { cnpjPreenchidoInvalido } from '@/lib/medico/identificacao-fiscal';
+import { CampoCnpj } from './CampoCnpj';
 import { Botao, CAMPO, CARTAO, ROTULO, type PropsDaAba, Info } from './ui';
 
 // Cadastros: os hospitais onde o médico opera, o contador que emite as notas
@@ -14,21 +16,25 @@ import { Botao, CAMPO, CARTAO, ROTULO, type PropsDaAba, Info } from './ui';
 export function Cadastros({ estado, enviar }: PropsDaAba) {
   const [config, setConfig] = useState(estado.config);
   const [salvando, setSalvando] = useState(false);
-  const [novo, setNovo] = useState({ nome: '', email: '', prazo: '30' });
+  const [novo, setNovo] = useState({ nome: '', email: '', prazo: '30', cnpj: '' });
   const [criando, setCriando] = useState(false);
+  const cnpjInvalido = cnpjPreenchidoInvalido(config.empresa_cnpj);
 
   async function salvarConfig() {
+    if (cnpjInvalido && config.empresa_cnpj !== estado.config.empresa_cnpj) return;
     setSalvando(true);
     const { medico_nome, contador_nome, contador_email, empresa_nome, empresa_cnpj, crm, especialidade, contato } = config;
-    await enviar('PUT', '/config', { medico_nome, contador_nome, contador_email, empresa_nome, empresa_cnpj, crm, especialidade, contato }, 'Dados salvos.');
+    await enviar('PUT', '/config', { medico_nome, contador_nome, contador_email, empresa_nome,
+      empresa_cnpj: cnpjInvalido ? undefined : empresa_cnpj, crm, especialidade, contato }, 'Dados salvos.');
     setSalvando(false);
   }
 
   async function criar() {
+    if (cnpjPreenchidoInvalido(novo.cnpj)) return;
     setCriando(true);
-    const ok = await enviar('POST', '/hospitais', { nome: novo.nome, email: novo.email, prazo_pagamento_dias: Number(novo.prazo) || 30 }, 'Hospital cadastrado.');
+    const ok = await enviar('POST', '/hospitais', { nome: novo.nome, email: novo.email, cnpj: novo.cnpj, prazo_pagamento_dias: Number(novo.prazo) || 30 }, 'Hospital cadastrado.');
     setCriando(false);
-    if (ok) setNovo({ nome: '', email: '', prazo: '30' });
+    if (ok) setNovo({ nome: '', email: '', prazo: '30', cnpj: '' });
   }
 
   return (
@@ -54,8 +60,9 @@ export function Cadastros({ estado, enviar }: PropsDaAba) {
             <span className={ROTULO}>Prazo (dias)</span>
             <input value={novo.prazo} onChange={(e) => setNovo({ ...novo, prazo: e.target.value })} inputMode="numeric" className={CAMPO} />
           </label>
+          <CampoCnpj className="sm:col-span-6" rotulo="CNPJ do novo hospital (opcional)" valor={novo.cnpj} alterar={(cnpj) => setNovo({ ...novo, cnpj })} />
           <div className="sm:col-span-6">
-            <Botao ocupado={criando} desabilitado={novo.nome.trim().length < 2} onClick={criar}>
+            <Botao ocupado={criando} desabilitado={novo.nome.trim().length < 2 || cnpjPreenchidoInvalido(novo.cnpj)} onClick={criar}>
               <Plus className="h-4 w-4" aria-hidden /> Cadastrar hospital
             </Botao>
           </div>
@@ -88,10 +95,8 @@ export function Cadastros({ estado, enviar }: PropsDaAba) {
               <span className={ROTULO}>Empresa (razão social)</span>
               <input value={config.empresa_nome} onChange={(e) => setConfig({ ...config, empresa_nome: e.target.value })} className={CAMPO} />
             </label>
-            <label>
-              <span className={ROTULO}>CNPJ</span>
-              <input value={config.empresa_cnpj} onChange={(e) => setConfig({ ...config, empresa_cnpj: e.target.value })} inputMode="numeric" className={CAMPO} />
-            </label>
+            <CampoCnpj rotulo="CNPJ da empresa (opcional)" valor={config.empresa_cnpj}
+              alterar={(empresa_cnpj) => setConfig({ ...config, empresa_cnpj })} />
             <label>
               <span className={ROTULO}>CRM</span>
               <input value={config.crm} onChange={(e) => setConfig({ ...config, crm: e.target.value })} className={CAMPO} />
@@ -106,7 +111,7 @@ export function Cadastros({ estado, enviar }: PropsDaAba) {
             </label>
           </div>
           <div>
-            <Botao ocupado={salvando} onClick={salvarConfig}>
+            <Botao ocupado={salvando} desabilitado={cnpjInvalido && config.empresa_cnpj !== estado.config.empresa_cnpj} onClick={salvarConfig}>
               Salvar
             </Botao>
           </div>
@@ -136,6 +141,8 @@ function LinhaDoHospital({ h, enviar, homonimo }: { h: Hospital; enviar: PropsDa
   const [meses, setMeses] = useState(String(h.demonstrativo_meses ?? 2));
   const [dia, setDia] = useState(String(h.demonstrativo_dia ?? 10));
   const [regua, setRegua] = useState(reguaTexto(reguaDo(h)));
+  const cnpjInvalido = cnpjPreenchidoInvalido(contatos.cnpj);
+  const cnpjInvalidoAlterado = cnpjInvalido && contatos.cnpj !== (h.cnpj ?? '');
   const mudou = email !== h.email || prazo !== String(h.prazo_pagamento_dias) || meses !== String(h.demonstrativo_meses ?? 2) || dia !== String(h.demonstrativo_dia ?? 10) || regua !== reguaTexto(reguaDo(h));
   const entre = (v: string, min: number, max: number, padrao: number) => Math.min(max, Math.max(min, Number(v) || padrao));
 
@@ -144,6 +151,7 @@ function LinhaDoHospital({ h, enviar, homonimo }: { h: Hospital; enviar: PropsDa
       <div className="sm:col-span-2">
         <span className={ROTULO}>Hospital</span>
         <div className="flex h-10 items-center text-sm font-medium">{h.nome}</div>
+        {cnpjPreenchidoInvalido(h.cnpj ?? '') && <p className="text-xs text-amber-800">Pendência fiscal: regularize o CNPJ em Identificação.</p>}
       </div>
       <label className="sm:col-span-2">
         <span className={ROTULO}>E-mail</span>
@@ -221,7 +229,10 @@ function LinhaDoHospital({ h, enviar, homonimo }: { h: Hospital; enviar: PropsDa
           {([
             ['nome', 'Nome do hospital'], ['cnpj', 'CNPJ'], ['razao_social', 'Razão social'], ['emails_demonstrativos', 'Remetentes de demonstrativos (separados por vírgula)'],
             ['email_notas', 'E-mail para notas'], ['email_cobrancas', 'E-mail para cobranças'], ['email_financeiro', 'E-mail do financeiro'],
-          ] as const).map(([chave, titulo]) => (
+          ] as const).map(([chave, titulo]) => chave === 'cnpj' ? (
+            <CampoCnpj key={chave} rotulo="CNPJ do hospital (opcional)" valor={contatos.cnpj}
+              alterar={(cnpj) => setContatos({ ...contatos, cnpj })} />
+          ) : (
             <label key={chave}><span className={ROTULO}>{titulo}</span>
               <input className={CAMPO} value={contatos[chave]} onChange={(e) => setContatos({ ...contatos, [chave]: e.target.value })} />
             </label>
@@ -230,8 +241,8 @@ function LinhaDoHospital({ h, enviar, homonimo }: { h: Hospital; enviar: PropsDa
             <input type="checkbox" checked={contatos.pedido_nota_automatico} onChange={(e) => setContatos({ ...contatos, pedido_nota_automatico: e.target.checked })} />
             Autorizar solicitação automática ao contador quando o faturamento automático estiver disponível
           </label>
-          <div><Botao tipo="secundario" onClick={() => void enviar('PATCH', `/hospitais/${h.id}`, {
-            ...contatos, emails_demonstrativos: contatos.emails_demonstrativos.split(/[,;\s]+/).filter(Boolean),
+          <div><Botao tipo="secundario" desabilitado={cnpjInvalidoAlterado} onClick={() => void enviar('PATCH', `/hospitais/${h.id}`, {
+            ...contatos, cnpj: cnpjInvalido ? undefined : contatos.cnpj, emails_demonstrativos: contatos.emails_demonstrativos.split(/[,;\s]+/).filter(Boolean),
           }, 'Cadastro atualizado.')}>Salvar identificação e contatos</Botao></div>
         </div>
       </details>

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FormularioDeInicio } from '@/components/medico/FormularioDeInicio';
 import { ProcessarOriginais } from '@/components/medico/ProcessarOriginais';
 import { AUTOMACAO_VAZIA, CONFIG_VAZIA, type Documento, type EstadoMedico, type Hospital } from '@/lib/medico/types';
+import { CNPJ_INVALIDO_SINTETICO } from '../../fixtures/medico/cnpj-sintetico';
 
 const hospital: Hospital = { id: 'hospital-1', nome: 'Hospital Itaipu', email: 'financeiro@example.invalid', prazo_pagamento_dias: 0, exemplo: false };
 const estado: EstadoMedico = {
@@ -44,6 +45,22 @@ function preencher() {
 }
 
 describe('primeiro acesso', () => {
+  it('sinaliza o CNPJ legado inválido e permite seguir sem sobrescrevê-lo', async () => {
+    const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => resposta({}));
+    vi.stubGlobal('fetch', fetcher);
+    render(<FormularioDeInicio estadoInicial={{ ...estado, config: { ...CONFIG_VAZIA, empresa_cnpj: CNPJ_INVALIDO_SINTETICO } }} />);
+    chamada();
+    await screen.findByRole('heading', { name: 'Empresa e contador' });
+    expect(screen.getByRole('textbox', { name: 'CNPJ da empresa (opcional)' }).getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByText(/CNPJ inválido/)).toBeTruthy();
+    expect(continuar().disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Regularizar CNPJ depois' }));
+    await screen.findByRole('heading', { name: 'Hospitais' });
+    const salvamentos = fetcher.mock.calls.filter(([url]) => url.endsWith('/inicio'));
+    expect(salvamentos.length).toBeGreaterThan(0);
+    for (const [, init] of salvamentos) expect(JSON.parse(String(init?.body))).not.toHaveProperty('empresa_cnpj');
+  });
+
   it('guarda o rascunho ao voltar e salva o hospital antes de continuar', async () => {
     const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
       if (url.endsWith('/hospitais')) {

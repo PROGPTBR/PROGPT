@@ -1,4 +1,4 @@
-import { isValidCnpj } from '@/lib/validators/cnpj';
+import { isValidCnpj, normalizarCnpj } from '@/lib/validators/cnpj';
 
 export const TIPOS_ENTRADA = {
   cirurgias: 'Planilha de cirurgias realizadas',
@@ -102,9 +102,9 @@ export function dadosHospitalNoDocumento(cabecalhos: string[]): LeituraDocumento
     if (!match) continue;
     const campo = normalizarDocumento(match[1]!);
     const valor = match[2]!.trim();
-    if (campo === 'cnpj do hospital' && /^[\d.\/-]+$/.test(valor)) {
-      const cnpj = valor.replace(/\D/g, '');
-      cnpjs.add(cnpj);
+    if (campo === 'cnpj do hospital') {
+      const cnpj = normalizarCnpj(valor);
+      if (cnpj) cnpjs.add(cnpj);
     }
     if (campo === 'razao social do hospital' && valor.length <= 200) razoes.add(valor);
   }

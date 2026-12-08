@@ -9,6 +9,7 @@ import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 import { remetenteAutenticado } from './remetente';
 import { cabecalhosDeResposta, referenciasOutbox } from './correlacao-email';
 import { validarNfseNacional } from './validacao-fiscal';
+import { empresaMedicaCompleta, hospitalFiscalmenteCompleto } from './identificacao-fiscal';
 import { demonstrativoDoUsuario } from './service';
 import { medicoEhPiloto, medicosPilotos } from './pilotos';
 
@@ -186,11 +187,13 @@ async function processar(entrada: EntradaDaFila, lease: string) {
           const [origem, alvo, config] = await Promise.all([
             lerOriginalRecebido(entrada.user_id, fiscais[0]!.id),
             demonstrativoDoUsuario(entrada.user_id, pedido.data.demonstrativo_id),
-            db.from('medico_config').select('empresa_cnpj').eq('user_id', entrada.user_id).maybeSingle(),
+            db.from('medico_config').select('empresa_cnpj, empresa_nome').eq('user_id', entrada.user_id).maybeSingle(),
           ]);
-          if (origem && alvo?.d.nota_pedida_em && config.data?.empresa_cnpj && alvo.hospital.cnpj) {
+          if (alvo && (!config.data || config.error || !empresaMedicaCompleta(config.data) || !hospitalFiscalmenteCompleto(alvo.hospital))) {
+            leitura.motivo = 'Regularize o CNPJ e a razão social da empresa médica e do hospital antes da validação fiscal automática.';
+          } else if (origem && alvo?.d.nota_pedida_em && config.data) {
             const validacao = await validarNfseNacional(entrada.user_id, origem.buf, {
-              emitente: config.data.empresa_cnpj, tomador: alvo.hospital.cnpj, razao: alvo.hospital.razao_social ?? '',
+              emitente: config.data.empresa_cnpj, tomador: alvo.hospital.cnpj ?? '', razao: alvo.hospital.razao_social ?? '',
               total: alvo.d.valor_total, pedidoEm: alvo.d.nota_pedida_em,
             });
             if (validacao.ok && !alvo.d.nota_emitida_em && medicoEhPiloto(entrada.user_id)) {

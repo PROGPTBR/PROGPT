@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { isValidCnpj } from '@/lib/validators/cnpj';
+import { formatarCnpj, normalizarCnpj } from '@/lib/validators/cnpj';
+import { AVISO_CNPJ_INVALIDO, cnpjPreenchidoInvalido } from './identificacao-fiscal';
 import { dataDocumento, pacienteValido, procedimentoValido, type LeituraDocumento, type TipoEntrada } from './documento-leitura';
 
 // Tipos da Área Médica (sub-projeto 100).
@@ -309,6 +310,7 @@ export type EstadoMedico = {
 
 const dia = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((s) => dataDocumento(s) === s);
 const texto = (max: number) => z.string().trim().max(max);
+const cnpjMedico = z.string().trim().refine((cnpj) => !cnpjPreenchidoInvalido(cnpj), AVISO_CNPJ_INVALIDO);
 
 export const ConfigSchema = z.object({
   documentos_auto: z.boolean().optional(),
@@ -324,7 +326,7 @@ export const ConfigSchema = z.object({
   avisos_whatsapp: z.boolean().default(true),
   lembretes_agenda: z.boolean().default(true),
   empresa_nome: texto(160).default(''),
-  empresa_cnpj: texto(20).default(''),
+  empresa_cnpj: cnpjMedico.transform(formatarCnpj).default(''),
   crm: texto(30).default(''),
   especialidade: texto(80).default(''),
   contato: texto(60).default(''),
@@ -350,8 +352,7 @@ export const DiretoSchema = z.object({
 export const HospitalSchema = z.object({
   nome: texto(120).min(2),
   email: texto(200).default(''),
-  cnpj: z.string().trim().regex(/^(?:[0-9./-]+)?$/).transform((s) => s.replace(/\D/g, ''))
-    .refine((s) => s === '' || isValidCnpj(s)).optional(),
+  cnpj: cnpjMedico.transform((cnpj) => normalizarCnpj(cnpj) ?? '').optional(),
   razao_social: texto(200).optional(),
   emails_demonstrativos: z.array(z.string().trim().toLowerCase().email().max(254)).max(10).optional(),
   email_notas: z.string().trim().toLowerCase().email().max(254).or(z.literal('')).optional(),
