@@ -6,9 +6,13 @@ import { normalizarDocumento, dataDocumento } from './documento-leitura';
 import { medicoEhPiloto } from './pilotos';
 import { isValidCnpj, normalizarCnpj } from '@/lib/validators/cnpj';
 
+// TSIdNFSe 1.02 sem o prefixo NFS. O padrão também admite as chaves numéricas 1.01.
+const chaveNacional = /^[0-9]{9}[0-9A-Z]{14}[0-9]{22}[0-9A-Z]{4}[0-9]$/;
 const retorno = z.object({
-  chave: z.string().regex(/^\d{50}$/), sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  chave: z.string().regex(chaveNacional), sha256: z.string().regex(/^[a-f0-9]{64}$/),
   situacao: z.enum(['autorizada', 'cancelada', 'substituida', 'desconhecida']),
+  ambiente: z.enum(['producao', 'restrito']),
+  consultadaEm: z.string().datetime({ offset: true }),
   emitenteCnpj: z.string().refine(isValidCnpj).transform(normalizarCnpj),
   tomadorCnpj: z.string().refine(isValidCnpj).transform(normalizarCnpj),
   tomadorRazaoSocial: z.string().min(1).max(300), numero: z.string().regex(/^\d{1,13}$/),
@@ -16,18 +20,28 @@ const retorno = z.object({
   brutoCentavos: z.number().int().positive(), liquidoCentavos: z.number().int().positive(),
 });
 
+export function verificadorFiscalConfigurado() {
+  try {
+    const url = new URL(process.env.AREA_MEDICA_VALIDACAO_FISCAL_URL ?? '');
+    return !!process.env.AREA_MEDICA_VALIDACAO_FISCAL_TOKEN?.trim()
+      && url.protocol === 'https:' && !url.username && !url.password;
+  } catch { return false; }
+}
+
 export function chaveNfseNacional(xml: Buffer): string | null {
   if (xml.length < 1 || xml.length > 512_000) return null;
   const parser = new SaxesParser({ xmlns: true });
-  const pilha: string[] = [];
+  const pilha: { local: string; uri: string }[] = [];
   const chaves: string[] = [];
   let invalido = false;
   parser.on('doctype', () => { invalido = true; });
   parser.on('opentag', (tag) => {
-    pilha.push(tag.local);
-    if (pilha.length === 2 && pilha[0] === 'NFSe' && tag.local === 'infNFSe' && tag.uri === 'http://www.sped.fazenda.gov.br/nfse') {
+    pilha.push(tag);
+    if (pilha.length === 2 && pilha[0]?.local === 'NFSe' && pilha[0].uri === 'http://www.sped.fazenda.gov.br/nfse'
+        && tag.local === 'infNFSe' && tag.uri === pilha[0].uri) {
       const atributo = tag.attributes.Id?.value;
-      if (atributo && /^NFS\d{50}$/.test(atributo)) chaves.push(atributo.slice(3));
+      if (atributo?.startsWith('NFS') && chaveNacional.test(atributo.slice(3))) chaves.push(atributo.slice(3));
+      else invalido = true;
     }
   });
   parser.on('closetag', () => { pilha.pop(); });
@@ -57,6 +71,10 @@ export async function validarNfseNacional(userId: string, xml: Buffer, esperado:
     if (!response.ok) throw new Error('Verificador indisponível');
     const verificada = retorno.parse(await response.json());
     if (verificada.chave !== chave) return { ok: false, motivo: 'O verificador retornou outra chave fiscal.' } as const;
+    const idade = Date.now() - Date.parse(verificada.consultadaEm);
+    if (verificada.ambiente !== 'producao' || !Number.isFinite(idade) || idade < -5_000 || idade > 120_000) {
+      return { ok: false, motivo: 'O verificador não confirmou a situação atual em produção.' } as const;
+    }
     if (verificada.situacao !== 'autorizada') {
       return { ok: false, chave, situacao: verificada.situacao, motivo: `Situação informada pelo verificador fiscal: ${verificada.situacao}.` } as const;
     }
@@ -67,7 +85,7 @@ export async function validarNfseNacional(userId: string, xml: Buffer, esperado:
       verificada.emitidaEm < esperado.pedidoEm || verificada.emitidaEm > hojeEmBrasilia()) {
       return { ok: false, motivo: 'O original ou os dados retornados pelo verificador divergem da solicitação.' } as const;
     }
-    return { ok: true, dados: verificada } as const;
+    return { ok: true, dados: verificada, fonte: url.origin } as const;
   } catch {
     return { ok: false, motivo: 'Não foi possível confirmar a autenticidade fiscal nesta rodada.' } as const;
   }

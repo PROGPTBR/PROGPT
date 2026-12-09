@@ -36,7 +36,9 @@ describe('fluxos da automação médica', () => {
     const banco = fluxosDaAutomacao(semBanco).find((f) => f.id === 'pagamentos_banco')!;
     expect(banco).toMatchObject({ operacional: false, destino: 'banco' });
     expect(banco.dependencia).toMatch(/extrato/);
-    expect(passosParaAutomatizar(semBanco).find((p) => p.id === 'banco')).toMatchObject({ quem: '2b' });
+    expect(passosParaAutomatizar(semBanco).find((p) => p.id === 'banco')).toMatchObject({
+      quem: 'voce', falta: expect.stringContaining('OFX ou CSV'),
+    });
   });
 
   it('aponta o hospital sem e-mail pelo nome', () => {

@@ -9,15 +9,14 @@ import { pedidoDeNota, type Mensagem } from './mensagens';
 import { medicoEhPiloto } from './pilotos';
 import { empresaMedicaCompleta, hospitalFiscalmenteCompleto } from './identificacao-fiscal';
 import { normalizarCnpj } from '@/lib/validators/cnpj';
+import { financeiraHabilitada } from './controles-financeiros';
 
 const valido = (email: string) => /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email);
-const habilitada = () => process.env.AREA_MEDICA_FATURAMENTO_AUTO === 'true';
 const cobrancaDeNota = (acao: AcaoOutbox) => acao === 'cobranca_pagamento' || acao === 'cobranca_divergencia';
 
-function envioPermitido(userId: string, acao: AcaoOutbox, manual: boolean) {
+function envioPermitido(userId: string, acao: AcaoOutbox, manual: boolean, autorizado = false) {
   if (manual) return acao === 'pedido_nota' || acao === 'envio_nota';
-  return medicoEhPiloto(userId) && (acao.startsWith('cobranca_')
-    ? process.env.AREA_MEDICA_COBRANCA_AUTO === 'true' : habilitada());
+  return medicoEhPiloto(userId) && financeiraHabilitada(acao === 'envio_nota' && autorizado ? 'envio_autorizado' : acao);
 }
 
 async function identificacaoDoDespacho(userId: string, id: string, acao: AcaoOutbox) {
@@ -27,7 +26,7 @@ async function identificacaoDoDespacho(userId: string, id: string, acao: AcaoOut
   ]);
   if (!nota || nota.d.tipo !== 'hospital' || nota.d.exemplo || nota.hospital.exemplo || config.error || !config.data
     || !empresaMedicaCompleta(config.data) || !hospitalFiscalmenteCompleto(nota.hospital)) return null;
-  if (acao === 'lembrete_contador' && (nota.d.nota_emitida_em || nota.d.nota_numero || nota.d.contestacao_aberta)) return null;
+  if (acao === 'lembrete_contador' && (!nota.hospital.lembrete_contador_auto || nota.d.nota_emitida_em || nota.d.nota_numero || nota.d.contestacao_aberta)) return null;
   const destino = (acao === 'envio_nota'
     ? nota.hospital.email_notas || nota.hospital.email_financeiro || nota.hospital.email
     : config.data.contador_email).trim().toLowerCase();
@@ -71,6 +70,7 @@ export type MensagemOutbox = Mensagem & {
   anexo?: { nome: string; buf: Buffer; mime: string };
   emRespostaA?: string;
   saldoCentavos?: number;
+  conferirAntesDoSmtp?: () => Promise<boolean>;
 };
 
 export async function revisarEnviosInterrompidos(userId: string) {
@@ -83,13 +83,13 @@ export async function revisarEnviosInterrompidos(userId: string) {
 export async function enviarPelaFila(
   userId: string, alvo: string | { hospital_id: string; referencia: string }, acao: AcaoOutbox, rodada: number, replyTo: string,
   preparar: () => Promise<MensagemOutbox | null>,
-  { manual = false } = {},
+  { manual = false, autorizado = false } = {},
 ) {
-  if (!envioPermitido(userId, acao, manual)) return 'ignorado';
+  if (!envioPermitido(userId, acao, manual, autorizado)) return 'ignorado';
   const db = getServerSupabase();
   const { from, hasKey, isSandboxFrom } = getEmailConfigStatus();
   if (!hasKey || isSandboxFrom || !valido(replyTo)) return 'ignorado';
-  const fiscal = !manual && (acao === 'pedido_nota' || acao === 'envio_nota' || acao === 'lembrete_contador');
+  const fiscal = !manual && (acao === 'pedido_nota' || (acao === 'envio_nota' && !autorizado) || acao === 'lembrete_contador');
   if (fiscal && typeof alvo !== 'string') return 'ignorado';
   const identificacao = fiscal && typeof alvo === 'string' ? await identificacaoDoDespacho(userId, alvo, acao) : null;
   if (fiscal && !identificacao) return 'ignorado';
@@ -121,11 +121,12 @@ export async function enviarPelaFila(
     .eq('id', id).eq('user_id', userId).eq('status', 'processando').eq('reserva_token', reservaToken);
   const devolverReserva = () => atualizarReserva({
     status: 'pendente', tentativas: anteriores, iniciado_em: null, reserva_token: null, destinatario: null,
+    ...(acao === 'envio_nota' ? { modo_envio_nota: null } : {}),
     proxima_em: new Date(Date.now() + 3600_000).toISOString(),
   });
   const tentativa = { p_user_id: userId, p_id: id, p_reserva: reservaToken };
   const mensagem = await preparar();
-  if (!envioPermitido(userId, acao, manual)) {
+  if (!envioPermitido(userId, acao, manual, autorizado)) {
     const { error } = await devolverReserva();
     if (error) throw new RegraMedica('Não foi possível devolver a reserva à fila.');
     return 'ignorado';
@@ -145,9 +146,17 @@ export async function enviarPelaFila(
     if (error) throw new RegraMedica('Não foi possível conferir a cobrança antes do envio.');
     if (!data) return 'ignorado';
   } else {
-    const salvo = await atualizarReserva({ destinatario: destino }).select('id').maybeSingle();
+    const modo = manual ? 'manual_imediato' : autorizado ? 'autorizado' : 'independente';
+    const salvo = await atualizarReserva({
+      destinatario: destino, ...(acao === 'envio_nota' ? { modo_envio_nota: modo } : {}),
+    }).select('id').maybeSingle();
     if (salvo.error) throw new RegraMedica('Não foi possível registrar o destinatário.');
     if (!salvo.data) return 'ignorado';
+  }
+  if (mensagem.conferirAntesDoSmtp && !await mensagem.conferirAntesDoSmtp().catch(() => false)) {
+    const { error } = await devolverReserva();
+    if (error) throw new RegraMedica('Não foi possível devolver o encaminhamento à fila.');
+    return 'ignorado';
   }
   if (identificacao && typeof alvo === 'string') {
     const atual = await identificacaoDoDespacho(userId, alvo, acao).catch(() => null);
@@ -157,7 +166,7 @@ export async function enviarPelaFila(
       return 'ignorado';
     }
   }
-  if (!envioPermitido(userId, acao, manual)) {
+  if (!envioPermitido(userId, acao, manual, autorizado)) {
     const { error } = cobrancaDeNota(acao)
       ? await db.rpc('reagendar_cobranca_medica', { ...tentativa, p_proxima: new Date().toISOString(), p_contar_tentativa: false })
       : await devolverReserva();

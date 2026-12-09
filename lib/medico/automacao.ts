@@ -8,6 +8,8 @@ import { fluxosDaAutomacao, verificarFluxos } from './automacao-fluxos';
 import { carregarEstado } from './service';
 import { medicoEhPiloto, medicosPilotos } from './pilotos';
 import type { AutomationActivity, AutomationOverview, AutomationState, EstadoMedico, Integracoes } from './types';
+import { FLAGS_FINANCEIRAS, financeiraHabilitada } from './controles-financeiros';
+import { verificadorFiscalConfigurado } from './validacao-fiscal';
 
 const INTERVALO_MS = 60 * 60 * 1000;
 
@@ -32,7 +34,7 @@ export async function obterAutomacao(userId: string, estado: EstadoBase, integra
   const [config, atividades, outbox, entradas] = await Promise.all([
     db.from('medico_automacao_config').select('estado, proxima_execucao_em, ultima_execucao_em, ultimo_resultado, ultimo_resumo, ultimo_erro, lock_expira_em').eq('user_id', userId).maybeSingle(),
     db.from('medico_automacao_atividades').select('id, execucao_id, automacao, descricao, resultado, status, created_at').eq('user_id', userId).order('created_at', { ascending: false }).limit(50),
-    db.from('medico_outbox').select('id, acao, status, criado_em, enviado_em').eq('user_id', userId).order('criado_em', { ascending: false }).limit(20),
+    db.from('medico_outbox').select('id, acao, status, criado_em, enviado_em, modo_envio_nota').eq('user_id', userId).order('criado_em', { ascending: false }).limit(20),
     db.from('medico_entradas').select('id, recebido_em, tratado_em, referencia_outbox, tipo:leitura->>tipo')
       .eq('user_id', userId).eq('canal', 'email').order('recebido_em', { ascending: false }).limit(20),
   ]);
@@ -52,8 +54,15 @@ export async function obterAutomacao(userId: string, estado: EstadoBase, integra
     lembrete_contador: 'Lembrete ao contador', cobranca_pagamento: 'Cobrança de pagamento',
     cobranca_demonstrativo: 'Solicitação de demonstrativo', cobranca_divergencia: 'Pedido de esclarecimento',
   };
+  const tipoDoEnvio = (item: NonNullable<typeof outbox.data>[number]) => {
+    if (item.acao !== 'envio_nota') return item.acao;
+    return item.modo_envio_nota === 'autorizado' ? 'envio_autorizado'
+      : item.modo_envio_nota === 'independente' ? 'envio_nota' : 'envio_sem_evidencia';
+  };
   const envios: AutomationActivity[] = (outbox.data ?? []).map((item) => ({
-    id: item.id, execucao_id: '', automacao: 'E-mail', descricao: acoes[item.acao] ?? 'Envio',
+    id: item.id, execucao_id: '', automacao: 'E-mail', descricao: tipoDoEnvio(item) === 'envio_autorizado'
+      ? 'Encaminhamento de nota conferida manualmente'
+      : item.modo_envio_nota === 'manual_imediato' ? 'Envio manual de nota' : acoes[item.acao] ?? 'Envio',
     resultado: rotulos[item.status] ?? '', status: item.status === 'enviado' ? 'sucesso' : 'atencao',
     created_at: item.enviado_em ?? item.criado_em,
   }));
@@ -82,8 +91,31 @@ export async function obterAutomacao(userId: string, estado: EstadoBase, integra
   else if (!fluxos.some((f) => f.operacional)) status = 'incompleta';
   else status = 'inativa';
 
+  const hospitais = estado.hospitais.filter((h) => !h.exemplo);
+  const configuracoes = {
+    pedido_nota: ['Solicitação de NF ao contador', !!estado.config.contador_email && hospitais.some((h) => h.pedido_nota_automatico)],
+    lembrete_contador: ['Lembretes ao contador', !!estado.config.contador_email && hospitais.some((h) => h.lembrete_contador_auto)],
+    envio_nota: ['Encaminhamento fiscal independente', verificadorFiscalConfigurado() && hospitais.some((h) => h.encaminhar_nota_auto)],
+    envio_autorizado: ['Encaminhamento com autorização manual', true],
+    cobranca_pagamento: ['Cobranças de pagamento', hospitais.some((h) => h.cobrar_auto)],
+    cobranca_demonstrativo: ['Solicitações de demonstrativo', hospitais.some((h) => h.cobrar_auto)],
+    cobranca_divergencia: ['Questionamentos de divergência', hospitais.some((h) => h.cobrar_auto)],
+  } as const;
+  const financeiro = (Object.keys(FLAGS_FINANCEIRAS) as (keyof typeof FLAGS_FINANCEIRAS)[]).map((id) => {
+    const habilitada = financeiraHabilitada(id);
+    const [nome, configurada] = configuracoes[id];
+    const ultimo_envio = (outbox.data ?? []).filter((item) => item.status === 'enviado' && tipoDoEnvio(item) === id)
+      .map((item) => item.enviado_em as string | null).filter((data): data is string => !!data).sort().at(-1) ?? null;
+    const temConfiguracao = configurada && !!integracoes.email_envio && !!integracoes.email_entrada;
+    const agendaAtiva = agendador_disponivel && c?.estado === 'ativa';
+    const situacao = !habilitada ? 'Desligada' : !temConfiguracao
+      ? 'Falta configuração' : !agendador_disponivel || c?.estado !== 'ativa' ? 'Agendamento indisponível ou pausado'
+        : ultimo_envio ? 'Envio registrado' : 'Pronta para processar';
+    return { id, nome, habilitada, operacional: habilitada && temConfiguracao && agendaAtiva, situacao, ultimo_envio };
+  });
   return {
     status,
+    financeiro,
     agendador_disponivel,
     proxima_execucao_em: agendador_disponivel ? (c?.proxima_execucao_em as string | null) ?? null : null,
     ultima_execucao_em: (c?.ultima_execucao_em as string | null) ?? null,
@@ -143,7 +175,7 @@ export async function executarAutomacao(userId: string, origem: 'manual' | 'agen
     const { integracoesDe } = await import('./integracoes');
     const [base, integracoes] = await Promise.all([carregarEstado(userId), integracoesDe(userId)]);
     const atividades = verificarFluxos({ ...base, integracoes }, hojeEmBrasilia());
-    if (origem === 'agendada' && process.env.AREA_MEDICA_FATURAMENTO_AUTO === 'true') {
+    if (origem === 'agendada' && financeiraHabilitada('pedido_nota')) {
       const { executarPedidosDeNota } = await import('./outbox');
       const enviados = await executarPedidosDeNota(userId, base);
       atividades.push({
@@ -152,13 +184,13 @@ export async function executarAutomacao(userId: string, origem: 'manual' | 'agen
         resultado: `${enviados} solicitação(ões) enviada(s).`, status: 'sucesso',
       });
     }
-    if (origem === 'agendada' && (process.env.AREA_MEDICA_FATURAMENTO_AUTO === 'true' || process.env.AREA_MEDICA_COBRANCA_AUTO === 'true')) {
+    if (origem === 'agendada' && (Object.keys(FLAGS_FINANCEIRAS) as (keyof typeof FLAGS_FINANCEIRAS)[]).some(financeiraHabilitada)) {
       const { executarFluxoEmail } = await import('./faturamento-automatico');
-      const { encaminhadas, lembretes, cobrancas, revisoes } = await executarFluxoEmail(userId, base);
+      const { encaminhadas, autorizadas, lembretes, cobrancas, demonstrativos, divergencias, revisoes } = await executarFluxoEmail(userId, base);
       atividades.push({
         id: '', execucao_id: '', created_at: '',
         automacao: 'Fluxo de e-mail', descricao: 'Faturamento e pendências verificados.',
-        resultado: `${encaminhadas} nota(s), ${lembretes} lembrete(s) e ${cobrancas} cobrança(s) enviados. ${revisoes} para revisão.`,
+        resultado: `SMTP aceitou ${encaminhadas} nota(s) com validação independente, ${autorizadas} com aprovação manual, ${lembretes} lembrete(s), ${cobrancas} cobrança(s) de pagamento, ${demonstrativos} solicitação(ões) de demonstrativo e ${divergencias} questionamento(s). ${revisoes} para revisão.`,
         status: revisoes ? 'atencao' : 'sucesso',
       });
     }

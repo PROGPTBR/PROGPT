@@ -38,7 +38,7 @@ grant select, insert, update, delete on table
   public.medico_automacao_execucoes, public.medico_banco, public.medico_cirurgias, public.medico_config,
   public.medico_demonstrativos, public.medico_documentos, public.medico_entradas,
   public.medico_extratos_importados, public.medico_hospitais, public.medico_indicacoes,
-  public.medico_movimentos, public.medico_outbox, public.message_feedback, public.orgs,
+  public.medico_movimentos, public.medico_nota_evidencias, public.medico_outbox, public.message_feedback, public.orgs,
   public.pending_signups, public.plans, public.plataforma_templates, public.proc2pay_approvals,
   public.proc2pay_processes, public.proc2pay_stage_runs, public.product_updates, public.profiles,
   public.prompt_favorites, public.prompts, public.rate_limit_events, public.rate_limit_events_anon,

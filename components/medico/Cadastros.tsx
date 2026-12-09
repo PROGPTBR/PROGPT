@@ -128,6 +128,7 @@ function LinhaDoHospital({ h, enviar, homonimo }: { h: Hospital; enviar: PropsDa
     emails_demonstrativos: h.emails_demonstrativos?.join(', ') ?? '',
     email_notas: h.email_notas ?? '', email_cobrancas: h.email_cobrancas ?? '',
     email_financeiro: h.email_financeiro ?? '', pedido_nota_automatico: h.pedido_nota_automatico ?? false,
+    lembrete_contador_auto: h.lembrete_contador_auto ?? false,
   });
   const [regras, setRegras] = useState({
     encaminhar_nota_auto: h.encaminhar_nota_auto ?? false, cobrar_auto: h.cobrar_auto ?? false,
@@ -240,6 +241,10 @@ function LinhaDoHospital({ h, enviar, homonimo }: { h: Hospital; enviar: PropsDa
           <label className="flex items-center gap-2 sm:col-span-2">
             <input type="checkbox" checked={contatos.pedido_nota_automatico} onChange={(e) => setContatos({ ...contatos, pedido_nota_automatico: e.target.checked })} />
             Autorizar solicitação automática ao contador quando o faturamento automático estiver disponível
+          </label>
+          <label className="flex items-center gap-2 text-sm sm:col-span-2">
+            <input type="checkbox" checked={contatos.lembrete_contador_auto} onChange={(e) => setContatos({ ...contatos, lembrete_contador_auto: e.target.checked })} />
+            Autorizar lembretes automáticos ao contador sobre notas já solicitadas
           </label>
           <div><Botao tipo="secundario" desabilitado={cnpjInvalidoAlterado} onClick={() => void enviar('PATCH', `/hospitais/${h.id}`, {
             ...contatos, cnpj: cnpjInvalido ? undefined : contatos.cnpj, emails_demonstrativos: contatos.emails_demonstrativos.split(/[,;\s]+/).filter(Boolean),

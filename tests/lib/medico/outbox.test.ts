@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CNPJ_ALFANUMERICO_SINTETICO, CNPJ_INVALIDO_SINTETICO, CNPJ_NUMERICO_SINTETICO } from '../../fixtures/medico/cnpj-sintetico';
+import { FLAGS_FINANCEIRAS } from '@/lib/medico/controles-financeiros';
 
 const mocks = vi.hoisted(() => {
   const sendMail = vi.fn();
   const writes: Record<string, unknown>[] = [];
   const configFiscal = { empresa_nome: 'Empresa fictícia', empresa_cnpj: '', contador_email: 'contador@example.invalid' };
-  const hospitalFiscal = { nome: 'Hospital fictício', razao_social: 'Hospital fictício', cnpj: '', email: 'hospital@example.invalid' };
+  const hospitalFiscal = { nome: 'Hospital fictício', razao_social: 'Hospital fictício', cnpj: '', email: 'hospital@example.invalid', lembrete_contador_auto: true };
   const demonstrativo = { tipo: 'hospital', itens: [], valor_total: 100, nota_emitida_em: '', contestacao_aberta: false };
   const db = {
     rpc: vi.fn(),
@@ -88,8 +89,7 @@ describe('envio de pedido de nota via fila', () => {
   it.each<AcaoOutbox>(['pedido_nota', 'envio_nota', 'lembrete_contador', 'cobranca_pagamento',
     'cobranca_demonstrativo', 'cobranca_divergencia'])('restringe a criação de %s à lista', async (acao) => {
     vi.stubEnv('AREA_MEDICA_AUTOMACOES_PILOTOS', '');
-    vi.stubEnv('AREA_MEDICA_FATURAMENTO_AUTO', 'true');
-    vi.stubEnv('AREA_MEDICA_COBRANCA_AUTO', 'true');
+    vi.stubEnv(FLAGS_FINANCEIRAS[acao], 'true');
     const preparar = vi.fn(async () => null);
     expect(await enviarPelaFila(piloto, 'nota', acao, 1, replyTo, preparar)).toBe('ignorado');
     vi.stubEnv('AREA_MEDICA_AUTOMACOES_PILOTOS', piloto);
@@ -102,7 +102,7 @@ describe('envio de pedido de nota via fila', () => {
 
   it('não entrega ao SMTP quando a autorização é retirada durante a preparação', async () => {
     vi.stubEnv('AREA_MEDICA_AUTOMACOES_PILOTOS', piloto);
-    vi.stubEnv('AREA_MEDICA_FATURAMENTO_AUTO', 'true');
+    vi.stubEnv(FLAGS_FINANCEIRAS.envio_nota, 'true');
     const preparar = async () => {
       vi.stubEnv('AREA_MEDICA_AUTOMACOES_PILOTOS', outro);
       return { para: 'contador@example.invalid', assunto: 'Teste', corpo: 'Teste' };
@@ -116,7 +116,7 @@ describe('envio de pedido de nota via fila', () => {
     'impede %s quando a empresa tem CNPJ legado inválido ou o hospital não tem CNPJ',
     async (acao) => {
       vi.stubEnv('AREA_MEDICA_AUTOMACOES_PILOTOS', piloto);
-      vi.stubEnv('AREA_MEDICA_FATURAMENTO_AUTO', 'true');
+      vi.stubEnv(FLAGS_FINANCEIRAS[acao], 'true');
       const preparar = vi.fn();
       mocks.configFiscal.empresa_cnpj = CNPJ_INVALIDO_SINTETICO;
       expect(await enviarPelaFila(piloto, 'nota', acao, 1, replyTo, preparar)).toBe('ignorado');
@@ -133,7 +133,7 @@ describe('envio de pedido de nota via fila', () => {
     'devolve a reserva de %s se os dados fiscais mudarem antes do SMTP',
     async (acao) => {
       vi.stubEnv('AREA_MEDICA_AUTOMACOES_PILOTOS', piloto);
-      vi.stubEnv('AREA_MEDICA_FATURAMENTO_AUTO', 'true');
+      vi.stubEnv(FLAGS_FINANCEIRAS[acao], 'true');
       const preparar = async () => {
         mocks.hospitalFiscal.cnpj = CNPJ_INVALIDO_SINTETICO;
         const para = acao === 'envio_nota' ? mocks.hospitalFiscal.email : mocks.configFiscal.contador_email;
@@ -150,7 +150,7 @@ describe('envio de pedido de nota via fila', () => {
     'retém lembrete já reservado quando a nota muda durante a preparação: %j',
     async (mudanca) => {
       vi.stubEnv('AREA_MEDICA_AUTOMACOES_PILOTOS', piloto);
-      vi.stubEnv('AREA_MEDICA_FATURAMENTO_AUTO', 'true');
+      vi.stubEnv(FLAGS_FINANCEIRAS.lembrete_contador, 'true');
       const preparar = async () => {
         Object.assign(mocks.demonstrativo, mudanca);
         return { para: mocks.configFiscal.contador_email, assunto: 'Teste', corpo: 'Teste' };
@@ -160,4 +160,18 @@ describe('envio de pedido de nota via fila', () => {
       expect(mocks.sendMail).not.toHaveBeenCalled();
     },
   );
+
+  it('pedidos e lembretes não habilitam encaminhamentos nem cobranças', async () => {
+    vi.stubEnv('AREA_MEDICA_AUTOMACOES_PILOTOS', piloto);
+    for (const nome of Object.values(FLAGS_FINANCEIRAS)) vi.stubEnv(nome, 'false');
+    vi.stubEnv(FLAGS_FINANCEIRAS.pedido_nota, 'true');
+    vi.stubEnv(FLAGS_FINANCEIRAS.lembrete_contador, 'true');
+    const preparar = vi.fn(async () => null);
+    for (const acao of ['envio_nota', 'cobranca_pagamento', 'cobranca_demonstrativo', 'cobranca_divergencia'] as const) {
+      expect(await enviarPelaFila(piloto, 'nota', acao, 1, replyTo, preparar)).toBe('ignorado');
+    }
+    expect(await enviarPelaFila(piloto, 'nota', 'envio_nota', 1, replyTo, preparar, { autorizado: true })).toBe('ignorado');
+    expect(preparar).not.toHaveBeenCalled();
+    expect(mocks.sendMail).not.toHaveBeenCalled();
+  });
 });

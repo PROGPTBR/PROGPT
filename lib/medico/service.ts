@@ -30,7 +30,7 @@ import type {
 // segura o isolamento entre médicos. Remover o filtro vaza paciente de um
 // médico para outro.
 
-const HOSPITAL = 'id, nome, email, cnpj, razao_social, emails_demonstrativos, email_notas, email_cobrancas, email_financeiro, pedido_nota_automatico, encaminhar_nota_auto, cobrar_auto, cobrar_tolerancia, cobrar_intervalo, cobrar_limite, cobrar_modelo, contador_prazo, contador_intervalo, contador_limite, prazo_pagamento_dias, demonstrativo_meses, demonstrativo_dia, regua, exemplo';
+const HOSPITAL = 'id, nome, email, cnpj, razao_social, emails_demonstrativos, email_notas, email_cobrancas, email_financeiro, pedido_nota_automatico, lembrete_contador_auto, encaminhar_nota_auto, cobrar_auto, cobrar_tolerancia, cobrar_intervalo, cobrar_limite, cobrar_modelo, contador_prazo, contador_intervalo, contador_limite, prazo_pagamento_dias, demonstrativo_meses, demonstrativo_dia, regua, exemplo';
 const CIRURGIA =
   'id, hospital_id, data, competencia, paciente, procedimento, convenio, valor, origem, demonstrativo_id, cobrada_em, funcao, registro, atendimento, carteirinha, senha, tuss, hora, confirmar, cobrancas, observacao, exemplo';
 const DEMONSTRATIVO =

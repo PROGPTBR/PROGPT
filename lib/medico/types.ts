@@ -168,6 +168,7 @@ export type AutomationActivity = {
 };
 
 export type AutomationOverview = {
+  financeiro?: { id: string; nome: string; habilitada: boolean; operacional: boolean; situacao: string; ultimo_envio: string | null }[];
   status: AutomationState;
   agendador_disponivel: boolean;
   proxima_execucao_em: string | null;
@@ -202,6 +203,7 @@ export type Hospital = {
   email_cobrancas?: string;
   email_financeiro?: string;
   pedido_nota_automatico?: boolean;
+  lembrete_contador_auto?: boolean;
   encaminhar_nota_auto?: boolean;
   cobrar_auto?: boolean;
   cobrar_tolerancia?: number;
@@ -359,6 +361,7 @@ export const HospitalSchema = z.object({
   email_cobrancas: z.string().trim().toLowerCase().email().max(254).or(z.literal('')).optional(),
   email_financeiro: z.string().trim().toLowerCase().email().max(254).or(z.literal('')).optional(),
   pedido_nota_automatico: z.boolean().optional(),
+  lembrete_contador_auto: z.boolean().optional(),
   encaminhar_nota_auto: z.boolean().optional(),
   cobrar_auto: z.boolean().optional(),
   cobrar_tolerancia: z.number().int().min(1).max(60).optional(),

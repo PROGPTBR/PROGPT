@@ -18,7 +18,8 @@ function sinais(estado: EstadoBase) {
     (estado.config.avisos_email && !!estado.config.medico_email.trim() && estado.integracoes.email_envio) ||
     (estado.config.avisos_whatsapp && !!estado.config.whatsapp_numero.trim() && estado.integracoes.whatsapp);
   const bancoLigado = !!estado.conta && !estado.conta.erro;
-  return { temHospital, semEmail, servidorRecebe, emailRecebido, contador, canalDeAviso: !!canalDeAviso, bancoLigado };
+  const temExtrato = estado.movimentos.length > 0;
+  return { temHospital, semEmail, servidorRecebe, emailRecebido, contador, canalDeAviso: !!canalDeAviso, bancoLigado, temExtrato };
 }
 
 const SEM_HOSPITAL = 'Cadastre os hospitais onde você opera.';
@@ -71,16 +72,12 @@ export function fluxosDaAutomacao(estado: EstadoBase): AutomationFlow[] {
     {
       id: 'pagamentos_banco',
       nome: 'Pagamentos que caem no banco',
-      descricao: 'Aponta créditos do BTG para conferência das notas.',
-      operacional: s.bancoLigado,
-      dependencia: s.bancoLigado
+      descricao: 'Aponta créditos importados para conferência das notas.',
+      operacional: s.temExtrato || s.bancoLigado,
+      dependencia: s.temExtrato || s.bancoLigado
         ? null
-        : estado.conta?.erro
-          ? 'A ligação com o BTG precisa ser refeita. Abra a aba Banco e conecte de novo.'
-          : !estado.integracoes.btg
-            ? 'A ligação direta depende de homologação e validação. Confira o extrato por arquivo na aba Banco.'
-            : 'Ligue a sua conta do BTG na aba Banco. Leva 1 minuto.',
-      destino: s.bancoLigado ? null : 'banco',
+        : 'Importe e confira um extrato OFX ou CSV na aba Banco.',
+      destino: s.temExtrato || s.bancoLigado ? null : 'banco',
     },
     {
       id: 'notas_pendentes',
@@ -92,7 +89,7 @@ export function fluxosDaAutomacao(estado: EstadoBase): AutomationFlow[] {
     },
     {
       id: 'lembretes_cobranca',
-      nome: 'Lembretes de cobranças',
+      nome: 'Alertas internos de pagamentos',
       descricao: 'Coloca as pendências vencidas no aviso que você recebe de manhã.',
       operacional: s.temHospital && s.canalDeAviso,
       dependencia: !s.temHospital ? SEM_HOSPITAL : avisoPendente,
@@ -100,7 +97,7 @@ export function fluxosDaAutomacao(estado: EstadoBase): AutomationFlow[] {
     },
     {
       id: 'lembretes_contador',
-      nome: 'Lembretes relacionados ao contador',
+      nome: 'Alertas internos sobre notas solicitadas',
       descricao: 'Lembra você quando uma nota ainda depende do contador.',
       operacional: s.contador && s.canalDeAviso,
       dependencia: contadorPendente ?? avisoPendente,
@@ -163,17 +160,11 @@ export function passosParaAutomatizar(estado: EstadoBase): PassoDaAutomacao[] {
     },
     {
       id: 'banco',
-      titulo: 'Conta do BTG ligada',
-      feito: s.bancoLigado,
-      falta: s.bancoLigado
-        ? ''
-        : estado.conta?.erro
-          ? 'A ligação precisa ser refeita: conecte de novo.'
-          : estado.integracoes.btg
-            ? 'Digite o CNPJ, entre com o login do BTG Empresas e autorize a leitura.'
-            : 'Homologação e validação pendentes. Você pode conferir extratos por arquivo.',
+      titulo: 'Extrato disponível para conciliação',
+      feito: s.temExtrato || s.bancoLigado,
+      falta: s.temExtrato || s.bancoLigado ? '' : 'Importe e confira um arquivo OFX ou CSV.',
       destino: 'banco',
-      quem: estado.integracoes.btg || estado.conta ? 'voce' : '2b',
+      quem: 'voce',
     },
   ];
 }
@@ -218,10 +209,10 @@ export function verificarFluxos(estado: EstadoBase, hoje: string): AutomationAct
 
   const alertas = avisos(estado.demonstrativos, estado.cirurgias, estado.hospitais, hoje);
   const cobrancas = alertas.filter((a) => a.tipo === 'pendencia').length;
-  incluir('lembretes_cobranca', 'Pendências vencidas incluídas no resumo do médico.', `${cobrancas} lembrete(s) de cobrança preparado(s).`, cobrancas > 0);
+  incluir('lembretes_cobranca', 'Pendências vencidas incluídas no resumo do médico.', `${cobrancas} alerta(s) interno(s).`, cobrancas > 0);
   const contador = estado.demonstrativos.filter((d) => etapaDe(d) === 'nota_pedida' &&
     alertas.some((a) => a.demonstrativo_id === d.id)).length;
-  incluir('lembretes_contador', 'Pendências de nota incluídas no resumo do médico.', `${contador} lembrete(s) relacionado(s) ao contador preparado(s).`, contador > 0);
+  incluir('lembretes_contador', 'Pendências de nota incluídas no resumo do médico.', `${contador} alerta(s) interno(s) sobre notas solicitadas.`, contador > 0);
   const vencidos = estado.demonstrativos.filter((d) => d.tipo === 'hospital' && !d.exemplo &&
     etapaDe(d) === 'nota_enviada' && saldoDaNota(d) > 0 &&
     alertas.some((a) => a.demonstrativo_id === d.id && a.gravidade === 'alta')).length;

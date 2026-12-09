@@ -42,6 +42,18 @@ export function Automacoes({
         </p>
       </header>
 
+      {!!automacao.financeiro?.length && <section className={CARTAO} aria-labelledby="automacoes-financeiras">
+        <h2 id="automacoes-financeiras" className="font-semibold">Envios financeiros</h2>
+        <dl className="mt-3 divide-y">
+          {automacao.financeiro.map((fluxo) => <div key={fluxo.id} className="grid gap-1 py-2 text-sm sm:grid-cols-2">
+            <dt>{fluxo.nome}</dt>
+            <dd>{fluxo.habilitada ? 'Habilitada · ' : ''}{fluxo.situacao}
+              {fluxo.ultimo_envio && <span className="block text-muted-foreground">Último aceite SMTP no histórico recente: {dataHora(fluxo.ultimo_envio)}</span>}
+            </dd>
+          </div>)}
+        </dl>
+      </section>}
+
       <section className={`${CARTAO} bg-gradient-to-br from-medico-escuro to-medico text-white ring-0`} aria-labelledby="status-geral">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
           <div>

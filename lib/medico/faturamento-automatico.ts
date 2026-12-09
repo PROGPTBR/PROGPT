@@ -2,12 +2,15 @@ import { getServerSupabase } from '@/lib/db/supabase';
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 import { areaMedicaLiberada } from './acesso';
 import { diasEntre, pagamentoIntegral, pendencias } from './conciliacao';
-import { lerOriginalRecebido, notaGuardada } from './documentos';
+import { notaGuardada } from './documentos';
 import { aliasDoMedico } from './integracoes';
 import { envioDaNota } from './mensagens';
 import { enviarPelaFila, revisarEnviosInterrompidos, type AcaoOutbox, type MensagemOutbox } from './outbox';
 import { demonstrativoDoUsuario, type carregarEstado } from './service';
 import { medicoEhPiloto } from './pilotos';
+import { financeiraHabilitada } from './controles-financeiros';
+import { evidenciasDeNotas, prepararEncaminhamentoComEvidencia } from './despacho-nota';
+import { verificadorFiscalConfigurado } from './validacao-fiscal';
 
 type Estado = Awaited<ReturnType<typeof carregarEstado>>;
 type Acao = Exclude<AcaoOutbox, 'pedido_nota'>;
@@ -115,33 +118,29 @@ async function pedirEsclarecimento(userId: string, estado: Estado, hoje: string,
 
 export async function encaminharNota(userId: string, id: string, manual?: {
   replyTo: string; corpo?: string; anexo?: MensagemOutbox['anexo'];
-}) {
+}, autorizado = false) {
   const replyTo = aliasDoMedico(userId) || manual?.replyTo || '';
   return enviarPelaFila(userId, id, 'envio_nota', 1, replyTo, async () => {
+    if (!manual) return prepararEncaminhamentoComEvidencia(userId, id, autorizado);
     const atual = await demonstrativoDoUsuario(userId, id);
     if (!atual || atual.d.exemplo || atual.hospital.exemplo || atual.d.tipo !== 'hospital' || !atual.d.nota_emitida_em ||
-      !atual.d.nota_numero || atual.d.nota_enviada_em || atual.d.contestacao_aberta ||
-      (!manual && (!atual.hospital.encaminhar_nota_auto || !atual.d.chave_fiscal))) return null;
-    let anexo = manual?.anexo;
-    if (!manual) {
-      const originais = await getServerSupabase().from('medico_documentos').select('id')
-        .eq('user_id', userId).eq('demonstrativo_id', id).eq('tipo', 'nota').limit(2);
-      if (originais.error || originais.data?.length !== 1) return null;
-      anexo = (await lerOriginalRecebido(userId, originais.data[0]!.id)) ?? undefined;
-    } else if (!anexo) {
-      anexo = (await notaGuardada(userId, id)) ?? undefined;
-    }
+      !atual.d.nota_numero || atual.d.nota_enviada_em || atual.d.contestacao_aberta) return null;
+    const anexo = manual.anexo ?? await notaGuardada(userId, id);
     if (!anexo) return null;
     const mensagem = envioDaNota(atual.d, atual.hospital, { medico_nome: '' } as Estado['config']);
     return { ...mensagem, anexo, corpo: manual?.corpo?.trim().slice(0, 20_000) || mensagem.corpo };
-  }, { manual: !!manual });
+  }, { manual: !!manual, autorizado });
 }
 
 export async function executarFluxoEmail(userId: string, estado: Estado, hoje = hojeEmBrasilia()) {
-  const resultado = { encaminhadas: 0, lembretes: 0, cobrancas: 0, revisoes: 0 };
-  const faturamento = process.env.AREA_MEDICA_FATURAMENTO_AUTO === 'true';
-  const cobranca = process.env.AREA_MEDICA_COBRANCA_AUTO === 'true';
-  if (!medicoEhPiloto(userId) || (!faturamento && !cobranca)) return resultado;
+  const resultado = { encaminhadas: 0, autorizadas: 0, lembretes: 0, cobrancas: 0, demonstrativos: 0, divergencias: 0, revisoes: 0 };
+  const fiscal = financeiraHabilitada('envio_nota') && verificadorFiscalConfigurado();
+  const autorizado = financeiraHabilitada('envio_autorizado');
+  const lembrete = financeiraHabilitada('lembrete_contador');
+  const cobranca = financeiraHabilitada('cobranca_pagamento');
+  const solicitarDemonstrativo = financeiraHabilitada('cobranca_demonstrativo');
+  const questionarDivergencia = financeiraHabilitada('cobranca_divergencia');
+  if (!medicoEhPiloto(userId) || ![fiscal, autorizado, lembrete, cobranca, solicitarDemonstrativo, questionarDivergencia].some(Boolean)) return resultado;
   const db = getServerSupabase();
   const replyTo = aliasDoMedico(userId);
   const [perfil, acesso, config] = await Promise.all([
@@ -151,8 +150,11 @@ export async function executarFluxoEmail(userId: string, estado: Estado, hoje = 
   ]);
   if (!replyTo || !perfil.data || !acesso.data || config.data?.estado !== 'ativa' ||
     !areaMedicaLiberada(perfil.data.email, perfil.data.super_admin, acesso.data.area_medica)) return resultado;
-  if (!faturamento) await revisarEnviosInterrompidos(userId);
-  const notasVinculadas = new Set(estado.documentos.filter((a) => a.tipo === 'nota').map((a) => a.demonstrativo_id));
+  await revisarEnviosInterrompidos(userId);
+  const candidatas = estado.demonstrativos.filter((d) => !d.exemplo && d.tipo === 'hospital' && d.nota_emitida_em
+    && !d.nota_enviada_em && !d.contestacao_aberta);
+  const evidencias = fiscal || autorizado ? await evidenciasDeNotas(userId, candidatas.map((d) => d.id)) : [];
+  const envios = new Map(evidencias.map((e) => [e.demonstrativo_id, e]));
 
   let processados = 0;
   for (const d of estado.demonstrativos) {
@@ -160,13 +162,17 @@ export async function executarFluxoEmail(userId: string, estado: Estado, hoje = 
     if (d.exemplo || d.tipo !== 'hospital') continue;
     const h = estado.hospitais.find((item) => item.id === d.hospital_id && !item.exemplo);
     if (!h) continue;
-    if (faturamento && h.encaminhar_nota_auto && d.chave_fiscal && d.nota_emitida_em && !d.nota_enviada_em &&
-      !d.contestacao_aberta && notasVinculadas.has(d.id)) {
+    const evidencia = envios.get(d.id);
+    const envioAutorizado = autorizado && evidencia?.modo === 'manual' && !!evidencia.destinatario_autorizado;
+    if (envioAutorizado || (fiscal && evidencia?.modo === 'independente' && h.encaminhar_nota_auto && d.chave_fiscal)) {
       processados++;
-      if (await encaminharNota(userId, d.id) === 'enviado') resultado.encaminhadas++;
+      if (await encaminharNota(userId, d.id, undefined, envioAutorizado) === 'enviado') {
+        if (envioAutorizado) resultado.autorizadas++;
+        else resultado.encaminhadas++;
+      }
       continue;
     }
-    const atrasoContador = faturamento && h.pedido_nota_automatico && !d.contestacao_aberta && !d.nota_emitida_em &&
+    const atrasoContador = lembrete && h.lembrete_contador_auto && !d.contestacao_aberta && !d.nota_emitida_em &&
       !d.nota_numero && d.nota_pedida_em && diasEntre(d.nota_pedida_em, hoje) >= (h.contador_prazo ?? 3);
     const atrasoPagamento = cobranca && h.cobrar_auto && d.nota_enviada_em && !pagamentoIntegral(d) &&
       (d.vencimento_em ? diasEntre(d.vencimento_em, hoje) : diasEntre(d.nota_enviada_em, hoje) - h.prazo_pagamento_dias)
@@ -193,7 +199,7 @@ export async function executarFluxoEmail(userId: string, estado: Estado, hoje = 
       const atual = await demonstrativoDoUsuario(userId, d.id);
       if (!atual || atual.d.contestacao_aberta || atual.hospital.exemplo || atual.d.exemplo) return null;
       if (acao === 'lembrete_contador') {
-        if (!atual.hospital.pedido_nota_automatico || atual.d.nota_emitida_em || atual.d.nota_numero ||
+        if (!atual.hospital.lembrete_contador_auto || atual.d.nota_emitida_em || atual.d.nota_numero ||
           !atual.d.nota_pedida_em || rodada > (atual.hospital.contador_limite ?? 2) ||
           diasEntre(atual.d.nota_pedida_em, hoje) < (atual.hospital.contador_prazo ?? 3)) return null;
         const remetente = await db.from('medico_config').select('contador_email').eq('user_id', userId).maybeSingle();
@@ -221,11 +227,13 @@ export async function executarFluxoEmail(userId: string, estado: Estado, hoje = 
       else resultado.lembretes++;
     }
   }
-  if (cobranca && estado.cirurgias.length < 2000 && estado.demonstrativos.length < 500) {
-    const demonstrativos = await cobrarDemonstrativos(userId, estado, hoje, replyTo);
-    resultado.cobrancas += demonstrativos.enviados;
-    resultado.cobrancas += await pedirEsclarecimento(userId, estado, hoje, replyTo);
-    resultado.revisoes += demonstrativos.revisoes;
+  if (estado.cirurgias.length < 2000 && estado.demonstrativos.length < 500) {
+    if (solicitarDemonstrativo) {
+      const demonstrativos = await cobrarDemonstrativos(userId, estado, hoje, replyTo);
+      resultado.demonstrativos += demonstrativos.enviados;
+      resultado.revisoes += demonstrativos.revisoes;
+    }
+    if (questionarDivergencia) resultado.divergencias += await pedirEsclarecimento(userId, estado, hoje, replyTo);
   } else if (cobranca) {
     resultado.revisoes++;
   }

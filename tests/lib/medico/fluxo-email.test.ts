@@ -27,6 +27,7 @@ describe('automação de e-mail sem acesso externo', () => {
     vi.stubEnv('AREA_MEDICA_VALIDACAO_FISCAL_TOKEN', 'ficticio');
     const dados = {
       chave, sha256: createHash('sha256').update(xml).digest('hex'), situacao: 'autorizada',
+      ambiente: 'producao', consultadaEm: new Date().toISOString(),
       emitenteCnpj: esperado.emitente, tomadorCnpj: esperado.tomador, tomadorRazaoSocial: esperado.razao,
       numero: '123', emitidaEm: '2026-01-02', brutoCentavos: 10000, liquidoCentavos: 8500,
     };
@@ -42,6 +43,19 @@ describe('automação de e-mail sem acesso externo', () => {
     expect(await validarNfseNacional(a, Buffer.concat([xml, Buffer.from('\n')]), esperado)).toMatchObject({ ok: false });
     dados.situacao = 'cancelada';
     expect(await validarNfseNacional(a, xml, esperado)).toMatchObject({ ok: false, motivo: expect.stringContaining('cancelada') });
+    dados.ambiente = 'restrito';
+    expect(await validarNfseNacional(a, xml, esperado)).toMatchObject({ ok: false, motivo: expect.stringContaining('produção') });
+    dados.ambiente = 'producao';
+    dados.consultadaEm = new Date(Date.now() - 180_000).toISOString();
+    expect(await validarNfseNacional(a, xml, esperado)).toMatchObject({ ok: false, motivo: expect.stringContaining('atual') });
+  });
+  it('aceita letras somente nas posições alfanuméricas definidas no XSD 1.02', () => {
+    const nfse = (id: string) => Buffer.from(`<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS${id}"/></NFSe>`);
+    const alfa = '123456789' + 'QATESTAB000084' + '1'.repeat(22) + 'AB12' + '3';
+    expect(chaveNfseNacional(nfse(alfa))).toBe(alfa);
+    expect(chaveNfseNacional(nfse('A' + alfa.slice(1)))).toBeNull();
+    expect(chaveNfseNacional(nfse(alfa.slice(0, -1) + 'A'))).toBeNull();
+    expect(chaveNfseNacional(nfse(alfa.toLowerCase()))).toBeNull();
   });
   it('limita lembretes e não reenvia entregas incertas', () => {
     const t = { id: a, acao: 'lembrete_contador' as const, rodada: 1, status: 'enviado', enviado_em: '2026-11-01T15:00:00Z' };

@@ -83,7 +83,7 @@ export function Demonstrativos(props: PropsDaAba & { abrir?: string | null }) {
               <a key={a.id} className="mr-3 inline-flex gap-1 underline" href={`/api/medico/documentos/${a.id}`} title={TIPOS_ENTRADA[a.tipo]}><Paperclip className="h-4 w-4" aria-hidden />{a.nome}</a>
             ))}
             {!processando && e.leitura?.demonstrativoSugerido && (
-              <VincularNotaRecebida entrada={e} hoje={hoje} enviar={enviar} />
+              <VincularNotaRecebida entrada={e} hoje={hoje} enviar={enviar} estado={estado} />
             )}
             {!!e.leitura?.linhas.length && (
               <details>
@@ -130,7 +130,7 @@ export function Demonstrativos(props: PropsDaAba & { abrir?: string | null }) {
   );
 }
 
-function VincularNotaRecebida({ entrada, hoje, enviar }: { entrada: Entrada; hoje: string; enviar: PropsDaAba['enviar'] }) {
+function VincularNotaRecebida({ entrada, hoje, enviar, estado }: { entrada: Entrada; hoje: string; enviar: PropsDaAba['enviar']; estado: PropsDaAba['estado'] }) {
   const anexos = entrada.anexos_guardados?.filter((a) => a.tipo === 'nota') ?? [];
   const [documento, setDocumento] = useState(anexos.length === 1 ? anexos[0]!.id : '');
   const [numero, setNumero] = useState('');
@@ -138,8 +138,14 @@ function VincularNotaRecebida({ entrada, hoje, enviar }: { entrada: Entrada; hoj
   const [total, setTotal] = useState('');
   const [liquido, setLiquido] = useState('');
   const [conferiu, setConferiu] = useState(false);
+  const [autorizar, setAutorizar] = useState(false);
   const [ocupado, setOcupado] = useState(false);
   if (!anexos.length) return null;
+  const nota = estado.demonstrativos.find((d) => d.id === entrada.leitura?.demonstrativoSugerido);
+  const hospital = estado.hospitais.find((h) => h.id === nota?.hospital_id);
+  const destinatario = hospital?.email_notas || hospital?.email_financeiro || hospital?.email || '';
+  const controle = estado.automacao.financeiro?.find((f) => f.id === 'envio_autorizado');
+  const podeAutorizar = !!destinatario && !!controle?.operacional;
 
   async function vincular() {
     setOcupado(true);
@@ -147,7 +153,8 @@ function VincularNotaRecebida({ entrada, hoje, enviar }: { entrada: Entrada; hoj
       await enviar('POST', '/entradas/confirmar-nota', {
         entrada_id: entrada.id, documento_id: documento, numero, data,
         total: lerNumero(total), liquido: lerNumero(liquido),
-      }, 'Nota fiscal vinculada.');
+        ...(autorizar && podeAutorizar ? { autorizar_envio: { conferido: true, destinatario } } : {}),
+      }, autorizar && podeAutorizar ? 'Nota vinculada. Envio autorizado e aguardando a próxima rodada.' : 'Nota fiscal vinculada.');
     } finally {
       setOcupado(false);
     }
@@ -168,8 +175,12 @@ function VincularNotaRecebida({ entrada, hoje, enviar }: { entrada: Entrada; hoj
         <label><span className={ROTULO}>Valor bruto</span><input className={CAMPO} inputMode="decimal" value={total} onChange={(e) => setTotal(e.target.value)} /></label>
         <label><span className={ROTULO}>Valor líquido após retenções (opcional)</span><input className={CAMPO} inputMode="decimal" value={liquido} onChange={(e) => setLiquido(e.target.value)} /></label>
         <label className="flex items-center gap-2 sm:col-span-2"><input type="checkbox" checked={conferiu} onChange={(e) => setConferiu(e.target.checked)} /> Conferi o original e os dados fiscais</label>
+        {podeAutorizar && <label className="flex items-start gap-2 sm:col-span-2">
+          <input type="checkbox" checked={autorizar} onChange={(e) => setAutorizar(e.target.checked)} />
+          <span>Autorizo o envio deste original para <strong>{destinatario}</strong> na próxima rodada. A conferência será registrada como manual.</span>
+        </label>}
         <div><Botao ocupado={ocupado} desabilitado={!conferiu || !documento || !numero.trim() || !data || !(lerNumero(total) ?? 0) || (!!liquido.trim() && !(lerNumero(liquido) ?? 0))}
-          onClick={() => void vincular()}>Registrar nota vinculada</Botao></div>
+          onClick={() => void vincular()}>{autorizar && podeAutorizar ? 'Vincular e autorizar envio' : 'Registrar nota vinculada'}</Botao></div>
       </div>
     </details>
   );

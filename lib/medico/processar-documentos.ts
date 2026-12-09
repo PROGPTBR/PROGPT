@@ -8,7 +8,8 @@ import { lerDocumentoPdf } from './documento-pdf';
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 import { remetenteAutenticado } from './remetente';
 import { cabecalhosDeResposta, referenciasOutbox } from './correlacao-email';
-import { validarNfseNacional } from './validacao-fiscal';
+import { validarNfseNacional, verificadorFiscalConfigurado } from './validacao-fiscal';
+import { financeiraHabilitada } from './controles-financeiros';
 import { empresaMedicaCompleta, hospitalFiscalmenteCompleto } from './identificacao-fiscal';
 import { demonstrativoDoUsuario } from './service';
 import { medicoEhPiloto, medicosPilotos } from './pilotos';
@@ -182,8 +183,7 @@ async function processar(entrada: EntradaDaFila, lease: string) {
           : 'Resposta do contador identificada. O valor não foi confirmado. Confira o anexo antes de vincular.';
         leitura.demonstrativoSugerido = pedido.data.demonstrativo_id;
         const fiscais = guardados.filter((a) => a.tipo === 'nota' && /\.xml$/i.test(a.nome));
-        if (fiscais.length === 1 && piloto && process.env.AREA_MEDICA_FATURAMENTO_AUTO === 'true' &&
-          process.env.AREA_MEDICA_VALIDACAO_FISCAL_URL && process.env.AREA_MEDICA_VALIDACAO_FISCAL_TOKEN) {
+        if (fiscais.length === 1 && piloto && financeiraHabilitada('envio_nota') && verificadorFiscalConfigurado()) {
           const [origem, alvo, config] = await Promise.all([
             lerOriginalRecebido(entrada.user_id, fiscais[0]!.id),
             demonstrativoDoUsuario(entrada.user_id, pedido.data.demonstrativo_id),
@@ -200,9 +200,10 @@ async function processar(entrada: EntradaDaFila, lease: string) {
               const salva = await atualizarEntrada(entrada, lease, { leitura, anexos_guardados: guardados, processar_em: null });
               if (salva.error) throw salva.error;
               const fiscal = validacao.dados;
-              const vinculo = await db.rpc('vincular_nota_fiscal_verificada', {
+              const vinculo = await db.rpc('vincular_evidencia_nota_medica', {
                 p_user_id: entrada.user_id, p_entrada: entrada.id, p_documento: fiscais[0]!.id, p_numero: fiscal.numero,
-                p_data: fiscal.emitidaEm, p_total: fiscal.brutoCentavos / 100, p_liquido: fiscal.liquidoCentavos / 100, p_chave: fiscal.chave,
+                p_data: fiscal.emitidaEm, p_total: fiscal.brutoCentavos / 100, p_liquido: fiscal.liquidoCentavos / 100,
+                p_sha256: fiscal.sha256, p_destinatario: null, p_fonte: validacao.fonte, p_fiscal: fiscal,
               });
               if (!vinculo.data) {
                 await db.from('medico_entradas').update({ leitura: { ...leitura, motivo: 'Vínculo não aplicado. Confira se a nota já foi emitida ou se a chave fiscal já existe.' } })

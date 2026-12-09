@@ -9,6 +9,8 @@ import { whatsappConfigurado } from './evolution';
 import { carregarEstado } from './service';
 import { medicoEhPiloto } from './pilotos';
 import type { EstadoMedico, Integracoes } from './types';
+import { financeiraHabilitada } from './controles-financeiros';
+import { verificadorFiscalConfigurado } from './validacao-fiscal';
 
 // O que está ligado no servidor para a Área Médica (sub-projeto 101), e o
 // endereço de e-mail de entrada de cada médico.
@@ -58,9 +60,10 @@ export async function integracoesDe(userId: string): Promise<Integracoes> {
     super_admin: profile?.super_admin === true,
     btg: btgConfigurado(),
     email_recebido: recebidos > 0,
-    faturamento_auto: piloto && process.env.AREA_MEDICA_FATURAMENTO_AUTO === 'true',
-    validacao_fiscal: piloto && !!(process.env.AREA_MEDICA_VALIDACAO_FISCAL_URL && process.env.AREA_MEDICA_VALIDACAO_FISCAL_TOKEN),
-    cobranca_auto: piloto && process.env.AREA_MEDICA_COBRANCA_AUTO === 'true',
+    faturamento_auto: piloto && (financeiraHabilitada('pedido_nota') || financeiraHabilitada('lembrete_contador')
+      || financeiraHabilitada('envio_nota') || financeiraHabilitada('envio_autorizado')),
+    validacao_fiscal: piloto && financeiraHabilitada('envio_nota') && verificadorFiscalConfigurado(),
+    cobranca_auto: piloto && financeiraHabilitada('cobranca_pagamento'),
   };
 }
 
