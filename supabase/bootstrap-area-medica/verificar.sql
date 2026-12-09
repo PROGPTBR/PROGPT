@@ -2,7 +2,8 @@
 do $$
 begin
   if (select count(*) from bootstrap_area_medica.arquivos where nome ~ '^[0-9]{14}_'
-      and nome <> '20261208194303_area_medica_cnpj_alfanumerico.sql') <> 91
+      and nome not in ('20261208194303_area_medica_cnpj_alfanumerico.sql',
+        '20261209120000_area_medica_timestamp_pedido.sql')) <> 91
     or (select count(*) from bootstrap_area_medica.arquivos where nome in (
       '20261207192440_area_medica_financeiro_seguro.sql',
       '20261207192903_area_medica_cadastro_hospital.sql',

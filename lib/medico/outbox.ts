@@ -27,6 +27,7 @@ async function identificacaoDoDespacho(userId: string, id: string, acao: AcaoOut
   ]);
   if (!nota || nota.d.tipo !== 'hospital' || nota.d.exemplo || nota.hospital.exemplo || config.error || !config.data
     || !empresaMedicaCompleta(config.data) || !hospitalFiscalmenteCompleto(nota.hospital)) return null;
+  if (acao === 'lembrete_contador' && (nota.d.nota_emitida_em || nota.d.nota_numero || nota.d.contestacao_aberta)) return null;
   const destino = (acao === 'envio_nota'
     ? nota.hospital.email_notas || nota.hospital.email_financeiro || nota.hospital.email
     : config.data.contador_email).trim().toLowerCase();

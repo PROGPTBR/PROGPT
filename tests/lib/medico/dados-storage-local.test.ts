@@ -18,9 +18,12 @@ import { confirmarImportacao, criarPreviaImportacao, prepararOriginalGuardado } 
 import { linhasDaConciliacao } from '@/lib/medico/conciliacao-visao';
 import { carregarEstado, marcarEntradasTratadas } from '@/lib/medico/service';
 import { enviarPelaFila } from '@/lib/medico/outbox';
+import { encaminharNota, executarFluxoEmail } from '@/lib/medico/faturamento-automatico';
+import { hashExtrato, lerExtratoPersistente } from '@/lib/medico/extrato-importacao';
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 import { gerarPdfDeTexto } from '../../fixtures/medico/pdf-texto';
 import { CNPJ_ALFANUMERICO_SINTETICO, CNPJ_INVALIDO_SINTETICO, CNPJ_NUMERICO_SINTETICO } from '../../fixtures/medico/cnpj-sintetico';
+import { CHAVE_NFSE_SINTETICA, extratoSintetico, PDF_NFSE_SINTETICO, XML_NFSE_INVALIDO, XML_NFSE_SINTETICO } from '../../fixtures/medico/faturamento-sintetico';
 
 const estado = vi.hoisted(() => ({
   chave: process.env.MEDICO_TEST_LOCAL_SERVICE_ROLE,
@@ -143,10 +146,12 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
     const contador = 'contador@ficticio.example.test';
     const emitente = CNPJ_NUMERICO_SINTETICO;
     const tomador = CNPJ_ALFANUMERICO_SINTETICO;
-    const chave = '9'.repeat(50);
+    const chave = CHAVE_NFSE_SINTETICA;
     const hoje = hojeEmBrasilia();
     const dia = (dias: number) => new Date(Date.parse(`${hoje}T12:00:00Z`) + dias * 86400_000).toISOString().slice(0,10);
-    const xml = Buffer.from(`<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse"><infNFSe Id="NFS${chave}"/></NFSe>`);
+    const xml = XML_NFSE_SINTETICO;
+    let brutoCentavos = 700_000;
+    let totalConsultasFiscais = 0;
     const anexos = new Map<string, { mime: string; nome: string; bytes: Buffer }>();
     const redeLocal = globalThis.fetch;
     for (const [nome, valor] of Object.entries({
@@ -160,11 +165,14 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
     vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
       if (url.origin === 'http://127.0.0.1:54321') return redeLocal(input, init);
-      if (url.hostname === 'fiscal.example.test') return Promise.resolve(Response.json({
-        chave, sha256: createHash('sha256').update(xml).digest('hex'), situacao: 'autorizada',
-        emitenteCnpj: emitente, tomadorCnpj: tomador, tomadorRazaoSocial: 'Hospital Itaipu',
-        numero: '321', emitidaEm: hoje, brutoCentavos: 700_000, liquidoCentavos: 700_000,
-      }));
+      if (url.hostname === 'fiscal.example.test') {
+        totalConsultasFiscais++;
+        return Promise.resolve(Response.json({
+          chave, sha256: createHash('sha256').update(xml).digest('hex'), situacao: 'autorizada',
+          emitenteCnpj: emitente, tomadorCnpj: tomador, tomadorRazaoSocial: 'Hospital Itaipu',
+          numero: '321', emitidaEm: hoje, brutoCentavos, liquidoCentavos: brutoCentavos,
+        }));
+      }
       const id = url.pathname.split('/').at(-1)!;
       const original = anexos.get(id);
       if (!original) throw new Error('Anexo inesperado');
@@ -181,6 +189,7 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
         anexos_resend: [{ id, filename: nome, content_type: mime }],
         ...(resposta ? { cabecalhos_medicos: { 'in-reply-to': resposta } } : {}),
       }));
+      return id;
     };
     const rodar = async () => {
       semErro(await db.from('medico_automacao_config').update({ proxima_execucao_em: new Date(0).toISOString() }).eq('user_id', medico));
@@ -231,11 +240,28 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
       await rodar();
       expect(estado.emails).toHaveLength(1);
       expect(estado.emails[0]?.to).toBe(contador);
-      const notaPdf = gerarPdfDeTexto([[
-        [770, [42, 'Nota Fiscal de Serviços Eletrônica']],
-        [730, [42, 'Valor total da nota: R$ 7.000,00']],
-      ]]);
-      await email(contador, 'nota-ficticia.pdf', 'application/pdf', notaPdf, estado.emails[0]?.messageId);
+      expect(estado.emails[0]?.subject).toContain('11/2026');
+      const pedido = ok(await db.from('medico_outbox').select('enviado_em, provedor_id').eq('user_id', medico).eq('acao', 'pedido_nota').single());
+      expect(pedido).toMatchObject({ enviado_em: expect.any(String), provedor_id: estado.emails[0]?.messageId });
+      const referencia = estado.emails[0]?.messageId;
+      const alheio = await email('intruso@example.test', 'nfse.xml', 'application/xml', xml, referencia);
+      const semReferencia = await email(contador, 'nfse.xml', 'application/xml', xml, `<${randomUUID()}@2bsupply.ia.br>`);
+      const invalido = await email(contador, 'invalido.xml', 'application/xml', XML_NFSE_INVALIDO, referencia);
+      await rodar();
+      expect(totalConsultasFiscais).toBe(0);
+      expect(estado.emails).toHaveLength(1);
+      semErro(await db.from('medico_entradas').update({ tratado_em: new Date().toISOString() }).eq('user_id', medico).in('id', [alheio, semReferencia, invalido]));
+      brutoCentavos = 690_000;
+      const divergente = await email(contador, 'nfse.xml', 'application/xml', xml, referencia);
+      await rodar();
+      expect(totalConsultasFiscais).toBe(1);
+      expect(ok(await db.from('medico_entradas').select('leitura, tratado_em').eq('id', divergente).single())).toMatchObject({
+        leitura: { demonstrativoSugerido: nota, motivo: expect.stringContaining('divergem') }, tratado_em: null,
+      });
+      expect(estado.emails).toHaveLength(1);
+      semErro(await db.from('medico_entradas').update({ tratado_em: new Date().toISOString() }).eq('id', divergente));
+      brutoCentavos = 700_000;
+      await email(contador, 'nota-ficticia.pdf', 'application/pdf', PDF_NFSE_SINTETICO, referencia);
       await rodar();
       expect(estado.emails).toHaveLength(1);
       const pendentes = ok(await db.from('medico_entradas').select('id, leitura').eq('user_id', medico).is('tratado_em', null));
@@ -248,28 +274,58 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
       expect(estado.emails).toHaveLength(2);
       expect(estado.emails[1]?.to).toBe(remetente);
       expect(Buffer.from(estado.emails[1]!.attachments![0]!.content)).toEqual(xml);
-      expect((await carregarEstado(medico)).demonstrativos[0]).toMatchObject({ nota_numero: '321', nota_enviada_em: hoje });
+      expect((await carregarEstado(medico)).demonstrativos[0]).toMatchObject({
+        id: nota, hospital_id: hospital, referencia: '11/2026', nota_numero: '321', nota_enviada_em: hoje, vencimento_em: dia(3),
+      });
+      const repetido = await email(contador, 'nfse.xml', 'application/xml', xml, referencia);
+      await rodar();
+      expect(estado.emails).toHaveLength(2);
+      expect((await fila()).filter((m) => m.acao === 'envio_nota')).toHaveLength(1);
+      expect(ok(await db.from('medico_entradas').select('tratado_em').eq('id', repetido).single()).tratado_em).toBeNull();
 
       semErro(await db.from('medico_hospitais').update({ cobrar_auto: true }).eq('id', hospital));
       semErro(await db.from('medico_demonstrativos').update({ nota_emitida_em: dia(-7), nota_enviada_em: dia(-7), vencimento_em: dia(-4) }).eq('id', nota));
       await rodar();
       expect((await fila()).filter((m) => m.acao === 'cobranca_pagamento')).toHaveLength(0);
-      const criarExtrato = async (chave: string, valor: number) => ok(await db.rpc('importar_extrato_medico', {
-        p_user_id: medico, p_hash: chave, p_origem: 'ofx', p_linhas: [{ chave, data: dia(-1), valor, descricao: `Crédito ${chave}` }],
-      }));
+      const chaves = new Map<string, string>();
+      const criarExtrato = async (id: string, valor: number) => {
+        const csv = extratoSintetico(dia(-1), id, valor);
+        const linhas = lerExtratoPersistente(csv, 'csv');
+        chaves.set(id, linhas[0]!.chave);
+        return ok(await db.rpc('importar_extrato_medico', {
+          p_user_id: medico, p_hash: hashExtrato(csv), p_origem: 'csv', p_linhas: linhas,
+        }));
+      };
       const cobertura = async () => semErro(await db.from('medico_extratos_importados').update({
         cobertura_inicio: dia(-8), cobertura_fim: dia(-1), cobertura_confirmada_em: new Date().toISOString(),
       }).eq('user_id', medico));
       const alocar = async (chave: string, valor: number) => {
-        const movimento = ok(await db.from('medico_movimentos').select('id').eq('user_id', medico).eq('transacao_id', chave).single());
+        const movimento = ok(await db.from('medico_movimentos').select('id').eq('user_id', medico).eq('transacao_id', chaves.get(chave)!).single());
         semErro(await db.rpc('conciliar_movimento_medico', {
           p_user_id: medico, p_movimento_id: movimento.id, p_partes: [{ demonstrativo_id: nota, valor }],
         }));
       };
       expect(await criarExtrato('debito-tarifa', -10)).toBe(1);
+      await rodar();
+      expect((await fila()).filter((m) => m.acao === 'cobranca_pagamento')).toHaveLength(0);
       await cobertura();
+      semErro(await db.from('medico_extratos_importados').update({
+        cobertura_confirmada_em: new Date(Date.now() - 25 * 3600_000).toISOString(),
+      }).eq('user_id', medico));
+      await rodar();
+      expect((await fila()).filter((m) => m.acao === 'cobranca_pagamento')).toHaveLength(0);
+      await cobertura();
+      semErro(await db.from('medico_hospitais').update({ cobrar_tolerancia: 2 }).eq('id', hospital));
+      for (const vencimento_em of [dia(1), dia(-1)]) {
+        semErro(await db.from('medico_demonstrativos').update({ vencimento_em }).eq('id', nota));
+        await rodar();
+        expect((await fila()).filter((m) => m.acao === 'cobranca_pagamento')).toHaveLength(0);
+      }
+      semErro(await db.from('medico_demonstrativos').update({ vencimento_em: dia(-2) }).eq('id', nota));
       await rodar();
       expect(estado.emails.filter((e) => e.subject.startsWith('Pagamento da nota'))[0]?.text).toMatch(/7\.000,00/);
+      await rodar();
+      expect((await fila()).filter((m) => m.acao === 'cobranca_pagamento')).toHaveLength(1);
       semErro(await db.from('medico_outbox').update({ enviado_em: `${dia(-2)}T12:00:00Z` })
         .eq('user_id', medico).eq('acao', 'cobranca_pagamento').eq('rodada', 1));
       const resposta = randomUUID();
@@ -293,6 +349,12 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
       const cobranca = estado.emails.filter((e) => e.subject.startsWith('Pagamento da nota'));
       expect(cobranca).toHaveLength(2);
       expect(cobranca[1]?.text).toMatch(/5\.000,00/);
+      semErro(await db.from('medico_hospitais').update({ cobrar_limite: 2 }).eq('id', hospital));
+      semErro(await db.from('medico_outbox').update({ enviado_em: `${dia(-2)}T12:00:00Z` })
+        .eq('user_id', medico).eq('acao', 'cobranca_pagamento').eq('rodada', 2));
+      await rodar();
+      expect((await fila()).filter((m) => m.acao === 'cobranca_pagamento')).toHaveLength(2);
+      semErro(await db.from('medico_hospitais').update({ cobrar_limite: 3 }).eq('id', hospital));
       expect(await criarExtrato('credito-1', 2000)).toBe(0);
       expect(await criarExtrato('credito-2', 5000)).toBe(1);
       await alocar('credito-2', 5000);
@@ -311,7 +373,166 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
       semErro(await db.auth.admin.deleteUser(medico));
       semErro(await db.auth.admin.deleteUser(naoPiloto));
     }
-  }, 45_000);
+  }, 60_000);
+
+  it('confirma o horário do pedido uma vez e preserva envios históricos e outras ações', async () => {
+    const medico = await novoMedico();
+    const outro = await novoMedico();
+    try {
+      const hospital = ok(await db.from('medico_hospitais')
+        .insert({ user_id: medico, nome: 'Hospital de teste' }).select('id').single());
+      const nota = ok(await db.from('medico_demonstrativos').insert({
+        user_id: medico, hospital_id: hospital.id, valor_total: 100, tipo: 'hospital', recebido_em: hojeEmBrasilia(),
+      }).select('id').single());
+      const fila = ok(await db.from('medico_outbox').insert([
+        { acao: 'pedido_nota', status: 'processando', rodada: 1 },
+        { acao: 'pedido_nota', status: 'enviado', rodada: 2 },
+        { acao: 'lembrete_contador', status: 'processando', rodada: 1 },
+      ].map((item) => ({ ...item, user_id: medico, demonstrativo_id: nota.id }))).select('id, acao, status, rodada'));
+      const atual = fila.find((f) => f.acao === 'pedido_nota' && f.rodada === 1)!;
+      const anterior = fila.find((f) => f.acao === 'pedido_nota' && f.rodada === 2)!;
+      const lembrete = fila.find((f) => f.acao === 'lembrete_contador')!;
+      const confirmar = (userId: string, id: string, provedor: string) =>
+        db.rpc('confirmar_pedido_nota_medico', { p_user_id: userId, p_id: id, p_provedor_id: provedor }).then(ok);
+      const consultar = async (id: string) => ok(await db.from('medico_outbox').select('status, provedor_id, enviado_em').eq('id', id).single());
+      expect(await confirmar(outro, atual.id, 'outra-conta')).toBe(false);
+      expect(await confirmar(medico, anterior.id, 'legado')).toBe(false);
+      expect(await confirmar(medico, lembrete.id, 'acao-incorreta')).toBe(false);
+      const resultados = await Promise.all(['primeiro', 'segundo'].map((provedor) => confirmar(medico, atual.id, provedor)));
+      expect(resultados.filter(Boolean)).toHaveLength(1);
+      const confirmada = await consultar(atual.id);
+      expect(confirmada).toMatchObject({ status: 'enviado', enviado_em: expect.any(String), provedor_id: resultados[0] ? 'primeiro' : 'segundo' });
+      expect(hojeEmBrasilia(new Date(confirmada.enviado_em))).toBe(hojeEmBrasilia());
+      expect(await confirmar(medico, atual.id, 'repetido')).toBe(false);
+      expect(await consultar(atual.id)).toEqual(confirmada);
+      expect(await consultar(anterior.id)).toMatchObject({ status: 'enviado', enviado_em: null });
+      expect(await consultar(lembrete.id)).toMatchObject({ status: 'processando', enviado_em: null });
+      expect(ok(await db.from('medico_demonstrativos').select('nota_pedida_em').eq('id', nota.id).single()).nota_pedida_em).toBe(hojeEmBrasilia());
+    } finally {
+      semErro(await db.auth.admin.deleteUser(medico));
+      semErro(await db.auth.admin.deleteUser(outro));
+    }
+  });
+
+  it('permite vincular PDF em conferência humana sem autorizar encaminhamento automático', async () => {
+    const medico = await novoMedico();
+    const contador = 'contador@example.test';
+    const hoje = hojeEmBrasilia();
+    let original: Awaited<ReturnType<typeof documento>> | undefined;
+    try {
+      for (const [nome, valor] of Object.entries({
+        AREA_MEDICA_AUTOMACOES_PILOTOS: medico, AREA_MEDICA_FATURAMENTO_AUTO: 'true', RESEND_INBOUND_DOMAIN: 'example.test',
+        EMAIL_FROM: 'captura@example.test', SMTP_HOST: 'capture.example.test', SMTP_USER: 'captura@example.test', SMTP_PASSWORD: 'ficticio',
+      })) vi.stubEnv(nome, valor);
+      const hospital = ok(await db.from('medico_hospitais').insert({
+        user_id: medico, nome: 'Hospital de conferência', razao_social: 'Hospital de conferência',
+        cnpj: CNPJ_ALFANUMERICO_SINTETICO, email: 'hospital@example.test', encaminhar_nota_auto: true,
+      }).select('id').single());
+      semErro(await db.from('medico_config').insert({
+        user_id: medico, contador_email: contador, empresa_nome: 'Prestador fictício', empresa_cnpj: CNPJ_NUMERICO_SINTETICO,
+      }));
+      const nota = ok(await db.from('medico_demonstrativos').insert({
+        user_id: medico, hospital_id: hospital.id, tipo: 'hospital', recebido_em: hoje, nota_pedida_em: hoje, valor_total: 7000,
+      }).select('id').single());
+      original = await documento(medico, PDF_NFSE_SINTETICO);
+      semErro(await db.from('medico_documentos').update({ mime: 'application/pdf' }).eq('user_id', medico).eq('id', original.id));
+      const entrada = randomUUID();
+      semErro(await db.from('medico_entradas').insert({
+        id: entrada, user_id: medico, origem_id: entrada, canal: 'email', texto: '',
+        autenticacao_consultada: true, remetente_verificado: contador, processar_em: null,
+        leitura: { tipo: 'nota', demonstrativoSugerido: nota.id }, anexos_guardados: [{ id: original.id, tipo: 'nota' }],
+      }));
+      const confirmar = (total: number) => db.rpc('confirmar_nota_recebida_medica', {
+        p_user_id: medico, p_entrada_id: entrada, p_documento_id: original!.id,
+        p_numero: '321', p_emitida_em: hoje, p_total: total, p_liquido: 7000,
+      }).then(ok);
+      expect(await confirmar(6900)).toBe(false);
+      expect(await confirmar(7000)).toBe(true);
+      expect(await confirmar(7000)).toBe(false);
+      expect(ok(await db.from('medico_demonstrativos').select('chave_fiscal, nota_emitida_em').eq('id', nota.id).single()))
+        .toMatchObject({ chave_fiscal: null, nota_emitida_em: hoje });
+      expect(await encaminharNota(medico, nota.id)).toBe('ignorado');
+      expect(estado.emails).toHaveLength(0);
+    } finally {
+      if (original) await db.storage.from('medico-documentos').remove([original.caminho]);
+      vi.unstubAllEnvs();
+      semErro(await db.auth.admin.deleteUser(medico));
+    }
+  });
+
+  it('só lembra o contador nos prazos, respeita flags e contestações e impede duplicidade concorrente', async () => {
+    const medico = await novoMedico();
+    const outro = await novoMedico();
+    const hospital = randomUUID();
+    const nota = randomUUID();
+    const contador = 'contador@example.test';
+    const base = new Date();
+    const dia = (dias: number) => hojeEmBrasilia(new Date(base.getTime() + dias * 86_400_000));
+    const rodar = async (dias: number, userId = medico) => executarFluxoEmail(userId, await carregarEstado(userId), dia(dias));
+    const contar = () => estado.emails.filter((m) => m.subject.startsWith('Lembrete de emissão')).length;
+    const configurar = async (dados: Record<string, unknown>) => semErro(await db.from('medico_demonstrativos').update(dados).eq('id', nota));
+    try {
+      for (const [nome, valor] of Object.entries({
+        AREA_MEDICA_AUTOMACOES_PILOTOS: medico, AREA_MEDICA_FATURAMENTO_AUTO: 'true', AREA_MEDICA_COBRANCA_AUTO: 'false',
+        RESEND_INBOUND_DOMAIN: 'example.test',
+        SMTP_HOST: 'capture.example.test', SMTP_USER: 'captura@example.test', SMTP_PASSWORD: 'ficticio', EMAIL_FROM: 'captura@example.test',
+      })) vi.stubEnv(nome, valor);
+      semErro(await db.from('medico_hospitais').insert({
+        id: hospital, user_id: medico, nome: 'Hospital fictício', email: 'hospital@example.test',
+        razao_social: 'Hospital fictício', cnpj: CNPJ_ALFANUMERICO_SINTETICO,
+        pedido_nota_automatico: true, contador_prazo: 3, contador_intervalo: 7, contador_limite: 2,
+      }));
+      semErro(await db.from('medico_config').insert({
+        user_id: medico, empresa_nome: 'Prestador fictício', empresa_cnpj: CNPJ_NUMERICO_SINTETICO, contador_email: contador,
+      }));
+      semErro(await db.from('medico_automacao_config').insert({ user_id: medico, estado: 'ativa' }));
+      semErro(await db.from('medico_demonstrativos').insert({
+        id: nota, user_id: medico, hospital_id: hospital, valor_total: 7000, tipo: 'hospital', recebido_em: dia(-2), nota_pedida_em: dia(0),
+      }));
+      const pedido = ok(await db.from('medico_outbox').insert({
+        user_id: medico, demonstrativo_id: nota, acao: 'pedido_nota', status: 'enviado', enviado_em: base.toISOString(),
+      }).select('id').single());
+      expect((await rodar(2)).lembretes).toBe(0);
+      expect((await rodar(3, outro)).lembretes).toBe(0);
+      vi.stubEnv('AREA_MEDICA_FATURAMENTO_AUTO', 'false');
+      expect((await rodar(3)).lembretes).toBe(0);
+      vi.stubEnv('AREA_MEDICA_FATURAMENTO_AUTO', 'true');
+      semErro(await db.from('medico_automacao_config').update({ estado: 'pausada' }).eq('user_id', medico));
+      expect((await rodar(3)).lembretes).toBe(0);
+      semErro(await db.from('medico_automacao_config').update({ estado: 'ativa' }).eq('user_id', medico));
+      semErro(await db.from('medico_hospitais').update({ pedido_nota_automatico: false }).eq('id', hospital));
+      expect((await rodar(3)).lembretes).toBe(0);
+      semErro(await db.from('medico_hospitais').update({ pedido_nota_automatico: true }).eq('id', hospital));
+      expect(contar()).toBe(0);
+      await Promise.all([rodar(3), rodar(3)]);
+      expect(contar()).toBe(1);
+      expect(estado.emails[0]).toMatchObject({ to: contador, inReplyTo: `<${pedido.id}@2bsupply.ia.br>` });
+      const fila = () => db.from('medico_outbox').select('rodada, status, enviado_em')
+        .eq('user_id', medico).eq('acao', 'lembrete_contador').order('rodada').then(ok);
+      expect(await fila()).toMatchObject([{ rodada: 1, status: 'enviado', enviado_em: expect.any(String) }]);
+      semErro(await db.from('medico_outbox').update({ enviado_em: `${dia(3)}T15:00:00Z` })
+        .eq('user_id', medico).eq('acao', 'lembrete_contador').eq('rodada', 1));
+      expect((await rodar(9)).lembretes).toBe(0);
+      await configurar({ contestacao_aberta: true });
+      expect((await rodar(10)).lembretes).toBe(0);
+      await configurar({ contestacao_aberta: false, nota_emitida_em: dia(0) });
+      expect((await rodar(10)).lembretes).toBe(0);
+      await configurar({ nota_emitida_em: null });
+      await Promise.all([rodar(10), rodar(10)]);
+      expect(contar()).toBe(2);
+      expect(await fila()).toMatchObject([
+        { rodada: 1, status: 'enviado', enviado_em: expect.any(String) },
+        { rodada: 2, status: 'enviado', enviado_em: expect.any(String) },
+      ]);
+      expect((await rodar(40)).lembretes).toBe(0);
+      expect(contar()).toBe(2);
+      expect(ok(await db.from('medico_outbox').select('id').eq('user_id', outro))).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      semErro(await db.auth.admin.deleteUser(medico));
+      semErro(await db.auth.admin.deleteUser(outro));
+    }
+  }, 30_000);
 
   it.each([
     ['quitação durante a preparação', { valor_pago: 100 }, 'cancelado', 'preparacao'],

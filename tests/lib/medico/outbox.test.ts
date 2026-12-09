@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => {
   const writes: Record<string, unknown>[] = [];
   const configFiscal = { empresa_nome: 'Empresa fictícia', empresa_cnpj: '', contador_email: 'contador@example.invalid' };
   const hospitalFiscal = { nome: 'Hospital fictício', razao_social: 'Hospital fictício', cnpj: '', email: 'hospital@example.invalid' };
+  const demonstrativo = { tipo: 'hospital', itens: [], valor_total: 100, nota_emitida_em: '', contestacao_aberta: false };
   const db = {
     rpc: vi.fn(),
     from: vi.fn((tabela: string) => {
@@ -22,7 +23,7 @@ const mocks = vi.hoisted(() => {
       return query;
     }),
   };
-  return { sendMail, writes, db, configFiscal, hospitalFiscal };
+  return { sendMail, writes, db, configFiscal, hospitalFiscal, demonstrativo };
 });
 
 vi.mock('nodemailer', () => ({ default: { createTransport: () => ({ sendMail: mocks.sendMail }) } }));
@@ -33,7 +34,7 @@ vi.mock('@/lib/medico/service', () => ({
   RegraMedica: Error,
   carregarEstado: async () => ({ config: { contador_email: 'contador@example.invalid' } }),
   demonstrativoDoUsuario: async () => ({
-    d: { tipo: 'hospital', itens: [], valor_total: 100 },
+    d: mocks.demonstrativo,
     hospital: mocks.hospitalFiscal,
   }),
 }));
@@ -48,6 +49,8 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe('envio de pedido de nota via fila', () => {
   beforeEach(() => {
+    mocks.demonstrativo.nota_emitida_em = '';
+    mocks.demonstrativo.contestacao_aberta = false;
     mocks.configFiscal.empresa_nome = 'Empresa fictícia';
     mocks.configFiscal.empresa_cnpj = CNPJ_NUMERICO_SINTETICO;
     mocks.hospitalFiscal.cnpj = CNPJ_ALFANUMERICO_SINTETICO;
@@ -138,6 +141,21 @@ describe('envio de pedido de nota via fila', () => {
       };
       expect(await enviarPelaFila(piloto, 'nota', acao, 1, replyTo, preparar)).toBe('ignorado');
       expect(mocks.writes[0]).toMatchObject({ status: 'processando', tentativas: 1 });
+      expect(mocks.writes.at(-1)).toMatchObject({ status: 'pendente', reserva_token: null, tentativas: 0 });
+      expect(mocks.sendMail).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([{ nota_emitida_em: '2026-12-09' }, { contestacao_aberta: true }])(
+    'retém lembrete já reservado quando a nota muda durante a preparação: %j',
+    async (mudanca) => {
+      vi.stubEnv('AREA_MEDICA_AUTOMACOES_PILOTOS', piloto);
+      vi.stubEnv('AREA_MEDICA_FATURAMENTO_AUTO', 'true');
+      const preparar = async () => {
+        Object.assign(mocks.demonstrativo, mudanca);
+        return { para: mocks.configFiscal.contador_email, assunto: 'Teste', corpo: 'Teste' };
+      };
+      expect(await enviarPelaFila(piloto, 'nota', 'lembrete_contador', 1, replyTo, preparar)).toBe('ignorado');
       expect(mocks.writes.at(-1)).toMatchObject({ status: 'pendente', reserva_token: null, tentativas: 0 });
       expect(mocks.sendMail).not.toHaveBeenCalled();
     },

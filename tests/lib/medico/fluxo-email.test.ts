@@ -37,6 +37,8 @@ describe('automação de e-mail sem acesso externo', () => {
     expect(fetch).not.toHaveBeenCalled();
     expect(await validarNfseNacional(a, xml, esperado)).toMatchObject({ ok: true });
     expect(fetch.mock.calls).toHaveLength(1);
+    expect(await validarNfseNacional(a, xml, { ...esperado, tomador: CNPJ_NUMERICO_SINTETICO })).toMatchObject({ ok: false });
+    expect(await validarNfseNacional(a, xml, { ...esperado, emitente: CNPJ_ALFANUMERICO_SINTETICO })).toMatchObject({ ok: false });
     expect(await validarNfseNacional(a, Buffer.concat([xml, Buffer.from('\n')]), esperado)).toMatchObject({ ok: false });
     dados.situacao = 'cancelada';
     expect(await validarNfseNacional(a, xml, esperado)).toMatchObject({ ok: false, motivo: expect.stringContaining('cancelada') });
