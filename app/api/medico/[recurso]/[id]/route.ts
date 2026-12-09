@@ -17,6 +17,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 type Ctx = { params: { recurso: string; id: string } };
+const revisaoAgenda = z.number().int().nonnegative();
 
 async function entrada(ctx: Ctx) {
   const u = await medicoOuErro();
@@ -44,7 +45,7 @@ export async function PATCH(req: Request, ctx: Ctx) {
       ok = await atualizarHospital(e.userId, e.id, body.data);
     } else if (e.recurso === 'cirurgias') {
       const body = CirurgiaPatchSchema.safeParse(json);
-      if (!body.success || vazio(body.data)) return invalido();
+      if (!body.success || body.data.revisao_agenda === undefined || !body.data.acao) return invalido('Atualize a Agenda para editar esta cirurgia.');
       ok = await atualizarCirurgia(e.userId, e.id, body.data);
     } else {
       const body = DemonstrativoPatchSchema.safeParse(json);
@@ -59,8 +60,19 @@ export async function PATCH(req: Request, ctx: Ctx) {
 }
 
 // DELETE /api/medico/{recurso}/{id}
-export async function DELETE(_req: Request, ctx: Ctx) {
+export async function DELETE(req: Request, ctx: Ctx) {
   const e = await entrada(ctx);
   if (e instanceof NextResponse) return e;
-  return (await apagar(e.userId, e.recurso, e.id)) ? NextResponse.json({ ok: true }) : falhou();
+  try {
+    let revisao: number | undefined;
+    if (e.recurso === 'cirurgias') {
+      const body = z.object({ revisao_agenda: revisaoAgenda }).strict().safeParse(await req.json().catch(() => null));
+      if (!body.success) return NextResponse.json({ error: 'invalid_body', message: 'Atualize a Agenda para excluir esta cirurgia.' }, { status: 400 });
+      revisao = body.data.revisao_agenda;
+    }
+    return (await apagar(e.userId, e.recurso, e.id, revisao)) ? NextResponse.json({ ok: true }) : falhou();
+  } catch (err) {
+    if (err instanceof RegraMedica) return NextResponse.json({ error: 'invalid_body', message: err.message }, { status: 400 });
+    throw err;
+  }
 }

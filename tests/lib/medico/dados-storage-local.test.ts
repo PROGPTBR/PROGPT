@@ -16,8 +16,9 @@ import { processarDocumentoSobDemanda, processarDocumentosRecebidos } from '@/li
 import { executarAutomacao, executarAutomacoesAgendadas } from '@/lib/medico/automacao';
 import { confirmarImportacao, criarPreviaImportacao, prepararOriginalGuardado } from '@/lib/medico/importacoes';
 import { linhasDaConciliacao } from '@/lib/medico/conciliacao-visao';
-import { carregarEstado, marcarEntradasTratadas } from '@/lib/medico/service';
-import { enviarPelaFila } from '@/lib/medico/outbox';
+import { apagar, atualizarCirurgia, carregarEstado, criarCirurgias, criarDemonstrativo, marcarEntradasTratadas } from '@/lib/medico/service';
+import { enviarPelaFila, executarPedidosDeNota } from '@/lib/medico/outbox';
+import { CirurgiaSchema } from '@/lib/medico/types';
 import { encaminharNota, executarFluxoEmail } from '@/lib/medico/faturamento-automatico';
 import { hashExtrato, lerExtratoPersistente } from '@/lib/medico/extrato-importacao';
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
@@ -136,6 +137,113 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
     estado.falharLimpeza = false;
     estado.antesDeAceitarSmtp = undefined;
     estado.emails.length = 0;
+  });
+
+  it('mantém a mesma cirurgia ao cancelar e remarcar e impede conciliação e disparos antes da confirmação', async () => {
+    const medico = await novoMedico();
+    const outro = await novoMedico();
+    const hoje = hojeEmBrasilia();
+    const amanha = new Date(Date.parse(`${hoje}T12:00:00Z`) + 86400_000).toISOString().slice(0, 10);
+    const passado = new Date(Date.parse(`${hoje}T12:00:00Z`) - 120 * 86400_000).toISOString().slice(0, 10);
+    try {
+      const hospital = ok(await db.from('medico_hospitais').insert({
+        user_id: medico, nome: 'Hospital da Agenda', razao_social: 'Hospital da Agenda', cnpj: CNPJ_ALFANUMERICO_SINTETICO,
+        email: 'hospital@example.test', cobrar_auto: true, pedido_nota_automatico: true,
+      }).select('id').single()).id;
+      const dados = { hospital_id: hospital, paciente: 'Paciente Agenda', procedimento: 'Procedimento fictício', hora: '09:00' };
+      const [futura, pendente] = await criarCirurgias(medico, [
+        CirurgiaSchema.parse({ ...dados, data: amanha }),
+        CirurgiaSchema.parse({ ...dados, paciente: 'Paciente Pendente', data: passado, confirmar: true }),
+      ]);
+      expect(futura!.confirmar).toBe(true);
+      expect((await db.from('medico_cirurgias').update({ confirmar: false }).eq('id', pendente!.id)).error)
+        .toMatchObject({ message: 'cirurgia_alteracao_protegida' });
+      expect((await db.from('medico_cirurgias').delete().eq('id', futura!.id)).error)
+        .toMatchObject({ message: 'cirurgia_exclusao_protegida' });
+      expect((await db.from('medico_cirurgias').update({ cobrada_em: hoje }).eq('id', pendente!.id)).error)
+        .toMatchObject({ message: 'cirurgia_nao_realizada' });
+      expect((await db.from('medico_hospitais').delete().eq('id', hospital)).error)
+        .toMatchObject({ message: 'cirurgia_exclusao_protegida' });
+      await expect(atualizarCirurgia(outro, futura!.id, { acao: 'cancelar' })).rejects.toThrow('não encontrada');
+      await expect(atualizarCirurgia(medico, futura!.id, { acao: 'confirmar' })).rejects.toThrow('data marcada');
+      await atualizarCirurgia(medico, futura!.id, { acao: 'cancelar' });
+      expect((await carregarEstado(medico)).cirurgias.find((c) => c.id === futura!.id)?.cancelada_em).toBeTruthy();
+      await atualizarCirurgia(medico, futura!.id, { acao: 'editar', data: hoje, hora: '15:00' });
+      const remarcada = ok(await db.from('medico_cirurgias').select('id, data, hora, cancelada_em, historico_agenda').eq('id', futura!.id).single());
+      expect(remarcada).toMatchObject({ id: futura!.id, data: hoje, hora: '15:00', cancelada_em: null,
+        historico_agenda: [{ acao: 'cancelar' }, { acao: 'editar', data_anterior: amanha }] });
+      const concorrentes = await Promise.allSettled([
+        atualizarCirurgia(medico, futura!.id, { acao: 'editar', hora: '17:00', revisao_agenda: 2 }),
+        atualizarCirurgia(medico, futura!.id, { acao: 'cancelar', revisao_agenda: 2 }),
+      ]);
+      expect(concorrentes.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(concorrentes.find((r) => r.status === 'rejected')).toMatchObject({ reason: expect.objectContaining({ message: expect.stringContaining('alterada em outra ação') }) });
+      await expect(apagar(medico, 'cirurgias', futura!.id, 2)).rejects.toThrow('alterada em outra ação');
+      await apagar(medico, 'cirurgias', futura!.id, 3);
+      expect((await carregarEstado(medico)).cirurgias.map((c) => c.id)).toEqual([pendente!.id]);
+
+      const item = { data: passado, paciente: pendente!.paciente, procedimento: dados.procedimento, convenio: '', valor: 100 };
+      const entrada = { hospital_id: hospital, recebido_em: hoje, referencia: passado.slice(0, 7), itens: [item], valor_total: 100, criar_faltantes: true };
+      await expect(criarDemonstrativo(medico, entrada)).rejects.toThrow('Confirme na Agenda');
+      expect((await carregarEstado(medico)).demonstrativos).toHaveLength(0);
+
+      for (const [nome, valor] of Object.entries({
+        APP_ENV: 'production',
+        AREA_MEDICA_AUTOMACOES: 'true',
+        AREA_MEDICA_SOLICITAR_DEMONSTRATIVO_AUTO: 'true',
+        AREA_MEDICA_PEDIDOS_NOTA_AUTO: 'true',
+        AREA_MEDICA_AUTOMACOES_PILOTOS: medico,
+        RESEND_INBOUND_DOMAIN: 'ficticio.example.test',
+        SMTP_HOST: 'capture.example.test',
+        SMTP_USER: 'smtp@example.test',
+        SMTP_PASSWORD: 'somente-teste',
+        EMAIL_FROM: 'smtp@example.test',
+      })) vi.stubEnv(nome, valor);
+      semErro(await db.from('medico_automacao_config').insert({ user_id: medico, estado: 'ativa' }));
+      semErro(await db.from('medico_config').insert({
+        user_id: medico, empresa_nome: 'Médico Fictício', empresa_cnpj: CNPJ_NUMERICO_SINTETICO, contador_email: 'contador@example.test',
+      }));
+      expect(await executarFluxoEmail(medico, await carregarEstado(medico), hoje)).toMatchObject({ demonstrativos: 0 });
+
+      // Um vínculo legado no JSON, sem FK, também retém o pedido ao contador.
+      const [pendenteLegado] = await criarCirurgias(medico, [
+        CirurgiaSchema.parse({ ...dados, paciente: 'Paciente Legado', data: passado, confirmar: true }),
+      ]);
+      const legado = ok(await db.from('medico_demonstrativos').insert({
+        user_id: medico, hospital_id: hospital, recebido_em: hoje, referencia: entrada.referencia, valor_total: 100,
+        itens: [{ ...item, paciente: pendenteLegado!.paciente, cirurgia_id: pendenteLegado!.id }],
+      }).select('id').single());
+      expect(await executarPedidosDeNota(medico, await carregarEstado(medico))).toBe(0);
+      await expect(apagar(medico, 'cirurgias', pendenteLegado!.id)).rejects.toThrow('vínculos');
+      await expect(apagar(medico, 'demonstrativos', legado.id)).rejects.toThrow('cirurgias vinculadas');
+      expect(ok(await db.from('medico_outbox').select('id').eq('user_id', medico))).toHaveLength(0);
+      expect(estado.emails).toHaveLength(0);
+      await atualizarCirurgia(medico, pendente!.id, { acao: 'confirmar' });
+      await atualizarCirurgia(medico, pendente!.id, { acao: 'confirmar' });
+      let conciliacaoProtegida = false;
+      estado.antesDeAceitarSmtp = async () => {
+        await expect(criarDemonstrativo(medico, entrada)).rejects.toThrow('está em envio');
+        conciliacaoProtegida = true;
+      };
+      expect(await executarFluxoEmail(medico, await carregarEstado(medico), hoje)).toMatchObject({ demonstrativos: 1 });
+      expect(conciliacaoProtegida).toBe(true);
+      estado.antesDeAceitarSmtp = undefined;
+      const vinculo = await criarDemonstrativo(medico, entrada);
+      expect(vinculo).toMatchObject({ casadas: 1, criadas: 0 });
+      await expect(apagar(medico, 'demonstrativos', vinculo.id)).rejects.toThrow('cirurgias vinculadas');
+      expect((await db.from('medico_cirurgias').update({ data: amanha }).eq('id', pendente!.id)).error).toBeTruthy();
+      expect((await db.from('medico_cirurgias').update({ cancelada_em: new Date().toISOString() }).eq('id', pendente!.id)).error).toBeTruthy();
+      expect((await carregarEstado(medico)).cirurgias).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: pendente!.id, confirmar: false }),
+        expect.objectContaining({ id: pendenteLegado!.id, confirmar: true }),
+      ]));
+      expect(await executarPedidosDeNota(medico, await carregarEstado(medico))).toBe(1);
+      expect(estado.emails.map((email) => email.to)).toEqual(['hospital@example.test', 'contador@example.test']);
+    } finally {
+      vi.unstubAllEnvs();
+      await db.auth.admin.deleteUser(medico);
+      await db.auth.admin.deleteUser(outro);
+    }
   });
 
   it('executa o fluxo fiscal e financeiro agendado até a quitação sem repetir mensagens', async () => {

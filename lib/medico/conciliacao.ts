@@ -1,3 +1,5 @@
+import { hojeEmBrasilia } from '@/lib/vitrine/datas';
+import { cirurgiaRealizada } from './agenda';
 import { proximaCobranca, reguaDo, vencimentoDa } from './regua';
 import { normalizarDocumento } from './documento-leitura';
 import type { Cirurgia, Demonstrativo, Hospital, ItemDemonstrativo } from './types';
@@ -86,10 +88,12 @@ export function casarItens<T extends DadosParaCasar>(
   itens: T[],
   cirurgias: Cirurgia[],
   hospitalId: string,
+  hoje = hojeEmBrasilia(),
 ): (T & { cirurgia_id: string | null })[] {
-  const livres = cirurgias.filter((c) => c.hospital_id === hospitalId && !c.demonstrativo_id);
+  const livres = cirurgias.filter((c) => c.hospital_id === hospitalId && !c.demonstrativo_id && cirurgiaRealizada(c, hoje));
   const pares: { i: number; c: Cirurgia; p: number }[] = [];
   itens.forEach((item, i) => {
+    if (item.data && item.data > hoje) return;
     const candidatos = livres.map((c) => ({ i, c, p: pontos(item, c) })).filter((par) => par.p > 0).sort((a, b) => b.p - a.p);
     if (candidatos[0] && candidatos[0].p !== candidatos[1]?.p) pares.push(candidatos[0]);
   });
@@ -261,7 +265,7 @@ export function passouDoCiclo(c: Cirurgia, demonstrativos: Demonstrativo[], hoje
  */
 export function pendencias(cirurgias: Cirurgia[], hospitais: Hospital[], hoje: string, demonstrativos: Demonstrativo[] = []): Pendencia[] {
   return cirurgias
-    .filter((c) => !c.demonstrativo_id && c.data <= hoje)
+    .filter((c) => !c.demonstrativo_id && cirurgiaRealizada(c, hoje))
     .map((c) => {
       const dias = diasEntre(c.data, hoje);
       const cobrancas = c.cobrancas ?? [];
@@ -289,7 +293,7 @@ export function pendencias(cirurgias: Cirurgia[], hospitais: Hospital[], hoje: s
 
 /** As cirurgias de um hospital que valem cobrar agora: feitas, fora de demonstrativo e já além do ciclo do mês. */
 export function paraCobrar(cirurgias: Cirurgia[], demonstrativos: Demonstrativo[], hospitalId: string, hoje: string, hospitais: Hospital[] = []): Cirurgia[] {
-  return pendencias(cirurgias.filter((c) => c.hospital_id === hospitalId && !c.confirmar),
+  return pendencias(cirurgias.filter((c) => c.hospital_id === hospitalId),
     hospitais, hoje, demonstrativos).filter((p) => p.cobrarAgora).map((p) => p.cirurgia);
 }
 
@@ -312,7 +316,7 @@ export function ciclosMensais(cirurgias: Cirurgia[], demonstrativos: Demonstrati
   const pagos = new Set(demonstrativos.filter(pagamentoIntegral).map((d) => d.id));
   const porMes = new Map<string, Cirurgia[]>();
   for (const c of cirurgias) {
-    if (c.data > hoje) continue;
+    if (!cirurgiaRealizada(c, hoje)) continue;
     const mes = c.data.slice(0, 7);
     porMes.set(mes, [...(porMes.get(mes) ?? []), c]);
   }
@@ -414,7 +418,7 @@ export function resumo(demonstrativos: Demonstrativo[], cirurgias: Cirurgia[], h
     if (valorRecebido(d) > 0) pagoAMenos += saldoDaNota(d);
   }
   // Só conta o que já deveria ter sido pago: o que ainda está no ciclo do mês não é pendência.
-  const abertas = cirurgias.filter((c) => !c.demonstrativo_id && c.data <= hoje && passouDoCiclo(c, demonstrativos, hoje, hospitais));
+  const abertas = cirurgias.filter((c) => !c.demonstrativo_id && cirurgiaRealizada(c, hoje) && passouDoCiclo(c, demonstrativos, hoje, hospitais));
   return {
     aReceber,
     recebidoNoMes,

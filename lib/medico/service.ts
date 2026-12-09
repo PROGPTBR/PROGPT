@@ -1,4 +1,5 @@
 import { getServerSupabase } from '@/lib/db/supabase';
+import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 
 import { casarItens, totalDosItens } from './conciliacao';
 import { dadosDeExemplo } from './exemplo';
@@ -32,7 +33,7 @@ import type {
 
 const HOSPITAL = 'id, nome, email, cnpj, razao_social, emails_demonstrativos, email_notas, email_cobrancas, email_financeiro, pedido_nota_automatico, lembrete_contador_auto, encaminhar_nota_auto, cobrar_auto, cobrar_tolerancia, cobrar_intervalo, cobrar_limite, cobrar_modelo, contador_prazo, contador_intervalo, contador_limite, prazo_pagamento_dias, demonstrativo_meses, demonstrativo_dia, regua, exemplo';
 const CIRURGIA =
-  'id, hospital_id, data, competencia, paciente, procedimento, convenio, valor, origem, demonstrativo_id, cobrada_em, funcao, registro, atendimento, carteirinha, senha, tuss, hora, confirmar, cobrancas, observacao, exemplo';
+  'id, hospital_id, data, competencia, paciente, procedimento, convenio, valor, origem, demonstrativo_id, cobrada_em, funcao, registro, atendimento, carteirinha, senha, tuss, hora, confirmar, cancelada_em, historico_agenda, cobrancas, observacao, exemplo';
 const DEMONSTRATIVO =
   'id, hospital_id, referencia, recebido_em, valor_total, itens, nota_pedida_em, nota_numero, nota_emitida_em, nota_liquido, nota_enviada_em, vencimento_em, contestacao_aberta, chave_fiscal, pago_em, valor_pago, recebido_alocado, ultimo_credito_em, exemplo, tipo, pagador_nome, pagador_documento, pagador_contato';
 export const CONFIG =
@@ -42,7 +43,9 @@ const ENTRADA = 'id, canal, remetente, assunto, texto, recebido_em, tratado_em, 
 const num = (v: unknown): number | null => (v == null ? null : Number(v));
 
 function cirurgiaDe(r: Record<string, unknown>): Cirurgia {
-  return { ...(r as Cirurgia), valor: num(r.valor), cobrancas: Array.isArray(r.cobrancas) ? (r.cobrancas as string[]) : [] };
+  const { historico_agenda, ...campos } = r;
+  return { ...(campos as Cirurgia), valor: num(r.valor), cobrancas: Array.isArray(r.cobrancas) ? (r.cobrancas as string[]) : [],
+    revisao_agenda: Array.isArray(historico_agenda) ? historico_agenda.length : 0 };
 }
 
 function demonstrativoDe(r: Record<string, unknown>): Demonstrativo {
@@ -199,10 +202,25 @@ export async function criarCirurgias(userId: string, lista: z.infer<typeof Cirur
 }
 
 export async function atualizarCirurgia(userId: string, id: string, patch: z.infer<typeof CirurgiaPatchSchema>): Promise<boolean> {
-  if (patch.hospital_id && !(await hospitalDoUsuario(userId, patch.hospital_id))) {
-    throw new RegraMedica('Escolha um hospital cadastrado.');
-  }
-  const { error } = await getServerSupabase().from('medico_cirurgias').update(patch).eq('user_id', userId).eq('id', id);
+  const { acao = 'editar', ...campos } = patch;
+  return gerenciarCirurgia(userId, id, acao, campos);
+}
+
+async function gerenciarCirurgia(userId: string, id: string, acao: string, campos: object = {}): Promise<boolean> {
+  const { error } = await getServerSupabase().rpc('gerenciar_agenda_medica', {
+    p_user_id: userId, p_id: id, p_acao: acao, p_campos: campos,
+  });
+  const mensagens: Record<string, string> = {
+    cirurgia_inexistente: 'Cirurgia não encontrada.',
+    confirmacao_indisponivel: 'Só é possível confirmar uma cirurgia na data marcada ou depois, se ela estiver ativa.',
+    cirurgia_com_vinculos: 'Há vínculos financeiros ou documentais. Preserve a cirurgia e revise esses vínculos antes de alterá-la.',
+    cirurgia_ja_realizada: 'Uma cirurgia já realizada não pode ser alterada pela Agenda.',
+    remarcacao_no_passado: 'Escolha a data de hoje ou uma data futura para remarcar.',
+    hospital_invalido: 'Escolha um hospital cadastrado.',
+    cirurgia_duplicada: 'Já existe uma cirurgia semelhante para esses dados. Confira a Agenda.',
+    cirurgia_atualizada: 'Esta cirurgia foi alterada em outra ação. Atualize a página antes de tentar novamente.',
+  };
+  if (error?.code === 'P0001') throw new RegraMedica(mensagens[error.message] ?? 'Confira os dados da cirurgia.');
   return !error;
 }
 
@@ -215,12 +233,16 @@ export async function criarDemonstrativo(
   userId: string,
   input: z.infer<typeof DemonstrativoSchema>,
 ): Promise<{ id: string; casadas: number; criadas: number; cobradas_pagas: number; cobradas_pendentes: number }> {
+  const hoje = hojeEmBrasilia();
+  if (input.itens.some((item) => item.data > hoje)) throw new RegraMedica('Confira o demonstrativo. Ele contém procedimentos com data futura.');
   const db = getServerSupabase();
   const { data: novo, error } = await db.rpc('confirmar_demonstrativo_medico', {
     p_user_id: userId, p_hospital_id: input.hospital_id, p_entrada_id: input.entrada_id ?? null,
     p_referencia: input.referencia, p_recebido_em: input.recebido_em,
     p_total: input.valor_total ?? totalDosItens(input.itens), p_itens: input.itens, p_criar_faltantes: input.criar_faltantes,
   });
+  if (error?.message === 'cirurgia_nao_realizada') throw new RegraMedica('Confirme na Agenda a realização das cirurgias correspondentes antes de conciliá-las.');
+  if (error?.message === 'cobranca_demonstrativo_em_despacho') throw new RegraMedica('A solicitação de demonstrativo está em envio. Tente conciliar novamente após a conclusão.');
   if (error?.code === 'P0001') throw new RegraMedica('Há procedimentos ambíguos ou já conciliados. Confira a guia, os dados da cirurgia e o histórico.');
   if (error?.code === '22023') throw new RegraMedica('Confira os valores individuais e o total autorizado do demonstrativo.');
   if (error || !novo) throw new Error(`[medico] gravar demonstrativo falhou: ${error?.message}`);
@@ -245,18 +267,17 @@ const TABELA = {
 export type Recurso = keyof typeof TABELA;
 export const RECURSOS = Object.keys(TABELA) as Recurso[];
 
-export async function apagar(userId: string, recurso: Recurso, id: string): Promise<boolean> {
+export async function apagar(userId: string, recurso: Recurso, id: string, revisao?: number): Promise<boolean> {
+  if (recurso === 'cirurgias') return gerenciarCirurgia(userId, id, 'excluir', { revisao_agenda: revisao });
   const db = getServerSupabase();
   if (recurso === 'demonstrativos') {
     const alocacoes = await db.from('medico_alocacoes').select('id').eq('user_id', userId).eq('demonstrativo_id', id).limit(1);
     if (alocacoes.error || alocacoes.data?.length) return false;
-    // Cirurgias que só existiam por causa deste demonstrativo saem junto; as
-    // que o médico anotou voltam a ficar em aberto (o FK já zera o vínculo).
-    await db.from('medico_cirurgias').delete().eq('user_id', userId).eq('demonstrativo_id', id).eq('origem', 'demonstrativo');
-    const { data: d } = await db.from('medico_demonstrativos').select('tipo').eq('user_id', userId).eq('id', id).maybeSingle();
-    if (d?.tipo === 'direto') await db.from('medico_cirurgias').delete().eq('user_id', userId).eq('demonstrativo_id', id);
   }
   const { error } = await db.from(TABELA[recurso]).delete().eq('user_id', userId).eq('id', id);
+  if (error?.message === 'cirurgia_com_vinculos' || error?.message === 'cirurgia_exclusao_protegida') {
+    throw new RegraMedica('Este cadastro tem cirurgias vinculadas. Preserve o registro e confira o histórico.');
+  }
   return !error;
 }
 
@@ -305,7 +326,7 @@ export async function carregarExemplo(userId: string, hoje: string): Promise<voi
 
   for (const d of ex.demonstrativos) {
     const hospital_id = idDe(d.hospital);
-    const itens = casarItens(d.itens, abertas, hospital_id);
+    const itens = casarItens(d.itens, abertas, hospital_id, hoje);
     const { data: novo } = await db
       .from('medico_demonstrativos')
       .insert({
@@ -338,17 +359,15 @@ export async function carregarExemplo(userId: string, hoje: string): Promise<voi
 }
 
 /** Registra que estas cirurgias entraram numa cobrança hoje (uma data por dia, sem repetir). */
-export async function registrarCobranca(userId: string, cirurgias: Cirurgia[], hoje: string): Promise<void> {
+export async function registrarCobranca(userId: string, cirurgias: Cirurgia[], hoje: string): Promise<number> {
   const db = getServerSupabase();
-  await Promise.all(
-    cirurgias.map((c) =>
-      db
-        .from('medico_cirurgias')
-        .update({ cobrada_em: hoje, cobrancas: c.cobrancas.includes(hoje) ? c.cobrancas : [...c.cobrancas, hoje] })
-        .eq('user_id', userId)
-        .eq('id', c.id),
-    ),
-  );
+  const { data, error } = await db.from('medico_cirurgias')
+    .update({ cobrada_em: hoje })
+    .eq('user_id', userId).in('id', cirurgias.map((c) => c.id))
+    .lte('data', hoje).eq('confirmar', false).is('cancelada_em', null).is('demonstrativo_id', null)
+    .select('id');
+  if (error) throw new RegraMedica('Não foi possível registrar a cobrança das cirurgias pendentes.');
+  return data.length;
 }
 
 /** Um demonstrativo do usuário, com o hospital. Null se não é dele. */

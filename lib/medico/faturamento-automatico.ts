@@ -1,6 +1,7 @@
 import { getServerSupabase } from '@/lib/db/supabase';
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 import { areaMedicaLiberada } from './acesso';
+import { demonstrativoTemCirurgiaPendente } from './agenda';
 import { diasEntre, pagamentoIntegral, pendencias } from './conciliacao';
 import { notaGuardada } from './documentos';
 import { aliasDoMedico } from './integracoes';
@@ -28,15 +29,15 @@ export function rodadaDeEnvio(historico: Historico[], dias: number, limite: numb
 }
 
 function pendenciasDoHospital(estado: Estado, hoje: string) {
-  const grupos = new Map<string, { hospital_id: string; referencia: string; quantidade: number }>();
+  const grupos = new Map<string, { hospital_id: string; referencia: string; cirurgias: string[] }>();
   for (const p of pendencias(estado.cirurgias, estado.hospitais, hoje, estado.demonstrativos)) {
     const c = p.cirurgia;
     const h = estado.hospitais.find((hospital) => hospital.id === c.hospital_id && !hospital.exemplo && hospital.cobrar_auto);
-    if (!h || c.exemplo || c.confirmar || !p.atrasada || diasEntre(p.vencimento, hoje) < (h.cobrar_tolerancia ?? 1)) continue;
+    if (!h || c.exemplo || !p.atrasada || diasEntre(p.vencimento, hoje) < (h.cobrar_tolerancia ?? 1)) continue;
     const referencia = c.data.slice(0, 7);
     const chave = `${h.id}:${referencia}`;
-    const grupo = grupos.get(chave) ?? { hospital_id: h.id, referencia, quantidade: 0 };
-    grupo.quantidade++;
+    const grupo = grupos.get(chave) ?? { hospital_id: h.id, referencia, cirurgias: [] };
+    grupo.cirurgias.push(c.id);
     grupos.set(chave, grupo);
   }
   return grupos;
@@ -71,7 +72,8 @@ async function cobrarDemonstrativos(userId: string, estado: Estado, hoje: string
         return {
           para: emailCobranca(h),
           assunto: `Conferência de demonstrativo de honorários (${grupo.referencia})`,
-          corpo: `Olá. Temos ${pendencia.quantidade} procedimento(s) na competência ${grupo.referencia} sem demonstrativo correspondente. Poderiam encaminhar o demonstrativo ou a posição atualizada pelo canal habitual?`,
+          corpo: `Olá. Temos ${pendencia.cirurgias.length} procedimento(s) na competência ${grupo.referencia} sem demonstrativo correspondente. Poderiam encaminhar o demonstrativo ou a posição atualizada pelo canal habitual?`,
+          cirurgiasSemDemonstrativo: pendencia.cirurgias,
         };
       });
     if (result === 'enviado') enviados++;
@@ -92,7 +94,8 @@ async function pedirEsclarecimento(userId: string, estado: Estado, hoje: string,
   let enviados = 0;
   for (const d of estado.demonstrativos.filter((d) => d.tipo === 'hospital' && !d.exemplo && !d.contestacao_aberta && !pagamentoIntegral(d)).slice(0, 50)) {
     const h = estado.hospitais.find((h) => h.id === d.hospital_id && h.cobrar_auto && !h.exemplo);
-    if (!h || diasEntre(d.recebido_em, hoje) < (h.cobrar_tolerancia ?? 1) || !contarDivergencias(estado, d)) continue;
+    if (!h || demonstrativoTemCirurgiaPendente(d, estado.cirurgias, hoje) ||
+      diasEntre(d.recebido_em, hoje) < (h.cobrar_tolerancia ?? 1) || !contarDivergencias(estado, d)) continue;
     const r = await db.from('medico_outbox').select('id,acao,rodada,status,enviado_em')
       .eq('user_id', userId).eq('demonstrativo_id', d.id).eq('acao', 'cobranca_divergencia');
     if (r.error) throw new Error('[medico/outbox] histórico de divergências indisponível');
@@ -105,6 +108,7 @@ async function pedirEsclarecimento(userId: string, estado: Estado, hoje: string,
       const nota = atual.demonstrativos.find((item) => item.id === d.id);
       const hospital = atual.hospitais.find((item) => item.id === h.id && item.cobrar_auto && !item.exemplo);
       if (!nota || !hospital || nota.contestacao_aberta || pagamentoIntegral(nota) ||
+        demonstrativoTemCirurgiaPendente(nota, atual.cirurgias, hoje) ||
         rodada > (hospital.cobrar_limite ?? 3) || await respostaEmRevisao(userId, anteriores)) return null;
       const quantidade = contarDivergencias(atual, nota);
       if (!quantidade) return null;
@@ -159,7 +163,7 @@ export async function executarFluxoEmail(userId: string, estado: Estado, hoje = 
   let processados = 0;
   for (const d of estado.demonstrativos) {
     if (processados >= 15) break;
-    if (d.exemplo || d.tipo !== 'hospital') continue;
+    if (d.exemplo || d.tipo !== 'hospital' || demonstrativoTemCirurgiaPendente(d, estado.cirurgias, hoje)) continue;
     const h = estado.hospitais.find((item) => item.id === d.hospital_id && !item.exemplo);
     if (!h) continue;
     const evidencia = envios.get(d.id);
@@ -196,8 +200,10 @@ export async function executarFluxoEmail(userId: string, estado: Estado, hoje = 
     }
     processados++;
     const envio = await enviarPelaFila(userId, d.id, acao, rodada, replyTo, async () => {
-      const atual = await demonstrativoDoUsuario(userId, d.id);
-      if (!atual || atual.d.contestacao_aberta || atual.hospital.exemplo || atual.d.exemplo) return null;
+      const { carregarEstado } = await import('./service');
+      const [atual, baseAtual] = await Promise.all([demonstrativoDoUsuario(userId, d.id), carregarEstado(userId)]);
+      if (!atual || atual.d.contestacao_aberta || atual.hospital.exemplo || atual.d.exemplo ||
+        demonstrativoTemCirurgiaPendente(atual.d, baseAtual.cirurgias, hojeEmBrasilia())) return null;
       if (acao === 'lembrete_contador') {
         if (!atual.hospital.lembrete_contador_auto || atual.d.nota_emitida_em || atual.d.nota_numero ||
           !atual.d.nota_pedida_em || rodada > (atual.hospital.contador_limite ?? 2) ||

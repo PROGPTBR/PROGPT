@@ -262,11 +262,19 @@ async function processar(entrada: EntradaDaFila, lease: string) {
       p_user_id: entrada.user_id, p_entrada_id: entrada.id, p_lease: lease, p_leitura: leitura, p_linhas: linhas,
     });
     if (!gravado.error) return;
+    if (gravado.error.message === 'cobranca_demonstrativo_em_despacho') {
+      const { error } = await atualizarEntrada(entrada, lease, {
+        anexos_guardados: guardados, processar_em: new Date(Date.now() + 60_000).toISOString(), tentativas: entrada.tentativas,
+      });
+      if (error) throw error;
+      return;
+    }
     if (!['P0001', '22023'].includes(gravado.error.code)) throw gravado.error;
     const mensagens: Record<string, string> = {
       automacao_inativa: 'Ative a automação e solicite o reprocessamento para cadastrar automaticamente.',
       documentos_desativados: 'O cadastro automático está desligado nas suas Integrações.',
       remetente_nao_autorizado: 'O remetente autenticado não está autorizado para este hospital ou médico.',
+      cirurgia_nao_realizada: 'Confirme na Agenda a realização das cirurgias correspondentes antes de conciliá-las.',
     };
     motivo = mensagens[gravado.error.message] ?? 'Há procedimentos sem correspondência única, já conciliados ou com dados divergentes. Confira o original.';
   }

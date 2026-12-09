@@ -12,6 +12,7 @@ import { previsaoDoMes, relatorioDaSemana } from '@/lib/medico/previsao';
 import { aConfirmar, pagamentosRecentes, primeirosPassos } from '@/lib/medico/primeiros-passos';
 import type { EstadoMedico } from '@/lib/medico/types';
 import { Agenda, MiniCalendario } from './Agenda';
+import { cirurgiaRealizada } from '@/lib/medico/agenda';
 import { Automacoes } from './Automacoes';
 import { AutomationStatusCard } from './AutomationStatusCard';
 import { Banco } from './Banco';
@@ -33,7 +34,7 @@ import { Botao, brl, chamar, Info, type PropsDaAba } from './ui';
 
 const ABAS = [
   { id: 'visao', rotulo: 'Visão geral', icone: Home },
-  { id: 'cirurgias', rotulo: 'Cirurgias realizadas', icone: Stethoscope },
+  { id: 'cirurgias', rotulo: 'Cirurgias', icone: Stethoscope },
   { id: 'demonstrativos', rotulo: 'Demonstrativos e notas', icone: FileText },
   { id: 'conciliacao', rotulo: 'Conciliação', icone: GitCompareArrows },
   { id: 'pendencias', rotulo: 'Pendências a cobrar', icone: Send },
@@ -449,8 +450,8 @@ function VisaoGeral({
                 {c.hora && `, ${c.hora}`}: {c.procedimento || 'cirurgia'} no {nomeDo(c.hospital_id)}. Aconteceu?
               </p>
               <div className="mt-2 flex gap-2">
-                <Botao onClick={() => void enviar('PATCH', `/cirurgias/${c.id}`, { confirmar: false }, 'Cirurgia confirmada. Agora ela segue para o demonstrativo.')}>Sim, aconteceu</Botao>
-                <Botao tipo="secundario" onClick={() => void enviar('DELETE', `/cirurgias/${c.id}`, undefined, 'Cirurgia retirada da agenda.')}>
+                <Botao onClick={() => void enviar('PATCH', `/cirurgias/${c.id}`, { acao: 'confirmar', revisao_agenda: c.revisao_agenda ?? 0 }, 'Cirurgia confirmada. Agora ela segue para o demonstrativo.')}>Sim, aconteceu</Botao>
+                <Botao tipo="secundario" onClick={() => void enviar('PATCH', `/cirurgias/${c.id}`, { acao: 'cancelar', revisao_agenda: c.revisao_agenda ?? 0 }, 'Cirurgia cancelada. O histórico foi preservado.')}>
                   Não aconteceu
                 </Botao>
               </div>
@@ -600,7 +601,7 @@ function VisaoGeral({
                   const nome = `${MESES_CURTOS[Number(m) - 1]} ${ano}`;
                   const parte = (n: number) => `${(n / c.cirurgias) * 100}%`;
                   const aberto = mesAberto === c.mes;
-                  const doMes = aberto ? estado.cirurgias.filter((x) => x.data.slice(0, 7) === c.mes && x.data <= hoje).sort((x, y) => x.data.localeCompare(y.data)) : [];
+                  const doMes = aberto ? estado.cirurgias.filter((x) => x.data.slice(0, 7) === c.mes && cirurgiaRealizada(x, hoje)).sort((x, y) => x.data.localeCompare(y.data)) : [];
                   return (
                     <li key={c.mes}>
                       <button
@@ -639,7 +640,7 @@ function VisaoGeral({
                               const sit = situacao(x, estado, hoje);
                               return (
                                 <li key={x.id} className="flex items-center gap-3 py-2.5">
-                                  <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${{ verde: 'bg-emerald-500', azul: 'bg-medico', amarelo: 'bg-neutral-300', vermelho: 'bg-red-500' }[sit.cor]}`} aria-hidden />
+                                  <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${{ verde: 'bg-emerald-500', azul: 'bg-medico', amarelo: 'bg-amber-400', vermelho: 'bg-red-500', laranja: 'bg-orange-500', neutro: 'bg-neutral-300' }[sit.cor]}`} aria-hidden />
                                   <span className="min-w-0 flex-1">
                                     <span className="block truncate text-sm font-medium">{x.paciente}</span>
                                     <span className="block truncate text-xs text-neutral-500">

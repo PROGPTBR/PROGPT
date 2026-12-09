@@ -5,6 +5,7 @@ import { ChevronDown, FileUp, Mail, Paperclip, Plus, Trash2, Undo2, Zap } from '
 import { toast } from 'sonner';
 
 import { CompradorImportDialog } from '@/components/assistants/CompradorImportDialog';
+import { cirurgiaRealizada } from '@/lib/medico/agenda';
 import { casarItens, ETAPA_LABEL, ETAPA_LABEL_DIRETO, ETAPAS, etapaDe, PROXIMO_PASSO, PROXIMO_PASSO_DIRETO, saldoDaNota, situacaoFinanceira, totalDosItens, valorRecebido, type Etapa } from '@/lib/medico/conciliacao';
 import { cobrancaAoPaciente, envioDaNota, pedidoDeNota, pedidoDeNotaDireto } from '@/lib/medico/mensagens';
 import { ItemDemonstrativoSchema, type Demonstrativo, type Entrada } from '@/lib/medico/types';
@@ -460,10 +461,10 @@ function NovoDemonstrativo({ estado, hoje, enviar, onFechar, entrada }: PropsDaA
     if (!hospitalId) setHospitalId(hospitalPeloNome(l.hospital, estado));
   }
 
-  const casados = useMemo(() => (itens && hospitalId ? casarItens(itens, estado.cirurgias, hospitalId) : []), [itens, hospitalId, estado.cirurgias]);
+  const casados = useMemo(() => (itens && hospitalId ? casarItens(itens, estado.cirurgias, hospitalId, hoje) : []), [itens, hospitalId, estado.cirurgias, hoje]);
   const idsCasados = new Set(casados.map((i) => i.cirurgia_id).filter(Boolean));
   const ultimaData = itens?.map((i) => i.data).filter(Boolean).sort().at(-1) ?? recebido;
-  const deFora = hospitalId ? estado.cirurgias.filter((c) => c.hospital_id === hospitalId && !c.demonstrativo_id && !idsCasados.has(c.id) && c.data <= ultimaData!) : [];
+  const deFora = hospitalId ? estado.cirurgias.filter((c) => c.hospital_id === hospitalId && cirurgiaRealizada(c, hoje) && !c.demonstrativo_id && !idsCasados.has(c.id) && c.data <= ultimaData!) : [];
   const itensValidos = !!itens?.length && itens.every((item) => ItemDemonstrativoSchema.safeParse(item).success);
 
   async function salvar() {

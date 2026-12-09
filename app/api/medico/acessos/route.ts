@@ -6,6 +6,7 @@ import { configuredAppUrl } from '@/lib/app-url';
 import { getCurrentUser, getProfile } from '@/lib/auth';
 import { getServerSupabase } from '@/lib/db/supabase';
 import { getEmailConfigStatus } from '@/lib/email/client';
+import { cirurgiaRealizada } from '@/lib/medico/agenda';
 import { btgConfigurado } from '@/lib/medico/btg';
 import { estadoDaConfiguracao } from '@/lib/medico/configuracao';
 import { estadoDaInstancia, INSTANCIA_AVISOS, whatsappConfigurado } from '@/lib/medico/evolution';
@@ -40,7 +41,7 @@ export async function GET() {
   const [emails, hospitais, cirurgias, demonstrativos, configs, contas, documentos] = await Promise.all([
     db.from('profiles_with_email').select('id, email, last_sign_in_at').in('id', ids),
     db.from('medico_hospitais').select('user_id').in('user_id', ids).eq('exemplo', false),
-    db.from('medico_cirurgias').select('user_id, demonstrativo_id, data').in('user_id', ids).eq('exemplo', false).limit(20000),
+    db.from('medico_cirurgias').select('user_id, demonstrativo_id, data, confirmar, cancelada_em').in('user_id', ids).eq('exemplo', false).limit(20000),
     db.from('medico_demonstrativos').select('user_id, valor_total, pago_em').in('user_id', ids).eq('exemplo', false).limit(5000),
     db.from('medico_config').select('user_id, medico_nome, grupo_jid, whatsapp_numero, inicio_status, banco_nome, secretaria_nome, secretaria_contato, contador_email, empresa_cnpj').in('user_id', ids),
     db.from('medico_banco').select('user_id').in('user_id', ids),
@@ -62,7 +63,7 @@ export async function GET() {
         ultimo_acesso: (e?.last_sign_in_at as string | null) ?? null,
         hospitais: conta(hospitais.data, id),
         cirurgias: conta(cirurgias.data, id),
-        pendencias: conta(cirurgias.data, id, (c) => !c.demonstrativo_id && (c.data as string) <= hoje),
+        pendencias: conta(cirurgias.data, id, (c) => !c.demonstrativo_id && cirurgiaRealizada(c, hoje)),
         demonstrativos: conta(demonstrativos.data, id),
         a_receber: Math.round(abertos.reduce((soma, d) => soma + Number(d.valor_total ?? 0), 0) * 100) / 100,
         whatsapp: !!cfg?.grupo_jid,

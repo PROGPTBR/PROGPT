@@ -26,7 +26,7 @@ function estadoDeExemplo(): EstadoMedico {
     origem: 'whatsapp', demonstrativo_id: null, cobrada_em: c.cobrancas.at(-1) ?? null, funcao: c.funcao, registro: '', hora: '', cobrancas: c.cobrancas, observacao: '', exemplo: true,
   }));
   const demonstrativos: Demonstrativo[] = ex.demonstrativos.map((d, i) => {
-    const itens = casarItens(d.itens, cirurgias, d.hospital);
+    const itens = casarItens(d.itens, cirurgias, d.hospital, HOJE);
     const ids = new Set(itens.map((x) => x.cirurgia_id));
     cirurgias = cirurgias.map((c) => (ids.has(c.id) ? { ...c, demonstrativo_id: `d${i}` } : c));
     return { id: `d${i}`, hospital_id: d.hospital, referencia: d.referencia, recebido_em: d.recebido_em, valor_total: totalDosItens(d.itens), itens,
@@ -36,6 +36,24 @@ function estadoDeExemplo(): EstadoMedico {
 }
 
 describe('Área Médica (tela)', () => {
+  it('lista os próximos agendamentos sem depender do dia selecionado e sem prometer WhatsApp desativado', () => {
+    const base = estadoDeExemplo();
+    const c = base.cirurgias[0]!;
+    base.integracoes = { ...base.integracoes, whatsapp: false };
+    base.cirurgias = [
+      { ...c, id: '1', origem: 'manual', data: '2026-12-01', hora: '16:00', paciente: 'Paciente Dois', confirmar: true, demonstrativo_id: null, cobrada_em: null, cobrancas: [] },
+      { ...c, id: '2', origem: 'manual', data: '2026-11-26', hora: '09:00', paciente: 'Paciente Um', confirmar: true, demonstrativo_id: null, cobrada_em: null, cobrancas: [] },
+      { ...c, id: '3', origem: 'manual', data: '2026-12-02', hora: '09:00', paciente: 'Paciente Cancelado', confirmar: true, cancelada_em: '2026-11-24T10:00:00Z' },
+    ];
+    render(<AreaMedicaRoot estadoInicial={base} hoje={HOJE} abaInicial="agenda" />);
+    const tabela = within(screen.getByRole('region', { name: 'Próximas cirurgias' }));
+    expect(tabela.getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[2]?.textContent))
+      .toEqual(['Paciente Um', 'Paciente Dois']);
+    fireEvent.click(tabela.getByRole('button', { name: 'Editar cirurgia de Paciente Dois' }));
+    expect((within(screen.getByRole('dialog', { name: 'Editar cirurgia' })).getByLabelText('Hora') as HTMLInputElement).value).toBe('16:00');
+    expect(screen.getByText(/Lembretes automáticos da agenda pelo WhatsApp estão indisponíveis/)).toBeTruthy();
+  });
+
   it('conta nova começa pedindo os hospitais, com a opção de ver o exemplo', () => {
     render(<AreaMedicaRoot estadoInicial={{ config: CONFIG_VAZIA, hospitais: [], cirurgias: [], demonstrativos: [], entradas: [], conta: null, movimentos: [], documentos: [], indicacoes: [], integracoes: INTEGRACOES, automacao: AUTOMACAO_VAZIA }} hoje={HOJE} />);
     expect(screen.getByText('Comece pelos hospitais onde você opera')).toBeTruthy();
@@ -56,7 +74,7 @@ describe('Área Médica (tela)', () => {
     render(<AreaMedicaRoot estadoInicial={estadoDeExemplo()} hoje={HOJE} abaInicial="visao" />);
     const abas = screen.getByRole('navigation', { name: 'Seções da Área Médica' });
 
-    fireEvent.click(within(abas).getByText('Cirurgias realizadas'));
+    fireEvent.click(within(abas).getByText('Cirurgias'));
     expect(screen.getAllByText('Paga').length).toBeGreaterThan(0);
     // 2 cirurgias atrasadas: aparecem na lista do celular e na tabela do computador, mais a opção do filtro.
     expect(screen.getAllByText('Sem pagamento, atrasada').length).toBe(2 + 2 + 1);
@@ -96,7 +114,7 @@ describe('Área Médica (tela)', () => {
     render(<AreaMedicaRoot estadoInicial={estado} hoje={HOJE} abaInicial="visao" />);
     const abas = screen.getByRole('navigation', { name: 'Seções da Área Médica' });
 
-    fireEvent.click(within(abas).getByText('Cirurgias realizadas'));
+    fireEvent.click(within(abas).getByText('Cirurgias'));
     expect(screen.getByText(/2 mensagens novas/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Ler cirurgias' }));
     expect((screen.getByLabelText('Texto com as cirurgias') as HTMLTextAreaElement).value).toContain('Secretária: feita hoje hérnia do J.P.');

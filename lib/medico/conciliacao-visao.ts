@@ -1,3 +1,5 @@
+import { hojeEmBrasilia } from '@/lib/vitrine/datas';
+import { cirurgiaRealizada } from './agenda';
 import { ficouDeFora, pagamentoIntegral } from './conciliacao';
 import type { EstadoMedico } from './types';
 
@@ -31,8 +33,8 @@ export type LinhaConciliacao = {
   situacao: SituacaoConciliacao;
 };
 
-export function linhasDaConciliacao(estado: Pick<EstadoMedico, 'cirurgias' | 'demonstrativos' | 'hospitais'>): LinhaConciliacao[] {
-  const linhas: LinhaConciliacao[] = estado.cirurgias.map((cirurgia) => {
+export function linhasDaConciliacao(estado: Pick<EstadoMedico, 'cirurgias' | 'demonstrativos' | 'hospitais'>, hoje = hojeEmBrasilia()): LinhaConciliacao[] {
+  const linhas: LinhaConciliacao[] = estado.cirurgias.filter((c) => cirurgiaRealizada(c, hoje)).map((cirurgia) => {
     const demonstrativo = cirurgia.demonstrativo_id ? estado.demonstrativos.find((item) => item.id === cirurgia.demonstrativo_id) : null;
     const item = demonstrativo?.itens.find((linha) => linha.cirurgia_id === cirurgia.id) ?? null;
     const autorizado = item?.valor ?? null;
@@ -64,7 +66,7 @@ export function linhasDaConciliacao(estado: Pick<EstadoMedico, 'cirurgias' | 'de
   for (const demonstrativo of estado.demonstrativos) {
     for (let indice = 0; indice < demonstrativo.itens.length; indice += 1) {
       const item = demonstrativo.itens[indice]!;
-      if (item.cirurgia_id) continue;
+      if (item.cirurgia_id || (item.data && item.data > hoje)) continue;
       linhas.push({
         chave: `demonstrativo:${demonstrativo.id}:${indice}`,
         cirurgia_id: null,

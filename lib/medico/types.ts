@@ -241,6 +241,8 @@ export type Cirurgia = {
   hora: string;
   /** Marcada pela agenda e ainda sem a confirmação de que aconteceu. */
   confirmar?: boolean;
+  cancelada_em?: string | null;
+  revisao_agenda?: number;
   /** Datas em que a cirurgia foi cobrada do hospital (uma por planilha enviada). */
   cobrancas: string[];
   /** Planilha de sobreaviso (sub-projeto 118): o que o hospital cruza para pagar. */
@@ -399,9 +401,10 @@ export const CirurgiaSchema = z.object({
 
 export const CirurgiasSchema = z.object({ cirurgias: z.array(CirurgiaSchema).min(1).max(200) });
 
-export const CirurgiaPatchSchema = CirurgiaSchema.omit({ origem: true })
+export const CirurgiaPatchSchema = CirurgiaSchema.omit({ origem: true, confirmar: true })
   .partial()
-  .extend({ cobrada_em: dia.nullable().optional(), confirmar: z.boolean().optional() });
+  .extend({ acao: z.enum(['confirmar', 'cancelar', 'editar']).optional(), revisao_agenda: z.number().int().nonnegative().optional() })
+  .strict();
 
 export const ItemDemonstrativoSchema = z.object({
   data: dia,

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { NextResponse } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PDF_NFSE_SINTETICO } from '../../fixtures/medico/faturamento-sintetico';
 
@@ -36,6 +37,16 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe('conferência manual de nota', () => {
+  it('responde 401 ao POST sem sessão antes de acessar documentos ou gravar', async () => {
+    mocks.acesso.mockResolvedValue(NextResponse.json({ error: 'unauthorized' }, { status: 401 }));
+    const resposta = await POST(new Request('http://localhost/api/medico/entradas/confirmar-nota', {
+      method: 'POST', body: '{}',
+    }));
+    expect(resposta.status).toBe(401);
+    expect(mocks.ler).not.toHaveBeenCalled();
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
   it('registra autorização e hash do original em uma RPC com a identidade da sessão', async () => {
     const resposta = await postar({ autorizar_envio, user_id: documento, p_fonte: 'https://ignorada.example.test' });
     expect(await resposta.json()).toEqual({ ok: true, envio_autorizado: true });

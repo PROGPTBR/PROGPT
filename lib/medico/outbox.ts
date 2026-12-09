@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { getServerSupabase } from '@/lib/db/supabase';
 import { getEmailConfigStatus } from '@/lib/email/client';
+import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 import { areaMedicaLiberada } from './acesso';
+import { demonstrativoTemCirurgiaPendente } from './agenda';
 import { demonstrativoDoUsuario, carregarEstado, RegraMedica } from './service';
 import { aliasDoMedico } from './integracoes';
 import { pedidoDeNota, type Mensagem } from './mensagens';
@@ -41,7 +43,7 @@ async function identificacaoDoDespacho(userId: string, id: string, acao: AcaoOut
 
 async function enviarPedido(userId: string, id: string, manual?: { corpo?: string }) {
   const db = getServerSupabase();
-  const [nota, { config }, reset] = await Promise.all([
+  const [nota, { config, cirurgias }, reset] = await Promise.all([
     demonstrativoDoUsuario(userId, id), carregarEstado(userId),
     db.from('medico_reinicializacoes').select('id').eq('user_id', userId)
       .in('status', ['preparando', 'backup_concluido', 'limpando_arquivos']).limit(1),
@@ -49,6 +51,7 @@ async function enviarPedido(userId: string, id: string, manual?: { corpo?: strin
   if (reset.error || reset.data?.length) throw new RegraMedica('Aguarde a verificação dos dados antes de enviar.');
   if (!nota || nota.d.exemplo || nota.d.tipo !== 'hospital' || nota.hospital.exemplo ||
     nota.d.nota_emitida_em || nota.d.nota_pedida_em || nota.d.nota_numero || nota.d.valor_total <= 0 ||
+    demonstrativoTemCirurgiaPendente(nota.d, cirurgias, hojeEmBrasilia()) ||
     (!manual && !nota.hospital.pedido_nota_automatico)) return 'ignorado';
   const { hasKey, isSandboxFrom } = getEmailConfigStatus();
   const replyTo = aliasDoMedico(userId) || (manual ? config.medico_email.trim() : '');
@@ -59,6 +62,7 @@ async function enviarPedido(userId: string, id: string, manual?: { corpo?: strin
   return enviarPelaFila(userId, id, 'pedido_nota', 1, replyTo, async () => {
     const [atual, cadastro] = await Promise.all([demonstrativoDoUsuario(userId, id), carregarEstado(userId)]);
     if (!atual || atual.d.nota_pedida_em || atual.d.nota_emitida_em ||
+      demonstrativoTemCirurgiaPendente(atual.d, cadastro.cirurgias, hojeEmBrasilia()) ||
       (!manual && !atual.hospital.pedido_nota_automatico)) return null;
     const pronta = pedidoDeNota(atual.d, atual.hospital, cadastro.config, !!manual);
     return { ...pronta, corpo: manual?.corpo?.trim().slice(0, 20_000) || pronta.corpo };
@@ -67,6 +71,7 @@ async function enviarPedido(userId: string, id: string, manual?: { corpo?: strin
 
 export type AcaoOutbox = 'pedido_nota' | 'envio_nota' | 'lembrete_contador' | 'cobranca_pagamento' | 'cobranca_demonstrativo' | 'cobranca_divergencia';
 export type MensagemOutbox = Mensagem & {
+  cirurgiasSemDemonstrativo?: string[];
   anexo?: { nome: string; buf: Buffer; mime: string };
   emRespostaA?: string;
   saldoCentavos?: number;
@@ -145,6 +150,15 @@ export async function enviarPelaFila(
     });
     if (error) throw new RegraMedica('Não foi possível conferir a cobrança antes do envio.');
     if (!data) return 'ignorado';
+  } else if (acao === 'cobranca_demonstrativo') {
+    const { data, error } = await db.rpc('autorizar_cobranca_agenda_medica', {
+      ...tentativa, p_destinatario: destino, p_cirurgias: mensagem.cirurgiasSemDemonstrativo ?? [],
+    });
+    if (error || !data) {
+      const devolvida = await devolverReserva();
+      if (error || devolvida.error) throw new RegraMedica('Não foi possível conferir os procedimentos antes do envio.');
+      return 'ignorado';
+    }
   } else {
     const modo = manual ? 'manual_imediato' : autorizado ? 'autorizado' : 'independente';
     const salvo = await atualizarReserva({
@@ -232,7 +246,8 @@ export async function executarPedidosDeNota(userId: string, estado: Awaited<Retu
     item.status !== 'pendente' || item.proxima_em > agora).map((item) => item.demonstrativo_id));
   const hospitais = new Set(estado.hospitais.filter((h) => h.pedido_nota_automatico && !h.exemplo).map((h) => h.id));
   const notas = estado.demonstrativos.filter((d) => !d.exemplo && d.tipo === 'hospital' && hospitais.has(d.hospital_id) &&
-    !bloqueadas.has(d.id) && !d.nota_pedida_em && !d.nota_emitida_em && !d.nota_numero && d.valor_total > 0);
+    !bloqueadas.has(d.id) && !d.nota_pedida_em && !d.nota_emitida_em && !d.nota_numero && d.valor_total > 0 &&
+    !demonstrativoTemCirurgiaPendente(d, estado.cirurgias, hojeEmBrasilia()));
   let enviados = 0;
   for (const nota of notas.slice(0, 5)) {
     try {

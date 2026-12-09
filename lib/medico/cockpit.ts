@@ -1,4 +1,4 @@
-import { cirurgiasDoDia, diaSeguinte } from './agenda';
+import { cirurgiaRealizada, cirurgiasDoDia, diaSeguinte } from './agenda';
 import { avisos, ciclosMensais, etapaDe, pagamentoIntegral, pendencias, resumo, saldoDaNota, type Etapa } from './conciliacao';
 import type { EstadoMedico } from './types';
 
@@ -53,8 +53,8 @@ export function destaques(estado: Estado, hoje: string): Destaque[] {
     out.push({ id: 'fazer', selo: 'Para fazer', titulo: (oQue ?? proximo.texto).replace(/^./, (c) => c.toUpperCase()), apoio: quem ?? '', acao: 'Resolver', destino: 'demonstrativos', tom: 'azul' });
   }
 
-  const deHoje = cirurgiasDoDia(estado.cirurgias, hoje).filter((c) => c.hora);
-  const deAmanha = cirurgiasDoDia(estado.cirurgias, diaSeguinte(hoje));
+  const deHoje = cirurgiasDoDia(estado.cirurgias, hoje).filter((c) => c.hora && !c.cancelada_em);
+  const deAmanha = cirurgiasDoDia(estado.cirurgias, diaSeguinte(hoje)).filter((c) => !c.cancelada_em);
   const agenda = deHoje.length > 0 ? { quando: 'Hoje', lista: deHoje } : deAmanha.length > 0 ? { quando: 'Amanhã', lista: deAmanha } : null;
   if (agenda) {
     const n = agenda.lista.length;
@@ -86,7 +86,7 @@ export function mural(estado: Estado, hoje: string): CartazDoHospital[] {
       nome: h.nome,
       aReceber: estado.demonstrativos.filter((d) => d.hospital_id === h.id).reduce((s, d) => s + saldoDaNota(d), 0),
       paraCobrar: todas.filter((p) => p.atrasada && p.cirurgia.hospital_id === h.id).length,
-      cirurgias: estado.cirurgias.filter((c) => c.hospital_id === h.id && c.data <= hoje).length,
+      cirurgias: estado.cirurgias.filter((c) => c.hospital_id === h.id && cirurgiaRealizada(c, hoje)).length,
     }))
     .sort((a, b) => b.aReceber - a.aReceber);
 }

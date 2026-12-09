@@ -25,7 +25,7 @@ export function primeirosPassos(estado: Omit<EstadoMedico, 'integracoes' | 'auto
 
 /** Cirurgias marcadas pela agenda cuja data já passou e ninguém confirmou que aconteceram. */
 export function aConfirmar(cirurgias: Cirurgia[], hoje: string): Cirurgia[] {
-  return cirurgias.filter((c) => c.confirmar && c.data <= hoje).sort((a, b) => b.data.localeCompare(a.data));
+  return cirurgias.filter((c) => c.confirmar && !c.cancelada_em && c.data <= hoje).sort((a, b) => b.data.localeCompare(a.data));
 }
 
 /** Pagamentos que caíram nos últimos `dias` dias: o "operação paga" na tela. */

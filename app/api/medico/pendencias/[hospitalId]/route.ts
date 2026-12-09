@@ -39,6 +39,6 @@ export async function POST(_req: Request, { params }: { params: { hospitalId: st
   const estado = await carregarEstado(u.id);
   const abertas = paraCobrar(estado.cirurgias, estado.demonstrativos, params.hospitalId, hoje, estado.hospitais);
   if (abertas.length === 0) return NextResponse.json({ error: 'not_found', message: 'Não há pendências nesse hospital.' }, { status: 404 });
-  await registrarCobranca(u.id, abertas, hoje);
-  return NextResponse.json({ ok: true, cobradas: abertas.length });
+  const cobradas = await registrarCobranca(u.id, abertas, hoje);
+  return NextResponse.json({ ok: true, cobradas });
 }

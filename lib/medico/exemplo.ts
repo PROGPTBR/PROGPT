@@ -135,7 +135,7 @@ export function estadoDeExemplo(hoje: string): Omit<EstadoMedico, 'integracoes' 
     exemplo: true,
   }));
   const demonstrativos: Demonstrativo[] = ex.demonstrativos.map((d, i) => {
-    const itens = casarItens(d.itens, cirurgias, d.hospital);
+    const itens = casarItens(d.itens, cirurgias, d.hospital, hoje);
     const ids = new Set(itens.map((x) => x.cirurgia_id));
     cirurgias = cirurgias.map((c) => (ids.has(c.id) ? { ...c, demonstrativo_id: `d${i}` } : c));
     return {

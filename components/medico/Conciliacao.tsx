@@ -11,14 +11,14 @@ const COR: Record<SituacaoConciliacao, 'verde' | 'azul' | 'amarelo' | 'vermelho'
   'Autorização parcial': 'amarelo', 'Divergência de valores': 'vermelho', 'Procedimento não cadastrado': 'azul', 'Necessita de conferência': 'amarelo',
 };
 
-export function Conciliacao({ estado }: PropsDaAba) {
+export function Conciliacao({ estado, hoje }: PropsDaAba) {
   const [hospital, setHospital] = useState('');
   const [inicio, setInicio] = useState('');
   const [fim, setFim] = useState('');
   const [competencia, setCompetencia] = useState('');
   const [situacao, setSituacao] = useState('');
   const [busca, setBusca] = useState('');
-  const todas = useMemo(() => linhasDaConciliacao(estado), [estado]);
+  const todas = useMemo(() => linhasDaConciliacao(estado, hoje), [estado, hoje]);
   const linhas = useMemo(() => todas.filter((linha) =>
     (!hospital || linha.hospital_id === hospital)
     && (!inicio || !!linha.data && linha.data >= inicio)

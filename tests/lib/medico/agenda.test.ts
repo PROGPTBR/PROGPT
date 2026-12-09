@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { cirurgiasDoDia, diaSeguinte, lembreteDaVespera, lerContatos, mesVizinho, semanasDoMes } from '@/lib/medico/agenda';
+import { cirurgiasDoDia, diaSeguinte, etapaDaCirurgia, lembreteDaVespera, lerContatos, mesVizinho, proximasCirurgias, semanasDoMes } from '@/lib/medico/agenda';
+import { casarItens, paraCobrar, pendencias, resumo } from '@/lib/medico/conciliacao';
+import { linhasDaConciliacao } from '@/lib/medico/conciliacao-visao';
+import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 import { arquivoAceito } from '@/lib/medico/documentos';
 import type { Cirurgia, Hospital } from '@/lib/medico/types';
 
@@ -13,6 +16,33 @@ function cir(id: string, data: string, hora: string, extra: Partial<Cirurgia> = 
 }
 
 describe('agenda', () => {
+  it('usa o dia de São Paulo e mantém o agendamento pendente até confirmação explícita', () => {
+    const c = cir('agenda', '2026-12-09', '08:00', { confirmar: true });
+    const antesDaMeiaNoite = hojeEmBrasilia(new Date('2026-12-10T02:59:00Z'));
+    const depoisDaMeiaNoite = hojeEmBrasilia(new Date('2026-12-10T03:00:00Z'));
+    expect(etapaDaCirurgia(c, antesDaMeiaNoite)).toBe('agendada');
+    expect(etapaDaCirurgia(c, depoisDaMeiaNoite)).toBe('a_confirmar');
+    expect(etapaDaCirurgia({ ...c, confirmar: false }, depoisDaMeiaNoite)).toBe('realizada');
+    expect(etapaDaCirurgia({ ...c, cancelada_em: '2026-12-10T03:00:00Z' }, depoisDaMeiaNoite)).toBe('cancelada');
+    expect(proximasCirurgias([cir('depois', '2026-12-12', ''), c, cir('cedo', '2026-12-09', '06:00', { confirmar: true })], antesDaMeiaNoite)
+      .map((item) => item.id)).toEqual(['cedo', 'agenda', 'depois']);
+  });
+
+  it('exclui futuras, canceladas e não confirmadas do ciclo financeiro, mesmo após o prazo', () => {
+    const hoje = '2026-12-09';
+    const cirurgias = [
+      cir('futura', '2026-12-10', '08:00', { valor: 1000 }),
+      cir('atrasada-na-agenda', '2026-08-01', '08:00', { paciente: 'Pessoa Pendente', confirmar: true, valor: 2000 }),
+      cir('cancelada', '2026-08-02', '08:00', { paciente: 'Pessoa Cancelada', cancelada_em: '2026-08-01T09:00:00Z', valor: 3000 }),
+      cir('realizada', '2026-08-03', '08:00', { confirmar: false, valor: 400 }),
+    ];
+    expect(pendencias(cirurgias, [H], hoje).map((p) => p.cirurgia.id)).toEqual(['realizada']);
+    expect(paraCobrar(cirurgias, [], H.id, hoje, [H]).map((c) => c.id)).toEqual(['realizada']);
+    expect(resumo([], cirurgias, hoje, [H]).valorPendente).toBe(400);
+    expect(linhasDaConciliacao({ cirurgias, hospitais: [H], demonstrativos: [] }, hoje).map((l) => l.cirurgia_id)).toEqual(['realizada']);
+    expect(cirurgias.map((c) => casarItens([c], cirurgias, H.id, hoje)[0]?.cirurgia_id))
+      .toEqual([null, null, null, 'realizada']);
+  });
   it('monta o mês em semanas de domingo a sábado', () => {
     const s = semanasDoMes('2026-11'); // 1º de novembro de 2026 é domingo
     expect(s[0]![0]).toBe('2026-11-01');

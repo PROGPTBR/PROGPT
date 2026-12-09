@@ -33,7 +33,7 @@ vi.mock('@/lib/email/client', () => ({ getEmailConfigStatus: () => ({ hasKey: tr
 vi.mock('@/lib/medico/integracoes', () => ({ aliasDoMedico: () => 'medico@example.invalid' }));
 vi.mock('@/lib/medico/service', () => ({
   RegraMedica: Error,
-  carregarEstado: async () => ({ config: { contador_email: 'contador@example.invalid' } }),
+  carregarEstado: async () => ({ config: { contador_email: 'contador@example.invalid' }, cirurgias: [] }),
   demonstrativoDoUsuario: async () => ({
     d: mocks.demonstrativo,
     hospital: mocks.hospitalFiscal,

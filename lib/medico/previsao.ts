@@ -1,3 +1,4 @@
+import { cirurgiaRealizada } from './agenda';
 import { diasEntre, etapaDe, pagamentoIntegral, pendencias, PRAZO_DIRETO_DIAS, recebimentosDaNota, resumo, saldoDaNota, type Etapa } from './conciliacao';
 import type { Cirurgia, Demonstrativo, EstadoMedico, Hospital } from './types';
 
@@ -160,7 +161,7 @@ export function relatorioDaSemana(estado: Pick<EstadoMedico, 'demonstrativos' | 
   const enviadas = demonstrativos.filter((d) => naSemana(d.nota_enviada_em));
   const pedidas = demonstrativos.filter((d) => naSemana(d.nota_pedida_em));
   const chegaram = demonstrativos.filter((d) => d.tipo !== 'direto' && naSemana(d.recebido_em));
-  const operadas = cirurgias.filter((c: Cirurgia) => naSemana(c.data) && !c.confirmar);
+  const operadas = cirurgias.filter((c: Cirurgia) => naSemana(c.data) && cirurgiaRealizada(c, hoje));
   const cobradas = cirurgias.filter((c) => (c.cobrancas ?? []).some(naSemana));
   const r = resumo(demonstrativos, cirurgias, hoje, hospitais);
   const p = previsaoDoMes(estado, hoje);

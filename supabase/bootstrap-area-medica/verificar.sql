@@ -3,7 +3,8 @@ do $$
 begin
   if (select count(*) from bootstrap_area_medica.arquivos where nome ~ '^[0-9]{14}_'
       and nome not in ('20261208194303_area_medica_cnpj_alfanumerico.sql',
-        '20261209120000_area_medica_timestamp_pedido.sql', '20261209183000_area_medica_evidencia_fiscal.sql')) <> 91
+        '20261209120000_area_medica_timestamp_pedido.sql', '20261209183000_area_medica_evidencia_fiscal.sql',
+        '20261209183001_area_medica_agenda_cirurgias.sql')) <> 91
     or (select count(*) from bootstrap_area_medica.arquivos where nome in (
       '20261207192440_area_medica_financeiro_seguro.sql',
       '20261207192903_area_medica_cadastro_hospital.sql',
@@ -34,7 +35,9 @@ begin
     or (select count(*) from pg_extension where extname in ('pg_trgm','vector')) <> 2
     or not exists (select 1 from pg_trigger where tgrelid = 'auth.users'::regclass and tgname = 'on_auth_user_created' and tgenabled = 'O')
     or not exists (select 1 from pg_trigger where tgrelid = 'public.medico_demonstrativos'::regclass
-      and tgname = 'medico_cancelar_cobranca_quitada' and tgenabled = 'O') then
+      and tgname = 'medico_cancelar_cobranca_quitada' and tgenabled = 'O')
+    or not exists (select 1 from pg_trigger where tgrelid = 'public.medico_cirurgias'::regclass
+      and tgname = 'proteger_agenda_medica' and tgenabled = 'O') then
     raise exception 'Buckets privados, extensões ou triggers obrigatórios ausentes.';
   end if;
 
@@ -59,6 +62,8 @@ begin
               'resolve_subscription_access','check_rate_limit')))
     )
     or not has_function_privilege('service_role','public.autorizar_despacho_cobranca_medica(uuid,uuid,uuid,text,bigint)','EXECUTE')
+    or not has_function_privilege('service_role','public.gerenciar_agenda_medica(uuid,uuid,text,jsonb)','EXECUTE')
+    or has_function_privilege('authenticated','public.gerenciar_agenda_medica(uuid,uuid,text,jsonb)','EXECUTE')
     or has_function_privilege('authenticated','public.autorizar_despacho_cobranca_medica(uuid,uuid,uuid,text,bigint)','EXECUTE') then
     raise exception 'ACL sensível da Data API divergente.';
   end if;

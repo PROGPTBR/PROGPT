@@ -134,11 +134,12 @@ export function Botao({
   );
 }
 
-export function Selo({ children, cor = 'neutro' }: { children: React.ReactNode; cor?: 'neutro' | 'verde' | 'amarelo' | 'vermelho' | 'azul' }) {
+export function Selo({ children, cor = 'neutro' }: { children: React.ReactNode; cor?: 'neutro' | 'verde' | 'amarelo' | 'vermelho' | 'azul' | 'laranja' }) {
   const classe = {
     neutro: 'bg-muted text-muted-foreground',
     verde: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
     amarelo: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+    laranja: 'bg-orange-500/15 text-orange-800 dark:text-orange-300',
     vermelho: 'bg-red-500/15 text-red-700 dark:text-red-300',
     azul: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
   }[cor];

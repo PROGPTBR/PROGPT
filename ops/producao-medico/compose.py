@@ -31,6 +31,7 @@ ETAPAS = {
     "divergencias": "AREA_MEDICA_QUESTIONAR_DIVERGENCIA_AUTO",
 }
 FLAGS.update(dict.fromkeys(ETAPAS.values(), "false"))
+SECRET_REF = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(?::?-|(?::\?|\?)[^{}]*)?\}")
 
 
 def require(condition, error):
@@ -72,6 +73,27 @@ def current():
     return dict(v.split("=", 1) for v in data["Env"] if "=" in v)
 
 
+def snapshot_flags(path):
+    active = current()
+    validate_origin(active)
+    with Path(path).open("x", encoding="utf-8") as handle:
+        json.dump({flag: active.get(flag) for flag in FLAGS}, handle)
+
+
+def deployment_flags(pilot, snapshot="", mode="paused"):
+    if not snapshot:
+        return flags(pilot)
+    saved = json.loads(Path(snapshot).read_text(encoding="utf-8"))
+    require(set(saved) == set(FLAGS) and all(value is None or isinstance(value, str) for value in saved.values()),
+            "Snapshot de automações inválido.")
+    require(not pilot and mode in ("paused", "restore"), "Modo de restauração inválido.")
+    return saved if mode == "restore" else {**FLAGS, "AREA_MEDICA_BTG": saved["AREA_MEDICA_BTG"]}
+
+
+def with_flags(env, configured):
+    return {key: value for key, value in {**env, **configured}.items() if key not in configured or value is not None}
+
+
 def validate_origin(env):
     require(env.get("APP_ENV") == "production" and env.get("APP_URL") == APP_URL
             and env.get("NEXT_PUBLIC_SUPABASE_URL") == DB_URL, "Variáveis de origem de produção divergentes.")
@@ -82,10 +104,10 @@ def validate_origin(env):
             "O runtime não contém todas as configurações esperadas. Compare nomes e fontes na VPS.")
 
 
-def render(source, target, image, pilot):
+def render(source, target, image, pilot, snapshot="", mode="paused"):
     if pilot:
         require(image == f"2bsupply-ia-app:{CANDIDATE}", "Piloto exige a imagem candidata.")
-    configured = flags(pilot)
+    configured = deployment_flags(pilot, snapshot, mode)
     baseline = model(source)
     baseline_env = baseline["services"]["app"]["environment"]
     validate_origin(baseline_env)
@@ -100,11 +122,11 @@ def render(source, target, image, pilot):
     for service in source_model.get("services", {}).values():
         for key, value in (service.get("environment") or {}).items():
             if value and re.search(r"SECRET|PASSWORD|PASSWD|TOKEN|API_KEY|ACCESS_KEY|SERVICE_ROLE", key, re.I):
-                require(re.fullmatch(r"\$\{[A-Za-z_][A-Za-z0-9_]*(?:(?::\?|\?)[^{}]*)?\}", value) is not None,
-                        "Compose contém variável sensível literal ou com fallback. Revise a referência ao .env.")
+                require(SECRET_REF.fullmatch(value) is not None,
+                        "Compose contém variável sensível literal ou fallback não vazio. Revise a referência ao .env.")
     app = source_model["services"]["app"]
     env = app.get("environment") or {}
-    app["environment"] = {**env, **configured}
+    app["environment"] = with_flags(env, configured)
     app.pop("build", None)
     app["image"] = image
     app["pull_policy"] = "never"
@@ -114,14 +136,14 @@ def render(source, target, image, pilot):
         output.write("\n")
     expected = baseline["services"]["app"]
     expected.pop("build", None)
-    expected.update(image=image, pull_policy="never", environment={**baseline_env, **configured})
+    expected.update(image=image, pull_policy="never", environment=with_flags(baseline_env, configured))
     require(model(target) == baseline, "O Compose renderizado mudou outros valores efetivos. Interrompa e revise.")
 
 
-def build(source, context):
+def build(source, context, snapshot=""):
     config = model(source)["services"]["app"]
     validate_origin(config["environment"])
-    require(config["environment"] == {**config["environment"], **FLAGS},
+    require(config["environment"] == with_flags(config["environment"], deployment_flags("", snapshot)),
             "Build exige o modelo candidato com automações desligadas.")
     env = os.environ.copy()
     for key in PUBLIC:
@@ -133,12 +155,12 @@ def build(source, context):
     subprocess.run([*args, context], env=env, check=True)
 
 
-def checked_runtime(compose, pilot):
+def checked_runtime(compose, pilot, snapshot="", mode="paused"):
     want = model(compose)["services"]["app"]["environment"]
     active = current()
     validate_origin(active)
     require(all(active.get(k) == v for k, v in want.items()), "Runtime diferente do Compose preparado.")
-    require(all(active.get(k) == v for k, v in flags(pilot).items()), "Flags efetivas incorretas.")
+    require(all(active.get(k) == v for k, v in deployment_flags(pilot, snapshot, mode).items()), "Flags efetivas incorretas.")
     print("Ambiente, integrações e flags efetivas conferidos.")
 
 
@@ -146,12 +168,21 @@ if __name__ == "__main__":
     try:
         command, *args = sys.argv[1:]
         if command == "render":
-            source, target, image, pilot = args
-            render(Path(source), Path(target), image, pilot)
+            source, target, image, pilot, *options = args
+            render(Path(source), Path(target), image, pilot, *options)
         elif command == "build":
             build(*args)
         elif command == "runtime":
             checked_runtime(*args)
+        elif command == "snapshot-flags":
+            snapshot_flags(*args)
+        elif command == "validar-origem":
+            validate_origin(current())
+        elif command == "compare-flags":
+            saved = deployment_flags("", args[0], "restore")
+            active = current()
+            require(all(active.get(key) == value for key, value in saved.items()),
+                    "As flags em execução mudaram desde o backup.")
         elif command == "antes":
             active = current()
             validate_origin(active)

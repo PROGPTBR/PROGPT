@@ -1,8 +1,28 @@
-import type { Cirurgia, Hospital } from './types';
+import type { Cirurgia, Demonstrativo, Hospital } from './types';
 
-// Agenda do médico (sub-projeto 109). PURO. A cirurgia marcada é a mesma
-// cirurgia da lista, com data no futuro e hora: depois que o dia passa ela
-// segue o caminho normal (demonstrativo, nota, pagamento).
+type DatasDaCirurgia = Pick<Cirurgia, 'data' | 'confirmar' | 'cancelada_em'>;
+
+export function etapaDaCirurgia(c: DatasDaCirurgia, hoje: string) {
+  if (c.cancelada_em) return 'cancelada';
+  if (c.data > hoje || (c.data === hoje && c.confirmar)) return 'agendada';
+  return c.confirmar ? 'a_confirmar' : 'realizada';
+}
+
+export function cirurgiaRealizada(c: DatasDaCirurgia, hoje: string): boolean {
+  return etapaDaCirurgia(c, hoje) === 'realizada';
+}
+
+export function proximasCirurgias(cirurgias: Cirurgia[], hoje: string): Cirurgia[] {
+  return cirurgias.filter((c) => etapaDaCirurgia(c, hoje) === 'agendada')
+    .sort((a, b) => a.data.localeCompare(b.data) || (a.hora || '99:99').localeCompare(b.hora || '99:99'));
+}
+
+/** Bloqueia inclusive vínculos antigos que antecedem a proteção no banco. */
+export function demonstrativoTemCirurgiaPendente(d: Demonstrativo, cirurgias: Cirurgia[], hoje: string): boolean {
+  if (d.itens.some((i) => i.data && i.data > hoje)) return true;
+  const ids = new Set(d.itens.map((i) => i.cirurgia_id).filter(Boolean));
+  return cirurgias.some((c) => (c.demonstrativo_id === d.id || ids.has(c.id)) && !cirurgiaRealizada(c, hoje));
+}
 
 /** Dia seguinte de uma data AAAA-MM-DD. */
 export function diaSeguinte(iso: string): string {
@@ -26,7 +46,7 @@ export function linhaDaAgenda(c: Cirurgia, hospitais: Hospital[]): string {
 /** Lembrete da véspera. Null se não há cirurgia marcada para o dia seguinte. */
 export function lembreteDaVespera(cirurgias: Cirurgia[], hospitais: Hospital[], hoje: string, medicoNome: string): { assunto: string; texto: string } | null {
   const amanha = diaSeguinte(hoje);
-  const lista = cirurgiasDoDia(cirurgias, amanha);
+  const lista = cirurgiasDoDia(cirurgias, amanha).filter((c) => !c.cancelada_em);
   if (lista.length === 0) return null;
   const n = lista.length;
   return {
@@ -34,7 +54,7 @@ export function lembreteDaVespera(cirurgias: Cirurgia[], hospitais: Hospital[], 
     texto:
       `Boa noite${medicoNome ? `, ${medicoNome}` : ''}. Sua agenda de amanhã (${dataBr(amanha)}):\n\n` +
       lista.map((c) => `• ${linhaDaAgenda(c, hospitais)}`).join('\n') +
-      `\n\nDepois de operar, é só avisar no grupo: o app registra e acompanha o pagamento.`,
+      `\n\nDepois de operar, confirme a realização na Agenda ou na página Cirurgias.`,
   };
 }
 

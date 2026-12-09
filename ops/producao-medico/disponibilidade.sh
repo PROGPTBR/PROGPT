@@ -28,9 +28,10 @@ consultar() {
 for route in / /login /planos /atualizacoes; do consultar GET "$route" '^200$'; done
 consultar GET /medicos '^200$'
 consultar GET /area-medica '^(200|301|302|303|307|308)$'
-for route in enviar avisos direto acessos/mensagem automacoes btg whatsapp entradas/confirmar-nota; do
+for route in enviar avisos direto acessos/mensagem automacoes btg whatsapp; do
   consultar GET "/api/medico/$route" '^(403|503)$'
 done
+consultar POST /api/medico/entradas/confirmar-nota '^401$'
 if [[ "$mode" == candidato ]]; then consultar GET /fonts/inter/latin.woff2 '^200$'; fi
 
 # Assinatura/token ausentes. Estas rotas rejeitam antes de processar evento.

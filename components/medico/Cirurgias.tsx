@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { FileUp, MessageSquareText, Plus, Trash2 } from 'lucide-react';
+import { FileUp, MessageSquareText, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { CompradorImportDialog } from '@/components/assistants/CompradorImportDialog';
@@ -10,6 +10,8 @@ import { dataDocumento, pacienteValido } from '@/lib/medico/documento-leitura';
 import { FUNCOES, type Cirurgia, type Entrada, type EstadoMedico } from '@/lib/medico/types';
 import { Botao, brl, CAMPO, CARTAO, chamar, dataBr, Janela, lerNumero, ROTULO, Selo, TD, TH, type PropsDaAba, Info } from './ui';
 import { ImportadorDocumentos } from './ImportadorDocumentos';
+import { AcoesCirurgia, EditorAgenda } from './Agenda';
+import { cirurgiaRealizada, etapaDaCirurgia } from '@/lib/medico/agenda';
 
 // Cirurgias feitas: a lista que o médico mantinha no grupo de WhatsApp. É
 // contra ela que cada demonstrativo é conferido.
@@ -30,14 +32,18 @@ export function funcaoPadrao(v: string | null | undefined): string {
 }
 
 /** Situação de uma cirurgia, derivada do demonstrativo em que ela entrou. */
-export function situacao(c: Cirurgia, estado: EstadoMedico, hoje: string): { rotulo: string; cor: 'verde' | 'azul' | 'amarelo' | 'vermelho' } {
+export function situacao(c: Cirurgia, estado: EstadoMedico, hoje: string): { rotulo: string; cor: 'verde' | 'azul' | 'amarelo' | 'vermelho' | 'laranja' | 'neutro' } {
+  const etapa = etapaDaCirurgia(c, hoje);
+  if (etapa === 'cancelada') return { rotulo: 'Cancelada', cor: 'neutro' };
+  if (etapa === 'agendada') return { rotulo: 'Aguardando cirurgia', cor: 'azul' };
+  if (etapa === 'a_confirmar') return { rotulo: 'Aguardando confirmação', cor: 'amarelo' };
   if (c.demonstrativo_id) {
     const d = estado.demonstrativos.find((x) => x.id === c.demonstrativo_id);
     if (d && pagamentoIntegral(d)) return { rotulo: 'Paga', cor: 'verde' };
     return d?.tipo === 'direto' ? { rotulo: 'Cobrada do paciente', cor: 'azul' } : { rotulo: 'No demonstrativo', cor: 'azul' };
   }
   // O hospital paga por mês: só é atraso se o demonstrativo do mês veio sem ela, ou se o prazo dele passou.
-  return passouDoCiclo(c, estado.demonstrativos, hoje, estado.hospitais) ? { rotulo: 'Sem pagamento, atrasada', cor: 'vermelho' } : { rotulo: 'Aguardando demonstrativo', cor: 'amarelo' };
+  return passouDoCiclo(c, estado.demonstrativos, hoje, estado.hospitais) ? { rotulo: 'Sem pagamento, atrasada', cor: 'vermelho' } : { rotulo: 'Aguardando demonstrativo', cor: 'laranja' };
 }
 
 /** Acha o hospital cadastrado que o texto cita ("D'Or" → "Niterói D'Or"). */
@@ -57,6 +63,7 @@ export function Cirurgias({ estado, hoje, enviar, recarregar, abrir }: PropsDaAb
   const [filtroSituacao, setFiltroSituacao] = useState('');
   const [nova, setNova] = useState(abrir === 'nova-cirurgia');
   const [colar, setColar] = useState(false);
+  const [editar, setEditar] = useState<Cirurgia | null>(null);
   const [doGrupo, setDoGrupo] = useState<Entrada[] | null>(null);
   const novas = useMemo(() => estado.entradas.filter((e) => e.canal === 'whatsapp'), [estado.entradas]);
 
@@ -68,10 +75,8 @@ export function Cirurgias({ estado, hoje, enviar, recarregar, abrir }: PropsDaAb
         .filter(({ c, s }) => (!filtroHospital || c.hospital_id === filtroHospital) && (!filtroSituacao || s.rotulo === filtroSituacao)),
     [estado, hoje, filtroHospital, filtroSituacao],
   );
-
-  if (estado.hospitais.length === 0) {
-    return <p className={`${CARTAO} text-sm text-muted-foreground`}>Cadastre pelo menos um hospital em &quot;Cadastros&quot; para registrar cirurgias.</p>;
-  }
+  const realizadas = lista.filter(({ c }) => cirurgiaRealizada(c, hoje));
+  const semHospital = estado.hospitais.length === 0;
 
   return (
     <div className="space-y-4">
@@ -93,9 +98,9 @@ export function Cirurgias({ estado, hoje, enviar, recarregar, abrir }: PropsDaAb
       )}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div><h2 className="flex items-center gap-1 text-xl font-semibold">
-          Cirurgias realizadas <Info>A lista do que você operou. É contra ela que cada demonstrativo do hospital é conferido. Você pode importar arquivos ou colar as mensagens do grupo de WhatsApp.</Info>
-        </h2><p className="mt-1 text-sm text-muted-foreground">Importe seus arquivos de cirurgias e acompanhe os procedimentos realizados em cada hospital.</p></div>
-        <div className="flex flex-wrap gap-2">
+          Cirurgias <Info>Somente procedimentos realizados entram na conferência dos demonstrativos.</Info>
+        </h2><p className="mt-1 text-sm text-muted-foreground">Acompanhe suas cirurgias agendadas, procedimentos realizados e honorários hospitalares</p></div>
+        {!semHospital && <div className="flex flex-wrap gap-2">
           <ImportadorDocumentos tipo="cirurgias" estado={estado} hoje={hoje} recarregar={recarregar} abrirInicial={abrir === 'importar-cirurgias'} />
           <Botao tipo="secundario" onClick={() => setColar(true)}>
             <MessageSquareText className="h-4 w-4" aria-hidden /> Colar
@@ -103,14 +108,16 @@ export function Cirurgias({ estado, hoje, enviar, recarregar, abrir }: PropsDaAb
           <Botao onClick={() => setNova(true)}>
             <Plus className="h-4 w-4" aria-hidden /> Nova
           </Botao>
-        </div>
+        </div>}
       </div>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {semHospital && <p className={`${CARTAO} text-sm text-muted-foreground`}>Cadastre pelo menos um hospital em &quot;Cadastros&quot; para registrar cirurgias.</p>}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         {[
-          ['Cirurgias realizadas', String(lista.length)],
-          ['Honorários previstos', brl(lista.reduce((s, item) => s + (item.c.valor ?? 0), 0))],
-          ['Autorizadas', String(lista.filter((item) => !!item.c.demonstrativo_id).length)],
-          ['Aguardando autorização', String(lista.filter((item) => !item.c.demonstrativo_id).length)],
+          ['Cirurgias agendadas', String(lista.filter(({ c }) => etapaDaCirurgia(c, hoje) === 'agendada').length)],
+          ['Cirurgias realizadas', String(realizadas.length)],
+          ['Honorários previstos', brl(realizadas.reduce((s, item) => s + (item.c.valor ?? 0), 0))],
+          ['Autorizadas', String(realizadas.filter(({ c }) => !!c.demonstrativo_id).length)],
+          ['Aguardando autorização', String(realizadas.filter(({ c }) => !c.demonstrativo_id).length)],
         ].map(([rotulo, valor]) => <div key={rotulo} className={`${CARTAO} !p-4`}><p className="text-xs text-muted-foreground">{rotulo}</p><strong className="mt-1 block text-xl">{valor}</strong></div>)}
       </div>
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -125,7 +132,7 @@ export function Cirurgias({ estado, hoje, enviar, recarregar, abrir }: PropsDaAb
           </select>
           <select value={filtroSituacao} onChange={(e) => setFiltroSituacao(e.target.value)} className={`${CAMPO} !w-auto`} aria-label="Filtrar por situação">
             <option value="">Todas as situações</option>
-            {['Paga', 'No demonstrativo', 'Cobrada do paciente', 'Aguardando demonstrativo', 'Sem pagamento, atrasada'].map((s) => (
+            {['Aguardando cirurgia', 'Aguardando confirmação', 'Aguardando demonstrativo', 'No demonstrativo', 'Paga', 'Cobrada do paciente', 'Sem pagamento, atrasada', 'Cancelada'].map((s) => (
               <option key={s}>{s}</option>
             ))}
           </select>
@@ -137,16 +144,16 @@ export function Cirurgias({ estado, hoje, enviar, recarregar, abrir }: PropsDaAb
       ) : (
         <ul className="divide-y divide-neutral-200 border-y border-neutral-200 sm:hidden">
           {lista.map(({ c, s }) => (
-            <li key={c.id} className="flex items-center gap-3 py-3">
-              <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${{ verde: 'bg-emerald-500', azul: 'bg-medico-claro', amarelo: 'bg-amber-400', vermelho: 'bg-red-500' }[s.cor]}`} title={s.rotulo} aria-hidden />
+            <li key={c.id} className="flex flex-wrap items-center gap-3 py-3">
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium">{c.paciente}</span>
                 <span className="block truncate text-xs text-neutral-500">
                   {dataBr(c.data)} · {nomeHospital(c.hospital_id)} · {c.procedimento || 'Cirurgia'}
                 </span>
-                <span className="block text-xs text-neutral-500">{s.rotulo}</span>
+                <Selo cor={s.cor}>{s.rotulo}</Selo>
               </span>
               <span className="shrink-0 text-sm font-semibold">{c.valor == null ? '' : brl(c.valor)}</span>
+              <AcoesCirurgia cirurgia={c} hoje={hoje} enviar={enviar} editar={setEditar} />
             </li>
           ))}
         </ul>
@@ -179,17 +186,7 @@ export function Cirurgias({ estado, hoje, enviar, recarregar, abrir }: PropsDaAb
                     <Selo cor={s.cor}>{s.rotulo}</Selo>
                   </td>
                   <td className={`${TD} text-right`}>
-                    <button
-                      type="button"
-                      aria-label={`Apagar cirurgia de ${c.paciente}`}
-                      title="Apagar"
-                      onClick={() => {
-                        if (window.confirm(`Apagar a cirurgia de ${c.paciente} em ${dataBr(c.data)}?`)) void enviar('DELETE', `/cirurgias/${c.id}`, undefined, 'Cirurgia apagada.');
-                      }}
-                      className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-red-600"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden />
-                    </button>
+                    <AcoesCirurgia cirurgia={c} hoje={hoje} enviar={enviar} editar={setEditar} />
                   </td>
                 </tr>
               ))}
@@ -198,6 +195,7 @@ export function Cirurgias({ estado, hoje, enviar, recarregar, abrir }: PropsDaAb
         </div>
       )}
 
+      {editar && <EditorAgenda estado={estado} dia={hoje} enviar={enviar} cirurgia={editar} onFechar={() => setEditar(null)} />}
       {nova && (
         <EditorDeCirurgias
           titulo="Nova cirurgia"

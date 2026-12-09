@@ -102,7 +102,9 @@ function previaDasLinhas(leitura: LeituraDocumento, tipo: TipoImportacao, hospit
       return { ...linha, situacao: 'incompleto', motivo: 'Há campos obrigatórios ausentes ou inválidos.' };
     }
     const item = { data: linha.data, paciente: linha.paciente, procedimento: linha.procedimento, registro: linha.registro };
-    const candidatas = tipo === 'cirurgias' ? cirurgias.map((c) => ({ ...c, demonstrativo_id: null })) : cirurgias;
+    // Na planilha, a correspondência serve só para detectar duplicidades.
+    const candidatas = tipo === 'cirurgias'
+      ? cirurgias.map((c) => ({ ...c, demonstrativo_id: null, confirmar: false, cancelada_em: null })) : cirurgias;
     const cirurgiaId = casarItens([item], candidatas, hospitalId)[0]?.cirurgia_id ?? null;
     const cirurgia = cirurgiaId ? cirurgias.find((c) => c.id === cirurgiaId) : null;
     if (tipo === 'cirurgias' && cirurgia) {
@@ -211,7 +213,7 @@ export async function criarPreviaImportacao(userId: string, arquivo: Arquivo, co
   const [documentoResult, cirurgiasResult] = await Promise.all([
     db.from('medico_documentos').select(CAMPOS_DOCUMENTO)
       .eq('user_id', userId).eq('id', documentoId).maybeSingle(),
-    db.from('medico_cirurgias').select('id, hospital_id, data, paciente, procedimento, registro, valor, demonstrativo_id')
+    db.from('medico_cirurgias').select('id, hospital_id, data, paciente, procedimento, registro, valor, demonstrativo_id, confirmar, cancelada_em')
       .eq('user_id', userId).eq('hospital_id', contexto.hospital_id).limit(2_000),
   ]);
   if (documentoResult.error || !documentoResult.data) throw new RegraMedica('O arquivo já não está disponível para confirmação.');
@@ -308,6 +310,9 @@ export async function confirmarImportacao(userId: string, id: string) {
   });
   if (!aplicado.error && aplicado.data) return { ok: true };
   await db.from('medico_entradas').update({ processar_em: null }).eq('id', id).eq('user_id', userId).eq('processar_em', lease);
+  if (aplicado.error?.message === 'cobranca_demonstrativo_em_despacho') {
+    throw new RegraMedica('A solicitação de demonstrativo está em envio. Confirme a importação após a conclusão.');
+  }
   if (aplicado.error?.code === 'P0001') throw new RegraMedica('Há duplicidades, correspondências ambíguas ou divergências. Confira as linhas antes de tentar novamente.');
   if (aplicado.error?.code === '22023') throw new RegraMedica('Confira os campos obrigatórios e os valores de cada linha.');
   throw new Error(`Não foi possível aplicar a importação: ${aplicado.error?.message ?? 'resultado inválido'}`);
