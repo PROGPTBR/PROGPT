@@ -163,16 +163,6 @@ export async function criarDireto(userId: string, input: z.infer<typeof DiretoSc
   return data as string;
 }
 
-async function hospitalDoUsuario(userId: string, hospitalId: string): Promise<boolean> {
-  const { data } = await getServerSupabase()
-    .from('medico_hospitais')
-    .select('id')
-    .eq('user_id', userId)
-    .eq('id', hospitalId)
-    .maybeSingle();
-  return !!data;
-}
-
 export async function criarHospital(userId: string, h: z.infer<typeof HospitalSchema>): Promise<Hospital | null> {
   const { data, error } = await getServerSupabase()
     .from('medico_hospitais')
