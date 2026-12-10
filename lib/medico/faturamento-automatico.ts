@@ -12,6 +12,7 @@ import { medicoEhPiloto } from './pilotos';
 import { financeiraHabilitada } from './controles-financeiros';
 import { evidenciasDeNotas, prepararEncaminhamentoComEvidencia } from './despacho-nota';
 import { verificadorFiscalConfigurado } from './validacao-fiscal';
+import { diaFinanceiro } from './relogio-financeiro';
 
 type Estado = Awaited<ReturnType<typeof carregarEstado>>;
 type Acao = Exclude<AcaoOutbox, 'pedido_nota'>;
@@ -136,7 +137,7 @@ export async function encaminharNota(userId: string, id: string, manual?: {
   }, { manual: !!manual, autorizado });
 }
 
-export async function executarFluxoEmail(userId: string, estado: Estado, hoje = hojeEmBrasilia()) {
+export async function executarFluxoEmail(userId: string, estado: Estado, dataDeReferencia?: string) {
   const resultado = { encaminhadas: 0, autorizadas: 0, lembretes: 0, cobrancas: 0, demonstrativos: 0, divergencias: 0, revisoes: 0 };
   const fiscal = financeiraHabilitada('envio_nota') && verificadorFiscalConfigurado();
   const autorizado = financeiraHabilitada('envio_autorizado');
@@ -154,6 +155,7 @@ export async function executarFluxoEmail(userId: string, estado: Estado, hoje = 
   ]);
   if (!replyTo || !perfil.data || !acesso.data || config.data?.estado !== 'ativa' ||
     !areaMedicaLiberada(perfil.data.email, perfil.data.super_admin, acesso.data.area_medica)) return resultado;
+  const hoje = dataDeReferencia ?? await diaFinanceiro();
   await revisarEnviosInterrompidos(userId);
   const candidatas = estado.demonstrativos.filter((d) => !d.exemplo && d.tipo === 'hospital' && d.nota_emitida_em
     && !d.nota_enviada_em && !d.contestacao_aberta);
@@ -203,7 +205,7 @@ export async function executarFluxoEmail(userId: string, estado: Estado, hoje = 
       const { carregarEstado } = await import('./service');
       const [atual, baseAtual] = await Promise.all([demonstrativoDoUsuario(userId, d.id), carregarEstado(userId)]);
       if (!atual || atual.d.contestacao_aberta || atual.hospital.exemplo || atual.d.exemplo ||
-        demonstrativoTemCirurgiaPendente(atual.d, baseAtual.cirurgias, hojeEmBrasilia())) return null;
+        demonstrativoTemCirurgiaPendente(atual.d, baseAtual.cirurgias, await diaFinanceiro())) return null;
       if (acao === 'lembrete_contador') {
         if (!atual.hospital.lembrete_contador_auto || atual.d.nota_emitida_em || atual.d.nota_numero ||
           !atual.d.nota_pedida_em || rodada > (atual.hospital.contador_limite ?? 2) ||

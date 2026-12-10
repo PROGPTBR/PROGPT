@@ -4,7 +4,7 @@ begin
   if (select count(*) from bootstrap_area_medica.arquivos where nome ~ '^[0-9]{14}_'
       and nome not in ('20261208194303_area_medica_cnpj_alfanumerico.sql',
         '20261209120000_area_medica_timestamp_pedido.sql', '20261209183000_area_medica_evidencia_fiscal.sql',
-        '20261209183001_area_medica_agenda_cirurgias.sql')) <> 91
+        '20261209183001_area_medica_agenda_cirurgias.sql', '20261209235711_area_medica_pagamentos_e_revisao_agenda.sql')) <> 91
     or (select count(*) from bootstrap_area_medica.arquivos where nome in (
       '20261207192440_area_medica_financeiro_seguro.sql',
       '20261207192903_area_medica_cadastro_hospital.sql',

@@ -26,6 +26,8 @@ PEDIDO=20261209120000_area_medica_timestamp_pedido.sql
 EVIDENCIA=20261209183000_area_medica_evidencia_fiscal.sql
 AGENDA=20261209183001_area_medica_agenda_cirurgias.sql
 BASE_AGENDA=18cdc2b67322eeedd9a2cefbabf546d91b4c15a1
+BASE_PAGAMENTOS=d4717b42b2a725c04a25e71025e9edcc7831588b
+PAGAMENTOS=20261209235711_area_medica_pagamentos_e_revisao_agenda.sql
 DUMP_SCHEMAS=(--schema=public --schema=auth --schema=storage --schema=medico_interno)
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -55,7 +57,7 @@ check_block() { test -f "$BLOCK" || fail "Bloqueio médico ausente. Interrompa."
 
 if [[ -n ${MEDICO_RELEASE_SHA:-} ]]; then
   BASE=${MEDICO_RELEASE_BASE:-$SHA}
-  [[ "$BASE" == "$SHA" || "$BASE" == "$BASE_AGENDA" ]] || fail 'Base de produção não reconhecida.'
+  [[ "$BASE" == "$SHA" || "$BASE" == "$BASE_AGENDA" || "$BASE" == "$BASE_PAGAMENTOS" ]] || fail 'Base de produção não reconhecida.'
   [[ "$MEDICO_RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$MEDICO_RELEASE_SHA" != "$BASE" ]] || fail 'Identifique o novo commit exato.'
   SHA=$MEDICO_RELEASE_SHA
   OLD="${MEDICO_IMAGEM_BASE:-2bsupply-ia-app:$BASE}"
@@ -87,6 +89,7 @@ source_ref() {
   if [[ -n ${MEDICO_RELEASE_SHA:-} ]]; then
     local diff_migrations incremental=$EVIDENCIA
     if [[ "$BASE" == "$BASE_AGENDA" ]]; then incremental=$AGENDA; fi
+    if [[ "$BASE" == "$BASE_PAGAMENTOS" ]]; then incremental=$PAGAMENTOS; fi
     diff_migrations="$(git -C "$GIT_SOURCE" diff --name-status "$BASE" "$SHA" -- supabase/migrations)"
     [[ "$diff_migrations" == $'A\t'"supabase/migrations/$incremental" ]] || fail 'O candidato deve acrescentar exclusivamente a migration autorizada.'
   else
@@ -159,6 +162,13 @@ print(sum(m["bytes"] for m in medidas))
 }
 
 verify_sql_files() {
+  if [[ "$BASE" == "$BASE_PAGAMENTOS" ]]; then
+    (cd -- "$RUN/sql" && sha256sum -c <<'SUMS'
+56b88ca0c78910fd3f6eab947d60c56a797a20c0bde05cc96c6c1626c1f0faa3  20261209235711_area_medica_pagamentos_e_revisao_agenda.sql
+SUMS
+    )
+    return
+  fi
   if [[ "$BASE" == "$BASE_AGENDA" ]]; then
     (cd -- "$RUN/sql" && sha256sum -c <<'SUMS'
 5826b3cbbe59758d9f5046b38138e842dc5fb5423c86777b8482113904ce07c9  20261209183001_area_medica_agenda_cirurgias.sql
@@ -190,6 +200,7 @@ read_only_check() {
   local sql=/ops/verificar.sql
   if [[ -n ${MEDICO_RELEASE_SHA:-} ]]; then sql=/ops/verificar-fiscal.sql; fi
   if [[ "$BASE" == "$BASE_AGENDA" ]]; then sql=/ops/verificar-agenda.sql; fi
+  if [[ "$BASE" == "$BASE_PAGAMENTOS" ]]; then sql=/ops/verificar-pagamentos.sql; fi
   psql_prod -c 'begin read only' -f "$sql" -c rollback
 }
 
@@ -223,6 +234,10 @@ snapshot=''
 if [[ -n ${MEDICO_RELEASE_SHA:-} ]]; then sqls=("$EVIDENCIA"); fi
 if [[ "$BASE" == "$BASE_AGENDA" ]]; then
   sqls=("$AGENDA")
+  snapshot="$RUN/flags-originais.json"
+fi
+if [[ "$BASE" == "$BASE_PAGAMENTOS" ]]; then
+  sqls=("$PAGAMENTOS")
   snapshot="$RUN/flags-originais.json"
 fi
 
@@ -336,7 +351,9 @@ case "$PHASE" in
     [[ "$(image_id "$NEW")" == "$(cat "$RUN/imagem-candidata.id")" ]] || fail 'Imagem candidata não verificada.'
     db
     read_only_check
-    if [[ -n "$snapshot" ]]; then
+    if [[ "$BASE" == "$BASE_PAGAMENTOS" ]]; then
+      psql_prod -v "pagamentos_sql=/backup/sql/$PAGAMENTOS" -f /ops/migrar-pagamentos.sql | tee "$RUN/migracao.log"
+    elif [[ "$BASE" == "$BASE_AGENDA" ]]; then
       psql_prod -v "agenda_sql=/backup/sql/$AGENDA" -f /ops/migrar-agenda.sql | tee "$RUN/migracao.log"
     elif [[ -n ${MEDICO_RELEASE_SHA:-} ]]; then
       psql_prod -v "evidencia_sql=/backup/sql/$EVIDENCIA" -f /ops/migrar-fiscal.sql | tee "$RUN/migracao.log"

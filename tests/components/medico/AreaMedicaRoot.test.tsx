@@ -36,6 +36,56 @@ function estadoDeExemplo(): EstadoMedico {
 }
 
 describe('Área Médica (tela)', () => {
+  it('oferece exclusão depois de desfazer uma realização sem vínculos registrada na versão anterior', async () => {
+    const base = estadoDeExemplo();
+    const c: Cirurgia = { ...base.cirurgias[0]!, id: 'ficticia', paciente: 'Procedimento Fictício', data: HOJE,
+      origem: 'manual', confirmar: false, confirmada_na_agenda: true, demonstrativo_id: null,
+      cobrada_em: null, cobrancas: [], revisao_agenda: 1 };
+    base.cirurgias = [c];
+    const fetchAnterior = globalThis.fetch;
+    const consulta = vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'PATCH'
+      ? Response.json({ ok: true })
+      : Response.json({ ...base, cirurgias: [{ ...c, confirmar: true, confirmada_na_agenda: false, revisao_agenda: 2 }] }));
+    vi.stubGlobal('fetch', consulta);
+    try {
+      render(<AreaMedicaRoot estadoInicial={base} hoje={HOJE} abaInicial="agenda" />);
+      expect(screen.queryByRole('button', { name: 'Excluir cirurgia de Procedimento Fictício' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Desfazer confirmação de Procedimento Fictício' }));
+      fireEvent.click(within(screen.getByRole('dialog', { name: 'Desfazer confirmação' })).getByRole('button', { name: 'Desfazer confirmação' }));
+      const lista = await screen.findByRole('region', { name: 'Próximas cirurgias' });
+      fireEvent.click(within(lista).getByRole('button', { name: 'Excluir cirurgia de Procedimento Fictício' }));
+      expect(screen.getByRole('dialog', { name: 'Excluir cirurgia' })).toBeTruthy();
+    } finally {
+      vi.stubGlobal('fetch', fetchAnterior);
+    }
+  });
+
+  it('reativa pelo modal e atualiza a Agenda com o estado retornado do servidor', async () => {
+    const base = estadoDeExemplo();
+    const c: Cirurgia = { ...base.cirurgias[0]!, id: 'agenda-1', paciente: 'Paciente Reativação', data: HOJE,
+      origem: 'manual', confirmar: true, cancelada_em: '2026-11-24T10:00:00Z', demonstrativo_id: null,
+      cobrada_em: null, cobrancas: [], revisao_agenda: 1 };
+    base.cirurgias = [c];
+    const fetchAnterior = globalThis.fetch;
+    const consulta = vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'PATCH'
+      ? Response.json({ ok: true })
+      : Response.json({ ...base, cirurgias: [{ ...c, cancelada_em: null, revisao_agenda: 2 }] }));
+    vi.stubGlobal('fetch', consulta);
+    try {
+      render(<AreaMedicaRoot estadoInicial={base} hoje={HOJE} abaInicial="agenda" />);
+      fireEvent.click(screen.getByRole('button', { name: 'Reativar cirurgia de Paciente Reativação' }));
+      fireEvent.click(within(screen.getByRole('dialog', { name: 'Reativar cirurgia' })).getByRole('button', { name: 'Reativar cirurgia' }));
+      expect(await screen.findByRole('region', { name: 'Próximas cirurgias' })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Reativar cirurgia de Paciente Reativação' })).toBeNull();
+      expect(consulta).toHaveBeenCalledWith('/api/medico/cirurgias/agenda-1', expect.objectContaining({
+        method: 'PATCH', body: JSON.stringify({ acao: 'reativar', revisao_agenda: 1 }),
+      }));
+      expect(consulta).toHaveBeenCalledWith('/api/medico', expect.objectContaining({ method: 'GET', cache: 'no-store' }));
+    } finally {
+      vi.stubGlobal('fetch', fetchAnterior);
+    }
+  });
+
   it('lista os próximos agendamentos sem depender do dia selecionado e sem prometer WhatsApp desativado', () => {
     const base = estadoDeExemplo();
     const c = base.cirurgias[0]!;

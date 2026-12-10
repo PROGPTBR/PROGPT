@@ -100,10 +100,10 @@ async function configurarWebhook(instancia: string, origem?: string | null): Pro
 
 export type EstadoConexao = 'open' | 'connecting' | 'close';
 
-export async function estadoDaInstancia(instancia: string): Promise<EstadoConexao> {
+export async function estadoDaInstancia(instancia: string, timeoutMs?: number): Promise<EstadoConexao> {
   exigir(instancia);
   try {
-    const r = await evo<any>(`/instance/connectionState/${instancia}`);
+    const r = await evo<any>(`/instance/connectionState/${instancia}`, 'GET', undefined, timeoutMs);
     const s = String(r?.instance?.state ?? r?.state ?? '').toLowerCase();
     return s === 'open' ? 'open' : s === 'connecting' ? 'connecting' : 'close';
   } catch {

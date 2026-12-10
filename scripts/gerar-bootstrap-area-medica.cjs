@@ -12,6 +12,7 @@ const incrementaisAuditadas = new Map([
   ['20261209120000_area_medica_timestamp_pedido.sql', 'a80455eaae6afd76e3943214d8ab4672d6ab40b587f58d21cf4b9cc15a5470ab'],
   ['20261209183000_area_medica_evidencia_fiscal.sql', 'ee7bd5c611b723d06d64fa74f01f20bb198a100f1105d54f7a6d6637a57a0c41'],
   ['20261209183001_area_medica_agenda_cirurgias.sql', '5826b3cbbe59758d9f5046b38138e842dc5fb5423c86777b8482113904ce07c9'],
+  ['20261209235711_area_medica_pagamentos_e_revisao_agenda.sql', '56b88ca0c78910fd3f6eab947d60c56a797a20c0bde05cc96c6c1626c1f0faa3'],
 ]);
 const arquivos = readdirSync(pasta).filter((nome) => nome.endsWith('.sql')).sort();
 const lerSql = (p) => readFileSync(p, 'utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');

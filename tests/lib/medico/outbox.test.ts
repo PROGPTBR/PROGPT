@@ -2,6 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CNPJ_ALFANUMERICO_SINTETICO, CNPJ_INVALIDO_SINTETICO, CNPJ_NUMERICO_SINTETICO } from '../../fixtures/medico/cnpj-sintetico';
 import { FLAGS_FINANCEIRAS } from '@/lib/medico/controles-financeiros';
 
+vi.mock('@/lib/medico/relogio-financeiro', () => ({
+  agoraFinanceiro: async () => new Date('2026-12-09T15:00:00Z'),
+  diaFinanceiro: async () => '2026-12-09',
+}));
+
 const mocks = vi.hoisted(() => {
   const sendMail = vi.fn();
   const writes: Record<string, unknown>[] = [];

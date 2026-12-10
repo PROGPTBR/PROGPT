@@ -5,7 +5,7 @@ import { inboundDomain } from '@/lib/email/inbound';
 
 import { btgConfigurado } from './btg';
 import { obterAutomacao } from './automacao';
-import { whatsappConfigurado } from './evolution';
+import { estadoDaInstancia, INSTANCIA_AVISOS, numeroLimpo, whatsappConfigurado } from './evolution';
 import { carregarEstado } from './service';
 import { medicoEhPiloto } from './pilotos';
 import type { EstadoMedico, Integracoes } from './types';
@@ -41,7 +41,7 @@ export function userIdDoAliasMedico(destinatarios: string[] | undefined): string
 
 export async function integracoesDe(userId: string): Promise<Integracoes> {
   const piloto = medicoEhPiloto(userId);
-  const [profile, recebidos] = await Promise.all([
+  const [profile, recebidos, whatsappAgenda] = await Promise.all([
     getProfile(userId).catch(() => null),
     // Já chegou algum e-mail (tratado ou não)? É o sinal de que o encaminhamento funciona.
     getServerSupabase()
@@ -52,9 +52,12 @@ export async function integracoesDe(userId: string): Promise<Integracoes> {
       // A confirmação do Gmail chega antes de o encaminhamento valer: não conta.
       .not('remetente', 'ilike', '%forwarding-noreply@google.com%')
       .then((r) => r.count ?? 0, () => 0),
+    piloto && process.env.APP_ENV === 'production' && process.env.AREA_MEDICA_AVISOS !== 'false' && whatsappConfigurado()
+      ? estadoDaInstancia(INSTANCIA_AVISOS, 1_200).then((status) => status === 'open').catch(() => false) : false,
   ]);
   return {
     whatsapp: whatsappConfigurado(),
+    whatsapp_agenda: whatsappAgenda,
     email_envio: getEmailConfigStatus().hasKey,
     email_entrada: aliasDoMedico(userId),
     super_admin: profile?.super_admin === true,
@@ -68,7 +71,8 @@ export async function integracoesDe(userId: string): Promise<Integracoes> {
 }
 
 export async function estadoCompleto(userId: string): Promise<EstadoMedico> {
-  const [estado, integracoes] = await Promise.all([carregarEstado(userId), integracoesDe(userId)]);
+  const [estado, canais] = await Promise.all([carregarEstado(userId), integracoesDe(userId)]);
+  const integracoes = { ...canais, whatsapp_agenda: !!canais.whatsapp_agenda && !!numeroLimpo(estado.config.whatsapp_numero) };
   const automacao = await obterAutomacao(userId, { ...estado, integracoes }, integracoes);
   return { ...estado, integracoes, automacao };
 }

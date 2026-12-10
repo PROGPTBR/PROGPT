@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { getServerSupabase } from '@/lib/db/supabase';
 import { limparBackupsExpirados, retomarReinicializacoesPendentes } from './dados';
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
+import { agoraFinanceiro } from './relogio-financeiro';
 
 import { fluxosDaAutomacao, verificarFluxos } from './automacao-fluxos';
 import { carregarEstado } from './service';
@@ -17,7 +18,7 @@ export function agendadorDaAutomacaoDisponivel(): boolean {
   return process.env.APP_ENV === 'production' && process.env.AREA_MEDICA_AUTOMACOES !== 'false';
 }
 
-const isoDepois = (ms: number) => new Date(Date.now() + ms).toISOString();
+const proximaRodada = (agora: Date) => new Date(agora.getTime() + INTERVALO_MS).toISOString();
 const erroSeguro = (erro: unknown) => {
   const texto = erro instanceof Error ? erro.message : 'Falha inesperada.';
   return texto.replace(/https?:\/\/\S+|bearer\s+\S+|token[=:]\s*\S+/gi, '[dado protegido]').slice(0, 300);
@@ -194,7 +195,8 @@ export async function executarAutomacao(userId: string, origem: 'manual' | 'agen
         status: revisoes ? 'atencao' : 'sucesso',
       });
     }
-    const agora = new Date().toISOString();
+    const concluida = origem === 'agendada' ? await agoraFinanceiro() : new Date();
+    const agora = concluida.toISOString();
     // O id é gerado pelo banco. Mandar a chave "id" vazia (mesmo undefined) faz o
     // PostgREST inserir null e o banco recusar a linha: era o erro que aparecia na tela.
     const linhas = atividades.map(({ automacao, descricao, resultado, status }) => ({ automacao, descricao, resultado, status, execucao_id: execucao.id, user_id: userId, geracao, created_at: agora }));
@@ -207,17 +209,21 @@ export async function executarAutomacao(userId: string, origem: 'manual' | 'agen
     const texto = atividades.length === 0 ? 'Nada para verificar ainda: conclua o passo a passo.' : atencoes ? `${atencoes} item(ns) precisam de atenção.` : 'Nenhuma pendência nova encontrada.';
     const [execucaoAtualizada, configAtualizada] = await Promise.all([
       db.from('medico_automacao_execucoes').update({ status: 'sucesso', finalizada_em: agora, resumo: texto }).eq('id', execucao.id).eq('user_id', userId),
-      db.from('medico_automacao_config').update({ ultima_execucao_em: agora, proxima_execucao_em: isoDepois(INTERVALO_MS), ultimo_resultado: 'sucesso', ultimo_resumo: resumo, ultimo_erro: '', lock_token: null, lock_expira_em: null, updated_at: agora }).eq('user_id', userId).eq('lock_token', token),
+      db.from('medico_automacao_config').update({ ultima_execucao_em: agora, proxima_execucao_em: proximaRodada(concluida), ultimo_resultado: 'sucesso', ultimo_resumo: resumo, ultimo_erro: '', lock_token: null, lock_expira_em: null, updated_at: agora }).eq('user_id', userId).eq('lock_token', token),
     ]);
     if (execucaoAtualizada.error || configAtualizada.error) throw new Error('Não foi possível finalizar o registro da execução.');
     return 'executada';
   } catch (erro) {
-    const agora = new Date().toISOString();
+    const concluida = origem === 'agendada' ? await agoraFinanceiro().catch(() => null) : new Date();
+    const agora = concluida?.toISOString() ?? 'now';
     const mensagem = erroSeguro(erro);
     await Promise.all([
       db.from('medico_automacao_atividades').insert({ execucao_id: execucao.id, user_id: userId, geracao, automacao: 'Verificação geral', descricao: 'A execução não foi concluída.', resultado: mensagem, status: 'erro', created_at: agora }),
       db.from('medico_automacao_execucoes').update({ status: 'erro', finalizada_em: agora, erro: mensagem }).eq('id', execucao.id).eq('user_id', userId),
-      db.from('medico_automacao_config').update({ ultima_execucao_em: agora, proxima_execucao_em: isoDepois(INTERVALO_MS), ultimo_resultado: 'erro', ultimo_erro: mensagem, lock_token: null, lock_expira_em: null, updated_at: agora }).eq('user_id', userId).eq('lock_token', token),
+      db.from('medico_automacao_config').update({
+        ultima_execucao_em: agora, ...(concluida ? { proxima_execucao_em: proximaRodada(concluida), lock_token: null, lock_expira_em: null } : {}),
+        ultimo_resultado: 'erro', ultimo_erro: mensagem, updated_at: agora,
+      }).eq('user_id', userId).eq('lock_token', token),
     ]);
     throw erro;
   }
@@ -235,9 +241,8 @@ export async function executarAutomacoesAgendadas(): Promise<{ verificadas: numb
   if (!pilotos.length) return { verificadas: 0, executadas: 0, falhas: 0 };
   const { processarDocumentosRecebidos } = await import('./processar-documentos');
   await processarDocumentosRecebidos().catch(() => console.error('[medico/documentos] falha ao consultar a fila'));
-  const agora = new Date().toISOString();
   const { data, error } = await getServerSupabase().from('medico_automacao_config').select('user_id').in('user_id', pilotos)
-    .eq('estado', 'ativa').lte('proxima_execucao_em', agora).limit(100);
+    .eq('estado', 'ativa').lte('proxima_execucao_em', 'now').limit(100);
   if (error) throw new Error(`[medico/automacao] fila falhou: ${error.message}`);
   let executadas = 0;
   let falhas = 0;

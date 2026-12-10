@@ -32,6 +32,7 @@ for route in enviar avisos direto acessos/mensagem automacoes btg whatsapp; do
   consultar GET "/api/medico/$route" '^(403|503)$'
 done
 consultar POST /api/medico/entradas/confirmar-nota '^401$'
+consultar POST /api/medico/banco '^401$'
 if [[ "$mode" == candidato ]]; then consultar GET /fonts/inter/latin.woff2 '^200$'; fi
 
 # Assinatura/token ausentes. Estas rotas rejeitam antes de processar evento.

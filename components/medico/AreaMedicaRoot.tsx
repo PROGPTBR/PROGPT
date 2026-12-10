@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Bot, CalendarDays, Compass, ChevronDown, CircleHelp, Copy, Eye, EyeOff, FileText, GitCompareArrows, Home, Landmark, LayoutGrid, LogOut, MessageCircle, MoreHorizontal, Paperclip, Plug, Plus, Send, Settings2, Sparkles, Stethoscope, UserPlus, Zap } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -125,9 +125,13 @@ export function AreaMedicaRoot({
   }, [irPara]);
   const sairDoCockpit = useCallback(() => setNoCockpit(false), []);
 
+  const ultimaConsulta = useRef(0);
   const recarregar = useCallback(async () => {
+    const consulta = ++ultimaConsulta.current;
     const r = await chamar<EstadoMedico>('GET', '');
+    if (consulta !== ultimaConsulta.current) return;
     if (r.ok) setEstado(r.dados);
+    else toast.error('Não foi possível atualizar a página. Recarregue para conferir o estado mais recente.');
   }, []);
 
   useEffect(() => {
@@ -153,8 +157,8 @@ export function AreaMedicaRoot({
         toast.error(r.mensagem);
         return null;
       }
-      if (sucesso) toast.success(sucesso);
       await recarregar();
+      if (sucesso) toast.success(sucesso);
       return r.dados as never;
     },
     [recarregar],

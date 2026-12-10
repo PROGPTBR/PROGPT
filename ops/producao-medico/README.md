@@ -1,6 +1,6 @@
 # Atualização incremental da 2BSUPPLY
 
-Para a produção que já roda `18cdc2b`, siga a [etapa Agenda](etapa-agenda.md). A [etapa fiscal](etapa-fiscal.md) documenta a atualização anterior a partir de `6d2561a`. Os comandos-base deste arquivo descrevem o ambiente, backup e retorno.
+Para a produção que já roda `d4717b42`, siga a [etapa de pagamentos](etapa-pagamentos.md). A [etapa Agenda](etapa-agenda.md) e a [etapa fiscal](etapa-fiscal.md) documentam as atualizações anteriores. Os comandos-base deste arquivo descrevem o ambiente, backup e retorno.
 
 **Origem** `e2c8d75bf9699b31d5652d3103ebd0e6c965776e`  
 **Candidato** `6d2561a98eea89407c96a428d80775f05e8dc1cd`  

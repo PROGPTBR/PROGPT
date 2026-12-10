@@ -45,7 +45,8 @@ const num = (v: unknown): number | null => (v == null ? null : Number(v));
 function cirurgiaDe(r: Record<string, unknown>): Cirurgia {
   const { historico_agenda, ...campos } = r;
   return { ...(campos as Cirurgia), valor: num(r.valor), cobrancas: Array.isArray(r.cobrancas) ? (r.cobrancas as string[]) : [],
-    revisao_agenda: Array.isArray(historico_agenda) ? historico_agenda.length : 0 };
+    revisao_agenda: Array.isArray(historico_agenda) ? historico_agenda.length : 0,
+    confirmada_na_agenda: Array.isArray(historico_agenda) && historico_agenda.at(-1)?.acao === 'confirmar' };
 }
 
 function demonstrativoDe(r: Record<string, unknown>): Demonstrativo {
@@ -75,7 +76,7 @@ export async function carregarEstado(userId: string): Promise<Omit<EstadoMedico,
     db.from('medico_entradas').select(ENTRADA).eq('user_id', userId).eq('canal', 'upload').order('recebido_em', { ascending: false }).limit(100),
     // Nunca seleciona o refresh token: ele só é lido em lib/medico/btg.ts.
     db.from('medico_banco').select('cnpj, conectado_em, erro').eq('user_id', userId).maybeSingle(),
-    db.from('medico_movimentos').select('id, data, sentido, valor, forma, descricao, contraparte, demonstrativo_id').eq('user_id', userId).order('data', { ascending: false }).limit(300),
+    db.from('medico_movimentos').select('id, data, sentido, valor, forma, descricao, contraparte, demonstrativo_id, origem, manual_estornado_em, manual_motivo_estorno, manual_substitui, manual_confirmado_por').eq('user_id', userId).order('data', { ascending: false }).limit(300),
     db.from('medico_documentos').select('id, demonstrativo_id, tipo, nome, mime, tamanho, created_at, caminho').eq('user_id', userId).order('created_at', { ascending: false }).limit(500),
     db.from('medico_indicacoes').select('id, nome, contato, especialidade, situacao, created_at').eq('user_id', userId).order('created_at', { ascending: false }).limit(300),
   ]);
@@ -209,6 +210,7 @@ async function gerenciarCirurgia(userId: string, id: string, acao: string, campo
     hospital_invalido: 'Escolha um hospital cadastrado.',
     cirurgia_duplicada: 'Já existe uma cirurgia semelhante para esses dados. Confira a Agenda.',
     cirurgia_atualizada: 'Esta cirurgia foi alterada em outra ação. Atualize a página antes de tentar novamente.',
+    cirurgia_nao_cancelada: 'Somente uma cirurgia cancelada pode ser reativada.',
   };
   if (error?.code === 'P0001') throw new RegraMedica(mensagens[error.message] ?? 'Confira os dados da cirurgia.');
   return !error;

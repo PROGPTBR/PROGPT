@@ -89,6 +89,7 @@ export type Entrada = {
 /** O que o servidor tem ligado, para a tela mostrar só o que funciona. */
 export type Integracoes = {
   whatsapp: boolean;
+  whatsapp_agenda?: boolean;
   email_envio: boolean;
   /** Endereço para onde o médico encaminha os e-mails do hospital; null se o recebimento está desligado. */
   email_entrada: string | null;
@@ -112,6 +113,11 @@ export type MovimentoBanco = {
   descricao: string;
   contraparte: string;
   demonstrativo_id: string | null;
+  origem?: string;
+  manual_estornado_em?: string | null;
+  manual_motivo_estorno?: string | null;
+  manual_substitui?: string | null;
+  manual_confirmado_por?: string | null;
 };
 
 /** Documento guardado pelo médico. O caminho do arquivo fica só no servidor. */
@@ -243,6 +249,7 @@ export type Cirurgia = {
   confirmar?: boolean;
   cancelada_em?: string | null;
   revisao_agenda?: number;
+  confirmada_na_agenda?: boolean;
   /** Datas em que a cirurgia foi cobrada do hospital (uma por planilha enviada). */
   cobrancas: string[];
   /** Planilha de sobreaviso (sub-projeto 118): o que o hospital cruza para pagar. */
@@ -403,7 +410,7 @@ export const CirurgiasSchema = z.object({ cirurgias: z.array(CirurgiaSchema).min
 
 export const CirurgiaPatchSchema = CirurgiaSchema.omit({ origem: true, confirmar: true })
   .partial()
-  .extend({ acao: z.enum(['confirmar', 'cancelar', 'editar']).optional(), revisao_agenda: z.number().int().nonnegative().optional() })
+  .extend({ acao: z.enum(['confirmar', 'cancelar', 'editar', 'reativar', 'desfazer_confirmacao']).optional(), revisao_agenda: z.number().int().nonnegative().optional() })
   .strict();
 
 export const ItemDemonstrativoSchema = z.object({

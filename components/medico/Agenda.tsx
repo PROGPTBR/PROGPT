@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { BellRing, Check, ChevronLeft, ChevronRight, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { BellRing, Check, ChevronLeft, ChevronRight, Pencil, Plus, RotateCcw, Trash2, Undo2, X } from 'lucide-react';
 
 import { cirurgiasDoDia, etapaDaCirurgia, mesVizinho, proximasCirurgias, semanasDoMes } from '@/lib/medico/agenda';
 import { FUNCOES, type Cirurgia } from '@/lib/medico/types';
@@ -16,7 +16,7 @@ const ETAPAS_AGENDA = {
   cancelada: { rotulo: 'Cancelada', cor: 'neutro' },
 } as const;
 
-export function Agenda({ estado, hoje, enviar }: PropsDaAba) {
+export function Agenda({ estado, hoje, enviar, recarregar }: PropsDaAba) {
   const [mes, setMes] = useState(hoje.slice(0, 7));
   const [dia, setDia] = useState(hoje);
   const [agendar, setAgendar] = useState(false);
@@ -32,7 +32,7 @@ export function Agenda({ estado, hoje, enviar }: PropsDaAba) {
   const proximas = proximasCirurgias(estado.cirurgias, hoje);
   const nomeHospital = (id: string) => estado.hospitais.find((h) => h.id === id)?.nome ?? '';
   const [ano, m] = mes.split('-').map(Number) as [number, number];
-  const lembretesConfigurados = estado.integracoes.whatsapp && estado.config.lembretes_agenda && !!estado.config.whatsapp_numero;
+  const lembretesConfigurados = estado.integracoes.whatsapp_agenda && estado.config.lembretes_agenda && !!estado.config.whatsapp_numero.trim();
 
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,26rem)_1fr]">
@@ -113,7 +113,7 @@ export function Agenda({ estado, hoje, enviar }: PropsDaAba) {
                   </span>
                 </span>
                 <Selo cor={cor}>{rotulo}</Selo>
-                <AcoesCirurgia cirurgia={c} hoje={hoje} enviar={enviar} editar={setEditar} />
+                <AcoesCirurgia cirurgia={c} hoje={hoje} enviar={enviar} editar={setEditar} recarregar={recarregar} />
               </li>
             );
           })}
@@ -144,7 +144,7 @@ export function Agenda({ estado, hoje, enviar }: PropsDaAba) {
                     <td className={TD}>{nomeHospital(c.hospital_id)}</td>
                     <td className={TD}>{c.convenio || '—'}</td>
                     <td className={TD}><Selo cor="azul">Agendada</Selo></td>
-                    <td className={TD}><AcoesCirurgia cirurgia={c} hoje={hoje} enviar={enviar} editar={setEditar} /></td>
+                    <td className={TD}><AcoesCirurgia cirurgia={c} hoje={hoje} enviar={enviar} editar={setEditar} recarregar={recarregar} /></td>
                   </tr>
                 ))}
               </tbody>
@@ -158,25 +158,52 @@ export function Agenda({ estado, hoje, enviar }: PropsDaAba) {
   );
 }
 
-export function AcoesCirurgia({ cirurgia: c, hoje, enviar, editar }: Pick<PropsDaAba, 'hoje' | 'enviar'> & { cirurgia: Cirurgia; editar: (c: Cirurgia) => void }) {
+const ACOES_AGENDA = {
+  confirmar: { rotulo: 'Confirmar realização', texto: 'Confirme somente se a cirurgia aconteceu. Ela ficará disponível para conciliação.', sucesso: 'Realização confirmada.', Icone: Check },
+  reativar: { rotulo: 'Reativar cirurgia', texto: 'A cirurgia volta à Agenda com a data atual do registro e permanece pendente de confirmação.', sucesso: 'Cirurgia reativada.', Icone: RotateCcw },
+  desfazer_confirmacao: { rotulo: 'Desfazer confirmação', texto: 'A cirurgia voltará a aguardar confirmação e será retirada dos procedimentos realizados.', sucesso: 'Confirmação desfeita.', Icone: Undo2 },
+  cancelar: { rotulo: 'Cancelar cirurgia', texto: 'O agendamento será cancelado e o histórico será mantido.', sucesso: 'Cirurgia cancelada.', Icone: X },
+  excluir: { rotulo: 'Excluir cirurgia', texto: 'A cirurgia e seu histórico de agendamento serão removidos definitivamente.', sucesso: 'Cirurgia excluída.', Icone: Trash2 },
+} as const;
+type AcaoAgenda = keyof typeof ACOES_AGENDA;
+
+export function AcoesCirurgia({ cirurgia: c, hoje, enviar, editar, recarregar }: Pick<PropsDaAba, 'hoje' | 'enviar' | 'recarregar'> & { cirurgia: Cirurgia; editar: (c: Cirurgia) => void }) {
   const [ocupado, setOcupado] = useState(false);
-  if (!c.confirmar) return null;
-  const podeEditar = c.origem === 'manual' && !c.demonstrativo_id && !c.cobrada_em && !c.cobrancas.length;
+  const [acao, setAcao] = useState<AcaoAgenda | null>(null);
+  const semVinculo = c.origem === 'manual' && !c.demonstrativo_id && !c.cobrada_em && !c.cobrancas.length;
+  const podeEditar = c.confirmar && semVinculo;
+  const acoes: AcaoAgenda[] = [];
+  if (c.confirmar && !c.cancelada_em && c.data <= hoje) acoes.push('confirmar');
+  if (podeEditar) acoes.push(c.cancelada_em ? 'reativar' : 'cancelar', 'excluir');
+  if (!c.confirmar && c.confirmada_na_agenda && semVinculo) acoes.push('desfazer_confirmacao');
+  if (!acoes.length && !podeEditar) return null;
   const botao = 'rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50';
-  const alterar = async (acao: 'confirmar' | 'cancelar' | 'excluir', mensagem: string) => {
+  const alterar = async (escolhida: AcaoAgenda) => {
     setOcupado(true);
     try {
       const revisao_agenda = c.revisao_agenda ?? 0;
-      await enviar(acao === 'excluir' ? 'DELETE' : 'PATCH', `/cirurgias/${c.id}`,
-        acao === 'excluir' ? { revisao_agenda } : { acao, revisao_agenda }, mensagem);
+      const resposta = await enviar(escolhida === 'excluir' ? 'DELETE' : 'PATCH', `/cirurgias/${c.id}`,
+        escolhida === 'excluir' ? { revisao_agenda } : { acao: escolhida, revisao_agenda }, ACOES_AGENDA[escolhida].sucesso);
+      if (!resposta) await recarregar();
+      setAcao(null);
     } finally { setOcupado(false); }
   };
   return (
     <div className="flex shrink-0 items-center justify-end gap-0.5">
-      {!c.cancelada_em && c.data <= hoje && <button type="button" disabled={ocupado} className={botao} title="Confirmar realização" aria-label={`Confirmar realização de ${c.paciente}`} onClick={() => void alterar('confirmar', 'Realização confirmada.')}><Check className="h-4 w-4" aria-hidden /></button>}
       {podeEditar && <button type="button" disabled={ocupado} className={botao} title={c.cancelada_em ? 'Remarcar' : 'Editar'} aria-label={`${c.cancelada_em ? 'Remarcar' : 'Editar'} cirurgia de ${c.paciente}`} onClick={() => editar(c)}><Pencil className="h-4 w-4" aria-hidden /></button>}
-      {podeEditar && !c.cancelada_em && <button type="button" disabled={ocupado} className={botao} title="Cancelar preservando o histórico" aria-label={`Cancelar cirurgia de ${c.paciente}`} onClick={() => { if (window.confirm('Cancelar esta cirurgia e manter seu histórico?')) void alterar('cancelar', 'Cirurgia cancelada.'); }}><X className="h-4 w-4" aria-hidden /></button>}
-      {podeEditar && <button type="button" disabled={ocupado} className={`${botao} hover:text-red-600`} title="Excluir definitivamente" aria-label={`Excluir cirurgia de ${c.paciente}`} onClick={() => { if (window.confirm('Excluir definitivamente esta cirurgia e seu histórico de agendamento?')) void alterar('excluir', 'Cirurgia excluída.'); }}><Trash2 className="h-4 w-4" aria-hidden /></button>}
+      {acoes.map((opcao) => {
+        const { rotulo, Icone } = ACOES_AGENDA[opcao];
+        return <button key={opcao} type="button" disabled={ocupado} className={botao} title={rotulo} aria-label={`${rotulo} de ${c.paciente}`}
+          onClick={() => setAcao(opcao)}><Icone className="h-4 w-4" aria-hidden /></button>;
+      })}
+      {acao && <Janela titulo={ACOES_AGENDA[acao].rotulo} onFechar={() => { if (!ocupado) setAcao(null); }}>
+        <p className="text-sm">{c.paciente} · {dataBr(c.data)}</p>
+        <p className="mt-2 text-sm text-muted-foreground">{ACOES_AGENDA[acao].texto}</p>
+        <div className="mt-4 flex justify-end gap-2">
+          <Botao tipo="secundario" desabilitado={ocupado} onClick={() => setAcao(null)}>Voltar</Botao>
+          <Botao ocupado={ocupado} onClick={() => void alterar(acao)}>{ACOES_AGENDA[acao].rotulo}</Botao>
+        </div>
+      </Janela>}
     </div>
   );
 }

@@ -153,7 +153,7 @@ export function Cirurgias({ estado, hoje, enviar, recarregar, abrir }: PropsDaAb
                 <Selo cor={s.cor}>{s.rotulo}</Selo>
               </span>
               <span className="shrink-0 text-sm font-semibold">{c.valor == null ? '' : brl(c.valor)}</span>
-              <AcoesCirurgia cirurgia={c} hoje={hoje} enviar={enviar} editar={setEditar} />
+              <AcoesCirurgia cirurgia={c} hoje={hoje} enviar={enviar} editar={setEditar} recarregar={recarregar} />
             </li>
           ))}
         </ul>
@@ -186,7 +186,7 @@ export function Cirurgias({ estado, hoje, enviar, recarregar, abrir }: PropsDaAb
                     <Selo cor={s.cor}>{s.rotulo}</Selo>
                   </td>
                   <td className={`${TD} text-right`}>
-                    <AcoesCirurgia cirurgia={c} hoje={hoje} enviar={enviar} editar={setEditar} />
+                    <AcoesCirurgia cirurgia={c} hoje={hoje} enviar={enviar} editar={setEditar} recarregar={recarregar} />
                   </td>
                 </tr>
               ))}
