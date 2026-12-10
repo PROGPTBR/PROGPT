@@ -17,7 +17,7 @@ import { processarDocumentoSobDemanda, processarDocumentosRecebidos } from '@/li
 import { executarAutomacao, executarAutomacoesAgendadas } from '@/lib/medico/automacao';
 import { confirmarImportacao, criarPreviaImportacao, prepararOriginalGuardado } from '@/lib/medico/importacoes';
 import { linhasDaConciliacao } from '@/lib/medico/conciliacao-visao';
-import { apagar, atualizarCirurgia, carregarEstado, criarCirurgias, criarDemonstrativo, marcarEntradasTratadas } from '@/lib/medico/service';
+import { apagar, atualizarCirurgia, carregarEstado, criarCirurgias, criarDemonstrativo, historicoDaCirurgia, marcarEntradasTratadas } from '@/lib/medico/service';
 import { enviarPelaFila, executarPedidosDeNota } from '@/lib/medico/outbox';
 import { CirurgiaSchema } from '@/lib/medico/types';
 import { encaminharNota, enviarCobrancaHospitalManual, executarFluxoEmail } from '@/lib/medico/faturamento-automatico';
@@ -138,6 +138,46 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
     estado.falharLimpeza = false;
     estado.antesDeAceitarSmtp = undefined;
     estado.emails.length = 0;
+  });
+
+  it('edita o mesmo cadastro, preserva a autorização e bloqueia acesso e revisão concorrentes', async () => {
+    const [medico, outro] = await Promise.all([novoMedico(), novoMedico()]);
+    try {
+      const hospital = ok(await db.from('medico_hospitais').insert({ user_id: medico, nome: 'Hospital Sintético' }).select('id').single()).id;
+      const hoje = hojeEmBrasilia();
+      const [cirurgia] = await criarCirurgias(medico, [CirurgiaSchema.parse({
+        hospital_id: hospital, paciente: 'Paciente Fictícia Souza', procedimento: 'Cirurgia sintética',
+        data: hoje, valor: 150, competencia: hoje.slice(5, 7) + '/' + hoje.slice(0, 4),
+      })]);
+      const id = cirurgia!.id;
+      expect(cirurgia!.competencia).toBe(hoje.slice(0, 7));
+      await criarDemonstrativo(medico, {
+        hospital_id: hospital, recebido_em: hoje, referencia: hoje.slice(0, 7), valor_total: 200, criar_faltantes: false,
+        itens: [{ data: hoje, paciente: cirurgia!.paciente, procedimento: cirurgia!.procedimento, convenio: '', valor: 200 }],
+      });
+      const antes = await carregarEstado(medico);
+      const cadastro = antes.cirurgias.find((c) => c.id === id)!;
+      expect(cadastro.demonstrativo_id).toBeTruthy();
+      const patch = { acao: 'editar_cadastro', revisao_cadastro: cadastro.revisao_cadastro } as const;
+      await expect(atualizarCirurgia(outro, id, { ...patch, valor: 99 })).rejects.toThrow('não encontrada');
+      await expect(historicoDaCirurgia(outro, id)).resolves.toBeNull();
+      await expect(atualizarCirurgia(medico, id, { ...patch, paciente: 'Outra Pessoa Fictícia' })).rejects.toThrow('exigem conferência');
+      const concorrentes = await Promise.allSettled([
+        atualizarCirurgia(medico, id, { ...patch, valor: 160 }),
+        atualizarCirurgia(medico, id, { ...patch, valor: 170 }),
+      ]);
+      expect(concorrentes.filter((r) => r.status === 'fulfilled')).toEqual([{ status: 'fulfilled', value: true }]);
+      const depois = await carregarEstado(medico);
+      const atualizado = depois.cirurgias.find((c) => c.id === id)!;
+      expect(atualizado).toMatchObject({ id, origem: cadastro.origem, demonstrativo_id: cadastro.demonstrativo_id, previsto_base_divergencia: 150 });
+      expect([160, 170]).toContain(atualizado.valor);
+      expect(depois.demonstrativos).toEqual(antes.demonstrativos);
+      expect(await historicoDaCirurgia(medico, id)).toMatchObject([{ antes: { valor: 150 }, depois: { valor: atualizado.valor }, origem: 'edicao' }]);
+      expect(estado.emails).toHaveLength(0);
+    } finally {
+      semErro(await db.auth.admin.deleteUser(medico));
+      semErro(await db.auth.admin.deleteUser(outro));
+    }
   });
 
   it('reativa o mesmo agendamento e desfaz apenas uma confirmação manual sem vínculos', async () => {
@@ -1288,7 +1328,7 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
       expect(cirurgias.map((c) => [c.registro, Number(c.valor)])).toEqual([
         ['TESTE-001', 2500], ['TESTE-002', 2000], ['TESTE-003', 2500], ['TESTE-004', 1800], ['TESTE-005', 1200],
       ]);
-      expect(cirurgias.every((c) => c.hospital_id === hospitalId && c.competencia === '11/2026')).toBe(true);
+      expect(cirurgias.every((c) => c.hospital_id === hospitalId && c.competencia === '2026-11')).toBe(true);
       expect(consultasExternas).toBe(3);
       expect(ok(await db.from('medico_entradas').select('tratado_em').eq('id', id).single()).tratado_em).toEqual(expect.any(String));
       await processarDocumentosRecebidos();
@@ -1428,7 +1468,7 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
         .toEqual([['TESTE-001', 'TESTE-002', 'TESTE-003'], ['TESTE-004', 'TESTE-005']]);
       const finais = await cirurgias();
       expect(finais.map((c) => [c.data, c.competencia, !!c.demonstrativo_id])).toEqual(
-        [3, 6, 12, 19, 25].map((dia) => [`2026-11-${String(dia).padStart(2, '0')}`, '11/2026', true]),
+        [3, 6, 12, 19, 25].map((dia) => [`2026-11-${String(dia).padStart(2, '0')}`, '2026-11', true]),
       );
       expect(ok(await db.from('medico_demonstrativos').select('id').eq('user_id', outro))).toHaveLength(0);
 

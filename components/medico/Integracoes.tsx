@@ -214,7 +214,7 @@ export function Integracoes({ estado, enviar, recarregar, irPara }: PropsDaAba) 
             </p>
           </div>
           <div>
-            <h3 id="recebimento-de-email" tabIndex={-1} className="scroll-mt-5 font-medium">Recebimento automático {integracoes.email_entrada ? <Selo cor="verde">Ligado</Selo> : <Selo cor="amarelo">Desligado no servidor</Selo>}</h3>
+            <h3 id="recebimento-de-email" tabIndex={-1} className="scroll-mt-5 font-medium">Recebimento automático <Selo cor={integracoes.email_estado === 'operacional' ? 'verde' : 'amarelo'}>{({ nao_configurado: 'Não configurado', configuracao_pendente: 'Configuração pendente', aguardando: 'Aguardando primeiro recebimento', operacional: 'Operacional', falha_autenticacao: 'Falha de autenticação do último e-mail', falha_processamento: 'Falha de processamento' })[integracoes.email_estado ?? (integracoes.email_entrada ? 'aguardando' : 'nao_configurado')]}</Selo></h3>
             <div className="my-3 grid gap-2 rounded-xl border border-border p-3">
               <label className="flex items-center gap-2">
                 <input type="checkbox" checked={documentosAuto} onChange={(e) => setDocumentosAuto(e.target.checked)} /> Registrar documentos conferidos automaticamente

@@ -105,12 +105,14 @@ describe('pendências, avisos e resumo', () => {
 
   it('é pendência na hora se o demonstrativo do mês chegou sem ela', () => {
     const item = (data: string) => ({ data, paciente: 'X', procedimento: '', convenio: '', valor: 1, cirurgia_id: 'outra' });
-    const doMes = dem({ id: 'out', recebido_em: '2026-11-20', itens: [item('2026-10-03'), item('2026-10-14')] });
-    const deOutubro = cir('c1', '2026-10-08', 'L. M. N.');
+    const doMes = dem({ id: 'out', referencia: '10/2026', cobertura_integral: true, recebido_em: '2026-11-20', itens: [item('2026-10-03'), item('2026-10-14')] });
+    const deOutubro = cir('c1', '2026-10-08', 'L. M. N.', { competencia: '2026-10' });
     const deNovembro = cir('c2', '2026-11-05', 'T. R. V.');
     expect(ficouDeFora(deOutubro, [doMes])).toBe(true);
     // O demonstrativo de outubro não diz nada sobre novembro.
-    expect(ficouDeFora(deNovembro, [doMes])).toBe(false);
+    expect(ficouDeFora({ ...deNovembro, competencia: '2026-11' }, [doMes])).toBe(false);
+    expect(ficouDeFora({ ...deOutubro, competencia: '' }, [doMes])).toBe(false);
+    expect(ficouDeFora(deOutubro, [{ ...doMes, cobertura_integral: false }])).toBe(false);
     // Demonstrativo de outro hospital, ou recebido antes da cirurgia, não conta.
     expect(ficouDeFora(deOutubro, [dem({ ...doMes, hospital_id: 'h2' })])).toBe(false);
     expect(ficouDeFora(deOutubro, [dem({ ...doMes, recebido_em: '2026-10-07' })])).toBe(false);
@@ -127,12 +129,12 @@ describe('pendências, avisos e resumo', () => {
   it('resume cada mês: pagas, no demonstrativo, de fora e aguardando', () => {
     const item = (data: string, id: string) => ({ data, paciente: 'X', procedimento: '', convenio: '', valor: 1, cirurgia_id: id });
     const pago = dem({ id: 'set', recebido_em: '2026-10-28', pago_em: '2026-11-15', valor_pago: 6000, itens: [item('2026-09-03', 's1')] });
-    const aberto = dem({ id: 'out', recebido_em: '2026-11-20', itens: [item('2026-10-03', 'o1')] });
+    const aberto = dem({ id: 'out', referencia: '2026-10', cobertura_integral: true, recebido_em: '2026-11-20', itens: [item('2026-10-03', 'o1')] });
     const ciclos = ciclosMensais(
       [
         cir('s1', '2026-09-03', 'A', { demonstrativo_id: 'set' }),
         cir('o1', '2026-10-03', 'B', { demonstrativo_id: 'out' }),
-        cir('o2', '2026-10-09', 'C'),
+        cir('o2', '2026-10-09', 'C', { competencia: '2026-10' }),
         cir('n1', '2026-11-12', 'D'),
         cir('f1', '2026-12-02', 'Futura'),
       ],

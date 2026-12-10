@@ -21,4 +21,6 @@ docker inspect "$captura" | "${compose[@]}" exec -T web node -e '
     process.exit(2);
   }
 '
-"${compose[@]}" exec -T -e "HML_MEDICO_PILOTO=$piloto" web node - < scripts/conferir-homologacao-medica.cjs
+relatorio=$("${compose[@]}" exec -T -e "HML_MEDICO_PILOTO=$piloto" -e HML_MEDICO_AUDITORIA_STDIN=1 web node - < scripts/conferir-homologacao-medica.cjs)
+[[ -n "$relatorio" ]] || { echo 'A conferência terminou sem relatório.' >&2; exit 1; }
+printf '%s\n' "$relatorio"

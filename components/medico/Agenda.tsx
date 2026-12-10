@@ -167,14 +167,15 @@ const ACOES_AGENDA = {
 } as const;
 type AcaoAgenda = keyof typeof ACOES_AGENDA;
 
-export function AcoesCirurgia({ cirurgia: c, hoje, enviar, editar, recarregar }: Pick<PropsDaAba, 'hoje' | 'enviar' | 'recarregar'> & { cirurgia: Cirurgia; editar: (c: Cirurgia) => void }) {
+export function AcoesCirurgia({ cirurgia: c, hoje, enviar, editar, recarregar, cadastro = false }: Pick<PropsDaAba, 'hoje' | 'enviar' | 'recarregar'> & { cirurgia: Cirurgia; editar: (c: Cirurgia) => void; cadastro?: boolean }) {
   const [ocupado, setOcupado] = useState(false);
   const [acao, setAcao] = useState<AcaoAgenda | null>(null);
   const semVinculo = c.origem === 'manual' && !c.demonstrativo_id && !c.cobrada_em && !c.cobrancas.length;
-  const podeEditar = c.confirmar && semVinculo;
+  const podeEditarAgenda = c.confirmar && semVinculo;
+  const podeEditar = cadastro ? !c.exemplo : podeEditarAgenda;
   const acoes: AcaoAgenda[] = [];
   if (c.confirmar && !c.cancelada_em && c.data <= hoje) acoes.push('confirmar');
-  if (podeEditar) acoes.push(c.cancelada_em ? 'reativar' : 'cancelar', 'excluir');
+  if (podeEditarAgenda) acoes.push(c.cancelada_em ? 'reativar' : 'cancelar', 'excluir');
   if (!c.confirmar && c.confirmada_na_agenda && semVinculo) acoes.push('desfazer_confirmacao');
   if (!acoes.length && !podeEditar) return null;
   const botao = 'rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50';
@@ -190,7 +191,7 @@ export function AcoesCirurgia({ cirurgia: c, hoje, enviar, editar, recarregar }:
   };
   return (
     <div className="flex shrink-0 items-center justify-end gap-0.5">
-      {podeEditar && <button type="button" disabled={ocupado} className={botao} title={c.cancelada_em ? 'Remarcar' : 'Editar'} aria-label={`${c.cancelada_em ? 'Remarcar' : 'Editar'} cirurgia de ${c.paciente}`} onClick={() => editar(c)}><Pencil className="h-4 w-4" aria-hidden /></button>}
+      {podeEditar && <button type="button" disabled={ocupado} className={botao} title={c.cancelada_em && !cadastro ? 'Remarcar' : 'Editar'} aria-label={`${c.cancelada_em && !cadastro ? 'Remarcar' : 'Editar'} cirurgia de ${c.paciente}`} onClick={() => editar(c)}><Pencil className="h-4 w-4" aria-hidden /></button>}
       {acoes.map((opcao) => {
         const { rotulo, Icone } = ACOES_AGENDA[opcao];
         return <button key={opcao} type="button" disabled={ocupado} className={botao} title={rotulo} aria-label={`${rotulo} de ${c.paciente}`}

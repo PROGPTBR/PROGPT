@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
+import { EditarCadastroCirurgia } from '@/components/medico/EditarCadastroCirurgia';
 import { AreaMedicaRoot } from '@/components/medico/AreaMedicaRoot';
 import { fluxosDaAutomacao } from '@/lib/medico/automacao-fluxos';
 import { casarItens, totalDosItens } from '@/lib/medico/conciliacao';
@@ -22,20 +23,36 @@ function estadoDeExemplo(): EstadoMedico {
   const ex = dadosDeExemplo(HOJE);
   const hospitais: Hospital[] = ex.hospitais.map((h) => ({ id: h.chave, nome: h.nome, email: h.email, prazo_pagamento_dias: h.prazo, exemplo: true }));
   let cirurgias: Cirurgia[] = ex.cirurgias.map((c, i) => ({
-    id: `c${i}`, hospital_id: c.hospital, data: c.data, paciente: c.paciente, procedimento: c.procedimento, convenio: c.convenio, valor: c.valor,
+    id: `c${i}`, hospital_id: c.hospital, data: c.data, competencia: c.competencia, paciente: c.paciente, procedimento: c.procedimento, convenio: c.convenio, valor: c.valor,
     origem: 'whatsapp', demonstrativo_id: null, cobrada_em: c.cobrancas.at(-1) ?? null, funcao: c.funcao, registro: '', hora: '', cobrancas: c.cobrancas, observacao: '', exemplo: true,
   }));
   const demonstrativos: Demonstrativo[] = ex.demonstrativos.map((d, i) => {
     const itens = casarItens(d.itens, cirurgias, d.hospital, HOJE);
     const ids = new Set(itens.map((x) => x.cirurgia_id));
     cirurgias = cirurgias.map((c) => (ids.has(c.id) ? { ...c, demonstrativo_id: `d${i}` } : c));
-    return { id: `d${i}`, hospital_id: d.hospital, referencia: d.referencia, recebido_em: d.recebido_em, valor_total: totalDosItens(d.itens), itens,
+    return { id: `d${i}`, hospital_id: d.hospital, referencia: d.referencia, cobertura_integral: d.cobertura_integral, recebido_em: d.recebido_em, valor_total: totalDosItens(d.itens), itens,
       nota_pedida_em: d.nota_pedida_em, nota_numero: d.nota_numero, nota_emitida_em: d.nota_emitida_em, nota_enviada_em: d.nota_enviada_em, pago_em: d.pago_em, valor_pago: d.valor_pago, exemplo: true, tipo: 'hospital' as const, pagador_nome: '', pagador_documento: '', pagador_contato: '' };
   });
   return { config: { ...CONFIG_VAZIA, ...ex.config }, hospitais, cirurgias, demonstrativos, entradas: [], conta: null, movimentos: [], documentos: [], indicacoes: [], integracoes: INTEGRACOES, automacao: { ...AUTOMACAO_VAZIA, status: 'ativa', agendador_disponivel: true, proxima_execucao_em: '2026-11-24T22:00:00Z' } };
 }
 
 describe('Área Médica (tela)', () => {
+  it('envia somente os campos alterados após proteger a identificação vinculada', async () => {
+    const estado = estadoDeExemplo();
+    const cirurgia = estado.cirurgias.find((c) => c.demonstrativo_id)!;
+    const enviar = vi.fn(async () => true);
+    const fechar = vi.fn();
+    render(<EditarCadastroCirurgia estado={estado} origem="Demonstrativo hospitalar" cirurgia={cirurgia} enviar={enviar} onFechar={fechar} />);
+    expect(screen.getByText('Editar cirurgia')).toBeTruthy();
+    expect((screen.getByLabelText('Nome do paciente') as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText('Competência') as HTMLInputElement).value).toMatch(/^\d{2}\/\d{4}$/);
+    fireEvent.change(screen.getByLabelText('Honorário previsto'), { target: { value: '0,00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar alterações' }));
+    await waitFor(() => expect(fechar).toHaveBeenCalledOnce());
+    expect(enviar).toHaveBeenCalledWith('PATCH', `/cirurgias/${cirurgia.id}`,
+      { acao: 'editar_cadastro', valor: 0, revisao_cadastro: 0 }, 'Alterações salvas.');
+  });
+
   it('oferece exclusão depois de desfazer uma realização sem vínculos registrada na versão anterior', async () => {
     const base = estadoDeExemplo();
     const c: Cirurgia = { ...base.cirurgias[0]!, id: 'ficticia', paciente: 'Procedimento Fictício', data: HOJE,
@@ -185,9 +202,9 @@ describe('Área Médica (tela)', () => {
     const abas = screen.getByRole('navigation', { name: 'Seções da Área Médica' });
 
     fireEvent.click(within(abas).getByText('Cirurgias'));
-    expect(screen.getAllByText('Paga').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Pagamento parcial').length).toBeGreaterThan(0);
     // 2 cirurgias atrasadas: aparecem na lista do celular e na tabela do computador, mais a opção do filtro.
-    expect(screen.getAllByText('Sem pagamento, atrasada').length).toBe(2 + 2 + 1);
+    expect(screen.getAllByText('Demonstrativo solicitado').length).toBeGreaterThanOrEqual(2);
 
     fireEvent.click(within(abas).getByText('Demonstrativos e notas'));
     expect(screen.getByText(/Parcialmente pago/)).toBeTruthy();

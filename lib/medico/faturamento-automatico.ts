@@ -143,7 +143,7 @@ export async function enviarCobrancaHospitalManual(userId: string, hospitalId: s
 }
 
 function contarDivergencias(estado: Estado, nota: Estado['demonstrativos'][number]): number {
-  const previstas = new Map(estado.cirurgias.filter((c) => c.demonstrativo_id === nota.id).map((c) => [c.id, c.valor]));
+  const previstas = new Map(estado.cirurgias.filter((c) => c.demonstrativo_id === nota.id).map((c) => [c.id, c.previsto_revisado ? c.previsto_base_divergencia ?? null : c.valor]));
   return nota.itens.filter((item) => {
     const previsto = item.cirurgia_id ? previstas.get(item.cirurgia_id) : null;
     return previsto != null && item.valor != null && Math.round(previsto * 100) !== Math.round(item.valor * 100);

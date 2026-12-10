@@ -5,7 +5,7 @@ umask 077
 OPS="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "$OPS/volume.sh"
 PROD=/docker/2bsupply-ia
-GIT_SOURCE=/docker/2bsupply-medico-hml
+GIT_SOURCE=${MEDICO_GIT_SOURCE:-/docker/2bsupply-medico-hml}
 BASE=e2c8d75bf9699b31d5652d3103ebd0e6c965776e
 SHA=6d2561a98eea89407c96a428d80775f05e8dc1cd
 REF=yxpxibmqdazyhpyohwqa
@@ -28,6 +28,9 @@ AGENDA=20261209183001_area_medica_agenda_cirurgias.sql
 BASE_AGENDA=18cdc2b67322eeedd9a2cefbabf546d91b4c15a1
 BASE_PAGAMENTOS=d4717b42b2a725c04a25e71025e9edcc7831588b
 PAGAMENTOS=20261209235711_area_medica_pagamentos_e_revisao_agenda.sql
+DEMONSTRATIVOS=20261210134834_area_medica_automacao_demonstrativos.sql
+EDICAO=20261210175903_area_medica_edicao_cirurgias.sql
+EXPERIENCIA=${MEDICO_RELEASE_EXPERIENCIA:-0}
 DUMP_SCHEMAS=(--schema=public --schema=auth --schema=storage --schema=medico_interno)
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -64,6 +67,10 @@ if [[ -n ${MEDICO_RELEASE_SHA:-} ]]; then
   NEW="2bsupply-ia-app:$SHA"
 fi
 
+if [[ "$EXPERIENCIA" == 1 ]]; then
+  [[ -n ${MEDICO_RELEASE_SHA:-} && "$BASE" == "$BASE_PAGAMENTOS" ]] || fail 'A experiência exige a base e o SHA exatos da publicação.'
+fi
+
 check_live() {
   check_block
   local servico
@@ -91,7 +98,11 @@ source_ref() {
     if [[ "$BASE" == "$BASE_AGENDA" ]]; then incremental=$AGENDA; fi
     if [[ "$BASE" == "$BASE_PAGAMENTOS" ]]; then incremental=$PAGAMENTOS; fi
     diff_migrations="$(git -C "$GIT_SOURCE" diff --name-status "$BASE" "$SHA" -- supabase/migrations)"
-    [[ "$diff_migrations" == $'A\t'"supabase/migrations/$incremental" ]] || fail 'O candidato deve acrescentar exclusivamente a migration autorizada.'
+    local esperado=$'A\t'"supabase/migrations/$incremental"
+    if [[ "$EXPERIENCIA" == 1 ]]; then
+      esperado+=$'\nA\t'"supabase/migrations/$DEMONSTRATIVOS"$'\nA\t'"supabase/migrations/$EDICAO"
+    fi
+    [[ "$diff_migrations" == "$esperado" ]] || fail 'O candidato deve acrescentar exclusivamente as migrations autorizadas.'
   else
     [[ "$(git -C "$GIT_SOURCE" rev-list --count "$BASE..$SHA")" == 6 ]] || fail 'Ancestralidade diferente da aprovada.'
   fi
@@ -162,6 +173,15 @@ print(sum(m["bytes"] for m in medidas))
 }
 
 verify_sql_files() {
+  if [[ "$EXPERIENCIA" == 1 ]]; then
+    (cd -- "$RUN/sql" && sha256sum -c <<'SUMS'
+56b88ca0c78910fd3f6eab947d60c56a797a20c0bde05cc96c6c1626c1f0faa3  20261209235711_area_medica_pagamentos_e_revisao_agenda.sql
+2b85ea12c9dc3a5f27a9f6488baafece090c9a7041e4f9ef358105985d1246f8  20261210134834_area_medica_automacao_demonstrativos.sql
+a7e66388b96be18ef5fa843f75ac65bc1151369788f7f93cc291528e6858aa0b  20261210175903_area_medica_edicao_cirurgias.sql
+SUMS
+    )
+    return
+  fi
   if [[ "$BASE" == "$BASE_PAGAMENTOS" ]]; then
     (cd -- "$RUN/sql" && sha256sum -c <<'SUMS'
 56b88ca0c78910fd3f6eab947d60c56a797a20c0bde05cc96c6c1626c1f0faa3  20261209235711_area_medica_pagamentos_e_revisao_agenda.sql
@@ -201,6 +221,7 @@ read_only_check() {
   if [[ -n ${MEDICO_RELEASE_SHA:-} ]]; then sql=/ops/verificar-fiscal.sql; fi
   if [[ "$BASE" == "$BASE_AGENDA" ]]; then sql=/ops/verificar-agenda.sql; fi
   if [[ "$BASE" == "$BASE_PAGAMENTOS" ]]; then sql=/ops/verificar-pagamentos.sql; fi
+  if [[ "$EXPERIENCIA" == 1 ]]; then sql=/ops/verificar-experiencia.sql; fi
   psql_prod -c 'begin read only' -f "$sql" -c rollback
 }
 
@@ -240,6 +261,8 @@ if [[ "$BASE" == "$BASE_PAGAMENTOS" ]]; then
   sqls=("$PAGAMENTOS")
   snapshot="$RUN/flags-originais.json"
 fi
+
+if [[ "$EXPERIENCIA" == 1 ]]; then sqls=("$PAGAMENTOS" "$DEMONSTRATIVOS" "$EDICAO"); fi
 
 case "$PHASE" in
   conferir)
@@ -351,7 +374,10 @@ case "$PHASE" in
     [[ "$(image_id "$NEW")" == "$(cat "$RUN/imagem-candidata.id")" ]] || fail 'Imagem candidata não verificada.'
     db
     read_only_check
-    if [[ "$BASE" == "$BASE_PAGAMENTOS" ]]; then
+    if [[ "$EXPERIENCIA" == 1 ]]; then
+      psql_prod -v "pagamentos_sql=/backup/sql/$PAGAMENTOS" -v "demonstrativos_sql=/backup/sql/$DEMONSTRATIVOS" \
+        -v "edicao_sql=/backup/sql/$EDICAO" -f /ops/migrar-experiencia.sql | tee "$RUN/migracao.log"
+    elif [[ "$BASE" == "$BASE_PAGAMENTOS" ]]; then
       psql_prod -v "pagamentos_sql=/backup/sql/$PAGAMENTOS" -f /ops/migrar-pagamentos.sql | tee "$RUN/migracao.log"
     elif [[ "$BASE" == "$BASE_AGENDA" ]]; then
       psql_prod -v "agenda_sql=/backup/sql/$AGENDA" -f /ops/migrar-agenda.sql | tee "$RUN/migracao.log"

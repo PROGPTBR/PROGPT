@@ -41,7 +41,7 @@ export function userIdDoAliasMedico(destinatarios: string[] | undefined): string
 
 export async function integracoesDe(userId: string): Promise<Integracoes> {
   const piloto = medicoEhPiloto(userId);
-  const [profile, recebidos, whatsappAgenda] = await Promise.all([
+  const [profile, recebidos, whatsappAgenda, ultimoEmail] = await Promise.all([
     getProfile(userId).catch(() => null),
     // Já chegou algum e-mail (tratado ou não)? É o sinal de que o encaminhamento funciona.
     getServerSupabase()
@@ -54,12 +54,27 @@ export async function integracoesDe(userId: string): Promise<Integracoes> {
       .then((r) => r.count ?? 0, () => 0),
     piloto && process.env.APP_ENV === 'production' && process.env.AREA_MEDICA_AVISOS !== 'false' && whatsappConfigurado()
       ? estadoDaInstancia(INSTANCIA_AVISOS, 1_200).then((status) => status === 'open').catch(() => false) : false,
+    getServerSupabase().from('medico_entradas').select('autenticacao_consultada, remetente_verificado, tratado_em, leitura')
+      .eq('user_id', userId).eq('canal', 'email').not('remetente', 'ilike', '%forwarding-noreply@google.com%')
+      .order('recebido_em', { ascending: false }).limit(1).maybeSingle(),
   ]);
+  const dominio = inboundDomain();
+  const assinatura = !!process.env.RESEND_WEBHOOK_SECRET?.trim();
+  const apiEntrada = !!process.env.RESEND_API_KEY?.trim();
+  const configurado = !!dominio && assinatura && apiEntrada;
+  const ultimo = ultimoEmail.data;
+  const motivo = (ultimo?.leitura as { motivo?: string } | null)?.motivo ?? '';
+  const email_estado: Integracoes['email_estado'] = !dominio && !assinatura && !apiEntrada ? 'nao_configurado'
+    : !configurado ? 'configuracao_pendente'
+    : ultimoEmail.error || /não foi possível recuperar ou processar/i.test(motivo) ? 'falha_processamento'
+    : ultimo?.autenticacao_consultada && !ultimo.remetente_verificado ? 'falha_autenticacao'
+    : recebidos > 0 ? 'operacional' : 'aguardando';
   return {
     whatsapp: whatsappConfigurado(),
     whatsapp_agenda: whatsappAgenda,
     email_envio: getEmailConfigStatus().hasKey,
     email_entrada: aliasDoMedico(userId),
+    email_estado,
     super_admin: profile?.super_admin === true,
     btg: btgConfigurado(),
     email_recebido: recebidos > 0,

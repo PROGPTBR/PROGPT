@@ -20,6 +20,7 @@ export function dadosDeExemplo(hoje: string) {
   const c = (hospital: string, dias: number, paciente: string, procedimento: string, convenio: string, valor: number) => ({
     hospital,
     data: dia(hoje, dias),
+    competencia: dia(hoje, dias).slice(0, 7),
     paciente,
     procedimento,
     convenio,
@@ -66,6 +67,7 @@ export function dadosDeExemplo(hoje: string) {
   ) => ({
     hospital,
     referencia,
+    cobertura_integral: /^\d{4}-\d{2}$/.test(referencia),
     recebido_em: dia(hoje, recebido),
     itens,
     nota_pedida_em: etapas.pedida == null ? null : dia(hoje, etapas.pedida),
@@ -100,7 +102,7 @@ export function dadosDeExemplo(hoje: string) {
       // Ciclo completo, pago neste mês e com R$ 320 a menos que o demonstrativo.
       d('dor', 'Repasse do mês retrasado', -60, linhas('dor', -80, -65), { pedida: -59, emitida: -57, numero: '1041', enviada: -57, pago: pagoNoMes, valor_pago: 7880 }),
       // O hospital deixou duas cirurgias de fora (L. M. N. e P. H. S.): viram pendência.
-      d('dor', 'Repasse do mês passado', -22, linhas('dor', -55, -40, ['L. M. N.', 'P. H. S.']), { pedida: -21, emitida: -19, numero: '1058', enviada: -19 }),
+      d('dor', dia(hoje, -47).slice(0, 7), -22, linhas('dor', -55, -40, ['L. M. N.', 'P. H. S.']), { pedida: -21, emitida: -19, numero: '1058', enviada: -19 }),
       // Nota emitida e parada: falta mandar para o hospital.
       d('chn', 'Honorários do mês passado', -10, linhas('chn', -45, -30), { pedida: -9, emitida: -6, numero: '1063' }),
       // Acabou de chegar: falta pedir a nota.
@@ -120,6 +122,7 @@ export function estadoDeExemplo(hoje: string): Omit<EstadoMedico, 'integracoes' 
     id: `c${i}`,
     hospital_id: c.hospital,
     data: c.data,
+    competencia: c.competencia,
     paciente: c.paciente,
     procedimento: c.procedimento,
     convenio: c.convenio,
@@ -142,6 +145,7 @@ export function estadoDeExemplo(hoje: string): Omit<EstadoMedico, 'integracoes' 
       id: `d${i}`,
       hospital_id: d.hospital,
       referencia: d.referencia,
+      cobertura_integral: d.cobertura_integral,
       recebido_em: d.recebido_em,
       valor_total: totalDosItens(d.itens),
       itens,

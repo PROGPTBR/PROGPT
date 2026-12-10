@@ -1,4 +1,5 @@
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
+import { competenciaCanonica } from './competencia';
 import { cirurgiaRealizada } from './agenda';
 import { ficouDeFora, pagamentoIntegral } from './conciliacao';
 import type { EstadoMedico } from './types';
@@ -55,8 +56,8 @@ export function linhasDaConciliacao(estado: Pick<EstadoMedico, 'cirurgias' | 'de
       paciente: cirurgia.paciente,
       procedimento: cirurgia.procedimento,
       data: cirurgia.data,
-      competencia_cirurgia: cirurgia.competencia || cirurgia.data.slice(0, 7),
-      competencia_demonstrativo: demonstrativo?.referencia ?? '',
+      competencia_cirurgia: competenciaCanonica(cirurgia.competencia) ?? cirurgia.competencia ?? '',
+      competencia_demonstrativo: competenciaCanonica(demonstrativo?.referencia) ?? demonstrativo?.referencia ?? '',
       previsto: cirurgia.valor,
       autorizado,
       diferenca: cirurgia.valor !== null && autorizado !== null ? Math.round((autorizado - cirurgia.valor) * 100) / 100 : null,
@@ -78,7 +79,7 @@ export function linhasDaConciliacao(estado: Pick<EstadoMedico, 'cirurgias' | 'de
         procedimento: item.procedimento,
         data: item.data,
         competencia_cirurgia: '',
-        competencia_demonstrativo: demonstrativo.referencia,
+        competencia_demonstrativo: competenciaCanonica(demonstrativo.referencia) ?? demonstrativo.referencia,
         previsto: null,
         autorizado: item.valor,
         diferenca: null,

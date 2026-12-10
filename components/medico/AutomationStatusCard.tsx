@@ -19,6 +19,10 @@ const conteudo = (automacao: AutomationOverview): { cor: Cor; rotulo: string; ti
       return { cor: 'amber', rotulo: 'Pausada', titulo: 'Sua automação está pausada.', descricao: 'As verificações automáticas estão temporariamente suspensas.' };
     case 'executando':
       return { cor: 'blue', rotulo: 'Executando', titulo: 'Automação em execução.', descricao: 'O sistema está verificando seus dados e pendências.' };
+    case 'desativada_servidor':
+      return { cor: 'amber', rotulo: 'Desativada no servidor', titulo: 'As verificações automáticas estão desativadas.', descricao: 'O status muda quando o agendador do servidor for habilitado.' };
+    case 'indisponivel_conta':
+      return { cor: 'amber', rotulo: 'Indisponível nesta conta', titulo: 'A automação ainda não foi liberada para esta conta.', descricao: 'Consulte as etapas disponíveis em Automações.' };
     case 'erro':
       return { cor: 'amber', rotulo: 'Tentando de novo', titulo: 'A última verificação não terminou.', descricao: automacao.ultimo_erro || 'O sistema tenta de novo sozinho na próxima rodada.' };
     case 'incompleta':

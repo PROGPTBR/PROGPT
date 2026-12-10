@@ -33,7 +33,7 @@ describe('conferência operacional de homologação', () => {
   it('recusa destinatário real antes de consultar a captura', async () => {
     const fetch = vi.fn(async (url: string) => {
       if (url.includes('/auth/')) return Response.json({ id: piloto });
-      if (url.includes('medico_config?')) return Response.json([{ contador_email: 'fora-da-lista@example.com' }]);
+      if (url.includes('medico_config?')) return Response.json([{ contador_email: 'fora-da-lista@example.localdomain' }]);
       return Response.json([]);
     });
     vi.stubGlobal('fetch', fetch);
@@ -67,6 +67,6 @@ describe('conferência operacional de homologação', () => {
       em_resposta_a: ['<pedido@example.test>'],
       anexos: [{ nome: 'nota.xml', sha256: createHash('sha256').update(conteudo).digest('hex') }],
     }]);
-    expect(saida.evidencias).toEqual({ sem_captura: [], capturas_duplicadas: [], enviados_sem_horario: [], reply_to_divergente: [] });
+    expect(saida.evidencias).toEqual({ sem_captura: [], capturas_duplicadas: [], rodadas_duplicadas: [], enviados_sem_horario: [], reply_to_divergente: [] });
   });
 });

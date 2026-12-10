@@ -98,6 +98,7 @@ export type Integracoes = {
   btg: boolean;
   /** Já chegou ao menos um e-mail no endereço de entrada (o encaminhamento funciona). */
   email_recebido?: boolean;
+  email_estado?: 'nao_configurado' | 'configuracao_pendente' | 'aguardando' | 'operacional' | 'falha_autenticacao' | 'falha_processamento';
   faturamento_auto?: boolean;
   validacao_fiscal?: boolean;
   cobranca_auto?: boolean;
@@ -149,7 +150,7 @@ export type Indicacao = { id: string; nome: string; contato: string; especialida
 
 export type ContaBanco = { cnpj: string; conectado_em: string; erro: string };
 
-export type AutomationState = 'ativa' | 'inativa' | 'pausada' | 'executando' | 'erro' | 'incompleta';
+export type AutomationState = 'ativa' | 'inativa' | 'pausada' | 'executando' | 'erro' | 'incompleta' | 'desativada_servidor' | 'indisponivel_conta';
 
 export type AutomationFlow = {
   id: string;
@@ -173,7 +174,19 @@ export type AutomationActivity = {
   created_at: string;
 };
 
+export type EventoFinanceiro = {
+  demonstrativo_id: string | null;
+  cirurgias_cobranca: string[] | null;
+  acao: string;
+  status: string;
+  enviado_em: string | null;
+  rodada: number;
+  suspensa_em: string | null;
+  retomada_em: string | null;
+};
+
 export type AutomationOverview = {
+  eventos_financeiros?: EventoFinanceiro[];
   financeiro?: { id: string; nome: string; habilitada: boolean; operacional: boolean; situacao: string; ultimo_envio: string | null }[];
   status: AutomationState;
   agendador_disponivel: boolean;
@@ -228,7 +241,18 @@ export type Hospital = {
   exemplo: boolean;
 };
 
+export type HistoricoCirurgia = {
+  em: string;
+  origem: 'edicao' | 'colar' | 'upload';
+  antes: Record<string, string | number | null>;
+  depois: Record<string, string | number | null>;
+  impacto: string;
+};
+
 export type Cirurgia = {
+  revisao_cadastro?: number;
+  previsto_revisado?: boolean;
+  previsto_base_divergencia?: number | null;
   id: string;
   hospital_id: string;
   data: string; // AAAA-MM-DD
@@ -275,6 +299,7 @@ export type ItemDemonstrativo = {
 
 export type Demonstrativo = {
   conferencia_documental?: boolean;
+  cobertura_integral?: boolean;
   id: string;
   hospital_id: string;
   referencia: string;
@@ -411,7 +436,7 @@ export const CirurgiasSchema = z.object({ cirurgias: z.array(CirurgiaSchema).min
 
 export const CirurgiaPatchSchema = CirurgiaSchema.omit({ origem: true, confirmar: true })
   .partial()
-  .extend({ acao: z.enum(['confirmar', 'cancelar', 'editar', 'reativar', 'desfazer_confirmacao']).optional(), revisao_agenda: z.number().int().nonnegative().optional() })
+  .extend({ acao: z.enum(['confirmar', 'cancelar', 'editar', 'reativar', 'desfazer_confirmacao', 'editar_cadastro']).optional(), revisao_agenda: z.number().int().nonnegative().optional(), revisao_cadastro: z.number().int().nonnegative().optional() })
   .strict();
 
 export const ItemDemonstrativoSchema = z.object({
@@ -435,6 +460,7 @@ export const DemonstrativoSchema = z.object({
 });
 
 export const DemonstrativoPatchSchema = z.object({
+  cobertura_integral: z.boolean().optional(),
   referencia: texto(120).optional(),
   nota_pedida_em: dia.nullable().optional(),
   nota_numero: texto(60).optional(),

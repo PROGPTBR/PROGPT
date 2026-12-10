@@ -16,6 +16,8 @@ const ESTADO: Record<AutomationState, { rotulo: string; cor: string }> = {
   pausada: { rotulo: 'Pausada', cor: 'text-amber-200' },
   inativa: { rotulo: 'Desligada', cor: 'text-white' },
   incompleta: { rotulo: 'Falta configurar', cor: 'text-amber-200' },
+  desativada_servidor: { rotulo: 'Desativada no servidor', cor: 'text-amber-200' },
+  indisponivel_conta: { rotulo: 'Indisponível nesta conta', cor: 'text-amber-200' },
   erro: { rotulo: 'Tentando de novo', cor: 'text-amber-200' },
 };
 

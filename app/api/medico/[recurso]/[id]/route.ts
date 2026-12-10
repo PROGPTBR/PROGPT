@@ -7,6 +7,7 @@ import {
   atualizarCirurgia,
   atualizarDemonstrativo,
   atualizarHospital,
+  historicoDaCirurgia,
   RECURSOS,
   RegraMedica,
   type Recurso,
@@ -29,6 +30,15 @@ async function entrada(ctx: Ctx) {
 
 const falhou = () => NextResponse.json({ error: 'persist_failed', message: 'Não foi possível salvar agora.' }, { status: 500 });
 
+export async function GET(_req: Request, ctx: Ctx) {
+  const e = await entrada(ctx);
+  if (e instanceof NextResponse) return e;
+  if (e.recurso !== 'cirurgias') return NextResponse.json({ error: 'not_found' }, { status: 404 });
+  const historico = await historicoDaCirurgia(e.userId, e.id);
+  return historico ? NextResponse.json({ historico }, { headers: { 'Cache-Control': 'private, no-store' } })
+    : NextResponse.json({ error: 'not_found' }, { status: 404 });
+}
+
 // PATCH /api/medico/{recurso}/{id}
 export async function PATCH(req: Request, ctx: Ctx) {
   const e = await entrada(ctx);
@@ -45,7 +55,10 @@ export async function PATCH(req: Request, ctx: Ctx) {
       ok = await atualizarHospital(e.userId, e.id, body.data);
     } else if (e.recurso === 'cirurgias') {
       const body = CirurgiaPatchSchema.safeParse(json);
-      if (!body.success || body.data.revisao_agenda === undefined || !body.data.acao) return invalido('Atualize a Agenda para editar esta cirurgia.');
+      if (!body.success || !body.data.acao) return invalido('Confira os campos da cirurgia.');
+      if (body.data.acao === 'editar_cadastro' ? body.data.revisao_cadastro === undefined : body.data.revisao_agenda === undefined) {
+        return invalido('Reabra a cirurgia para atualizar sua revisão.');
+      }
       ok = await atualizarCirurgia(e.userId, e.id, body.data);
     } else {
       const body = DemonstrativoPatchSchema.safeParse(json);

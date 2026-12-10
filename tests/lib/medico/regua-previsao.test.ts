@@ -29,9 +29,9 @@ describe('régua de cobrança', () => {
   });
 
   it('o vencimento é o prazo do demonstrativo, ou o dia em que ele chegou sem a cirurgia', () => {
-    const c = cir('a', '2026-10-08');
+    const c = cir('a', '2026-10-08', { competencia: '2026-10' });
     expect(vencimentoDa(c, [], H)).toBe('2026-12-10');
-    const semEla = dem({ recebido_em: '2026-11-20', itens: [{ data: '2026-10-03', paciente: 'X', procedimento: '', convenio: '', valor: 1, cirurgia_id: 'outra' }] });
+    const semEla = dem({ referencia: '2026-10', cobertura_integral: true, recebido_em: '2026-11-20', itens: [{ data: '2026-10-03', paciente: 'X', procedimento: '', convenio: '', valor: 1, cirurgia_id: 'outra' }] });
     expect(vencimentoDa(c, [semEla], H)).toBe('2026-11-20');
   });
 

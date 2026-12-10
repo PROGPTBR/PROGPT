@@ -6,6 +6,8 @@ import { Download, Mail } from 'lucide-react';
 import { pendencias } from '@/lib/medico/conciliacao';
 import { cobranca } from '@/lib/medico/mensagens';
 import { pontosDaRegua, reguaDo } from '@/lib/medico/regua';
+import { statusMedico } from '@/lib/medico/status-medico';
+import { StatusDoMedico } from './StatusDoMedico';
 import type { Hospital } from '@/lib/medico/types';
 import { Botao, brl, CARTAO, dataBr, Info, JanelaDeMensagem, Selo, type PropsDaAba } from './ui';
 
@@ -79,7 +81,7 @@ export function Pendencias({ estado, hoje, enviar, recarregar }: PropsDaAba) {
               {itens.map(({ cirurgia: c, dias, atrasada, vezes, diasSemResposta, cobrarAgora, proxima, rotulo }) => (
                 <li key={c.id} className="flex items-center gap-3 py-3">
                   <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${atrasada ? 'bg-red-500' : 'bg-amber-400'}`} aria-hidden />
-                  <span className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{c.paciente}</span>
                     <span className="block truncate text-xs text-neutral-500">
                       {dataBr(c.data)} · {c.procedimento || 'Cirurgia'}
@@ -89,7 +91,8 @@ export function Pendencias({ estado, hoje, enviar, recarregar }: PropsDaAba) {
                       {' · '}
                       <span className={cobrarAgora ? 'font-medium text-red-600' : ''}>{cobrarAgora ? `cobrar agora (${rotulo})` : `próxima ${dataBr(proxima)}`}</span>
                     </span>
-                  </span>
+                    <div className="mt-1"><StatusDoMedico status={statusMedico(estado, hoje, c)} /></div>
+                  </div>
                   <span className="shrink-0 text-sm font-semibold">{c.valor == null ? '' : brl(c.valor)}</span>
                 </li>
               ))}

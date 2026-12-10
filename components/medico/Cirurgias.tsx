@@ -5,12 +5,16 @@ import { FileUp, MessageSquareText, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { CompradorImportDialog } from '@/components/assistants/CompradorImportDialog';
-import { pagamentoIntegral, partesDoNome, passouDoCiclo } from '@/lib/medico/conciliacao';
+import { partesDoNome } from '@/lib/medico/conciliacao';
 import { dataDocumento, pacienteValido } from '@/lib/medico/documento-leitura';
 import { FUNCOES, type Cirurgia, type Entrada, type EstadoMedico } from '@/lib/medico/types';
-import { Botao, brl, CAMPO, CARTAO, chamar, dataBr, Janela, lerNumero, ROTULO, Selo, TD, TH, type PropsDaAba, Info } from './ui';
+import { Botao, brl, CAMPO, CARTAO, chamar, dataBr, Janela, lerNumero, ROTULO, TD, TH, type PropsDaAba, Info } from './ui';
 import { ImportadorDocumentos } from './ImportadorDocumentos';
-import { AcoesCirurgia, EditorAgenda } from './Agenda';
+import { AcoesCirurgia } from './Agenda';
+import { EditarCadastroCirurgia } from './EditarCadastroCirurgia';
+import { statusMedico } from '@/lib/medico/status-medico';
+import { competenciaBr } from '@/lib/medico/competencia';
+import { StatusDoMedico } from './StatusDoMedico';
 import { cirurgiaRealizada, etapaDaCirurgia } from '@/lib/medico/agenda';
 
 // Cirurgias feitas: a lista que o médico mantinha no grupo de WhatsApp. É
@@ -21,7 +25,7 @@ type Linha = { hospital_id: string; data: string; paciente: string; procedimento
 /** "2o auxiliar", "2º Auxiliar", "cirurgiao" → a grafia da lista; o que não for reconhecido fica em branco. */
 const ORIGEM_CIRURGIA: Record<Cirurgia['origem'], string> = {
   manual: 'Cadastro manual',
-  whatsapp: 'WhatsApp',
+  whatsapp: 'Texto informado ou WhatsApp',
   demonstrativo: 'Demonstrativo hospitalar',
   upload: 'Importação de planilha',
   email: 'Lista de cirurgias recebida por e-mail',
@@ -40,19 +44,7 @@ export function funcaoPadrao(v: string | null | undefined): string {
 }
 
 /** Situação de uma cirurgia, derivada do demonstrativo em que ela entrou. */
-export function situacao(c: Cirurgia, estado: EstadoMedico, hoje: string): { rotulo: string; cor: 'verde' | 'azul' | 'amarelo' | 'vermelho' | 'laranja' | 'neutro' } {
-  const etapa = etapaDaCirurgia(c, hoje);
-  if (etapa === 'cancelada') return { rotulo: 'Cancelada', cor: 'neutro' };
-  if (etapa === 'agendada') return { rotulo: 'Aguardando cirurgia', cor: 'azul' };
-  if (etapa === 'a_confirmar') return { rotulo: 'Aguardando confirmação', cor: 'amarelo' };
-  if (c.demonstrativo_id) {
-    const d = estado.demonstrativos.find((x) => x.id === c.demonstrativo_id);
-    if (d && pagamentoIntegral(d)) return { rotulo: 'Paga', cor: 'verde' };
-    return d?.tipo === 'direto' ? { rotulo: 'Cobrada do paciente', cor: 'azul' } : { rotulo: 'No demonstrativo', cor: 'azul' };
-  }
-  // O hospital paga por mês: só é atraso se o demonstrativo do mês veio sem ela, ou se o prazo dele passou.
-  return passouDoCiclo(c, estado.demonstrativos, hoje, estado.hospitais) ? { rotulo: 'Sem pagamento, atrasada', cor: 'vermelho' } : { rotulo: 'Aguardando demonstrativo', cor: 'laranja' };
-}
+export const situacao = (c: Cirurgia, estado: EstadoMedico, hoje: string) => statusMedico(estado, hoje, c);
 
 /** Acha o hospital cadastrado que o texto cita ("D'Or" → "Niterói D'Or"). */
 export function hospitalPeloNome(nome: string | null, estado: EstadoMedico): string {
@@ -85,6 +77,9 @@ export function Cirurgias({ estado, hoje, enviar, recarregar, abrir }: PropsDaAb
   );
   const realizadas = lista.filter(({ c }) => cirurgiaRealizada(c, hoje));
   const semHospital = estado.hospitais.length === 0;
+  const mostrarHonorario = (valor: number | null) => valor == null ? 'Não informado' : brl(valor);
+  const autorizado = (c: Cirurgia) => estado.demonstrativos.find((d) => d.id === c.demonstrativo_id)
+    ?.itens.find((item) => item.cirurgia_id === c.id)?.valor ?? null;
 
   return (
     <div className="space-y-4">
@@ -140,7 +135,7 @@ export function Cirurgias({ estado, hoje, enviar, recarregar, abrir }: PropsDaAb
           </select>
           <select value={filtroSituacao} onChange={(e) => setFiltroSituacao(e.target.value)} className={`${CAMPO} !w-auto`} aria-label="Filtrar por situação">
             <option value="">Todas as situações</option>
-            {['Aguardando cirurgia', 'Aguardando confirmação', 'Aguardando demonstrativo', 'No demonstrativo', 'Paga', 'Cobrada do paciente', 'Sem pagamento, atrasada', 'Cancelada'].map((s) => (
+            {[...new Set(estado.cirurgias.map((c) => situacao(c, estado, hoje).rotulo))].sort().map((s) => (
               <option key={s}>{s}</option>
             ))}
           </select>
@@ -158,10 +153,13 @@ export function Cirurgias({ estado, hoje, enviar, recarregar, abrir }: PropsDaAb
                 <span className="block truncate text-xs text-neutral-500">
                   {dataBr(c.data)} · {nomeHospital(c.hospital_id)} · {c.procedimento || 'Cirurgia'} · {ORIGEM_CIRURGIA[c.origem]}
                 </span>
-                <Selo cor={s.cor}>{s.rotulo}</Selo>
+                <StatusDoMedico status={s} />
               </span>
-              <span className="shrink-0 text-sm font-semibold">{c.valor == null ? '' : brl(c.valor)}</span>
-              <AcoesCirurgia cirurgia={c} hoje={hoje} enviar={enviar} editar={setEditar} recarregar={recarregar} />
+              <span className="shrink-0 text-xs text-right">
+                <span className="block">Previsto: {mostrarHonorario(c.valor)}</span>
+                <span className="block">Autorizado: {mostrarHonorario(autorizado(c))}</span>
+              </span>
+              <AcoesCirurgia cadastro cirurgia={c} hoje={hoje} enviar={enviar} editar={setEditar} recarregar={recarregar} />
             </li>
           ))}
         </ul>
@@ -176,25 +174,27 @@ export function Cirurgias({ estado, hoje, enviar, recarregar, abrir }: PropsDaAb
                 <th className={TH}>Procedimento</th>
                 <th className={TH}>Hospital</th>
                 <th className={TH}>Convênio</th>
-                <th className={`${TH} text-right`}>Valor</th>
+                <th className={`${TH} text-right`}>Previsto</th>
+                <th className={`${TH} text-right`}>Autorizado</th>
                 <th className={TH}>Situação</th>
-                <th className={TH} />
+                <th className={TH}>Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {lista.map(({ c, s }) => (
                 <tr key={c.id}>
-                  <td className={`${TD} whitespace-nowrap`}>{dataBr(c.data)}{c.competencia && <div className="text-xs text-muted-foreground">{c.competencia}</div>}</td>
+                  <td className={`${TD} whitespace-nowrap`}>{dataBr(c.data)}{c.competencia && <div className="text-xs text-muted-foreground">{competenciaBr(c.competencia)}</div>}</td>
                   <td className={`${TD} whitespace-nowrap font-medium`}>{c.paciente}</td>
                   <td className={`${TD} min-w-[12rem]`}>{c.procedimento}<div className="text-xs text-muted-foreground">{ORIGEM_CIRURGIA[c.origem]}</div></td>
                   <td className={`${TD} whitespace-nowrap`}>{nomeHospital(c.hospital_id)}</td>
                   <td className={`${TD} whitespace-nowrap`}>{c.convenio}</td>
-                  <td className={`${TD} whitespace-nowrap text-right`}>{brl(c.valor)}</td>
+                  <td className={`${TD} whitespace-nowrap text-right`}>{mostrarHonorario(c.valor)}</td>
+                  <td className={`${TD} whitespace-nowrap text-right`}>{mostrarHonorario(autorizado(c))}</td>
                   <td className={TD}>
-                    <Selo cor={s.cor}>{s.rotulo}</Selo>
+                    <StatusDoMedico status={s} />
                   </td>
                   <td className={`${TD} text-right`}>
-                    <AcoesCirurgia cirurgia={c} hoje={hoje} enviar={enviar} editar={setEditar} recarregar={recarregar} />
+                    <AcoesCirurgia cadastro cirurgia={c} hoje={hoje} enviar={enviar} editar={setEditar} recarregar={recarregar} />
                   </td>
                 </tr>
               ))}
@@ -203,7 +203,7 @@ export function Cirurgias({ estado, hoje, enviar, recarregar, abrir }: PropsDaAb
         </div>
       )}
 
-      {editar && <EditorAgenda estado={estado} dia={hoje} enviar={enviar} cirurgia={editar} onFechar={() => setEditar(null)} />}
+      {editar && <EditarCadastroCirurgia estado={estado} origem={ORIGEM_CIRURGIA[editar.origem]} enviar={enviar} cirurgia={editar} onFechar={() => setEditar(null)} />}
       {nova && (
         <EditorDeCirurgias
           titulo="Nova cirurgia"

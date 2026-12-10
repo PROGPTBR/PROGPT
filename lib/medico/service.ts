@@ -8,6 +8,7 @@ import { CONFIG_VAZIA } from './types';
 import type {
   Cirurgia,
   CirurgiaPatchSchema,
+  HistoricoCirurgia,
   CirurgiaSchema,
   Demonstrativo,
   DemonstrativoPatchSchema,
@@ -33,9 +34,9 @@ import type {
 
 const HOSPITAL = 'id, nome, email, cnpj, razao_social, emails_demonstrativos, email_notas, email_cobrancas, email_financeiro, pedido_nota_automatico, lembrete_contador_auto, encaminhar_nota_auto, cobrar_auto, cobrar_tolerancia, cobrar_intervalo, cobrar_limite, cobrar_modelo, contador_prazo, contador_intervalo, contador_limite, prazo_pagamento_dias, demonstrativo_meses, demonstrativo_dia, regua, exemplo';
 const CIRURGIA =
-  'id, hospital_id, data, competencia, paciente, procedimento, convenio, valor, origem, demonstrativo_id, cobrada_em, funcao, registro, atendimento, carteirinha, senha, tuss, hora, confirmar, cancelada_em, historico_agenda, cobrancas, observacao, exemplo';
+  'id, hospital_id, data, competencia, paciente, procedimento, convenio, valor, revisao_cadastro, previsto_revisado, previsto_base_divergencia, origem, demonstrativo_id, cobrada_em, funcao, registro, atendimento, carteirinha, senha, tuss, hora, confirmar, cancelada_em, historico_agenda, cobrancas, observacao, exemplo';
 const DEMONSTRATIVO =
-  'id, hospital_id, referencia, recebido_em, valor_total, itens, nota_pedida_em, nota_numero, nota_emitida_em, nota_liquido, nota_enviada_em, vencimento_em, contestacao_aberta, chave_fiscal, pago_em, valor_pago, recebido_alocado, ultimo_credito_em, conferencia_documental, exemplo, tipo, pagador_nome, pagador_documento, pagador_contato';
+  'id, hospital_id, referencia, recebido_em, valor_total, itens, nota_pedida_em, nota_numero, nota_emitida_em, nota_liquido, nota_enviada_em, vencimento_em, contestacao_aberta, chave_fiscal, pago_em, valor_pago, recebido_alocado, ultimo_credito_em, conferencia_documental, cobertura_integral, exemplo, tipo, pagador_nome, pagador_documento, pagador_contato';
 export const CONFIG =
   'medico_nome, contador_nome, contador_email, medico_email, whatsapp_numero, chave_pix, avisos_email, avisos_whatsapp, lembretes_agenda, grupo_jid, grupo_nome, empresa_nome, empresa_cnpj, crm, especialidade, contato, banco_nome, secretaria_nome, secretaria_contato, inicio_status, inicio_em, documentos_auto, encaminhadores_documentos';
 const ENTRADA = 'id, canal, remetente, assunto, texto, recebido_em, tratado_em, leitura, processar_em, anexos_guardados, contexto';
@@ -44,7 +45,7 @@ const num = (v: unknown): number | null => (v == null ? null : Number(v));
 
 function cirurgiaDe(r: Record<string, unknown>): Cirurgia {
   const { historico_agenda, ...campos } = r;
-  return { ...(campos as Cirurgia), valor: num(r.valor), cobrancas: Array.isArray(r.cobrancas) ? (r.cobrancas as string[]) : [],
+  return { ...(campos as Cirurgia), previsto_base_divergencia: num(r.previsto_base_divergencia), valor: num(r.valor), cobrancas: Array.isArray(r.cobrancas) ? (r.cobrancas as string[]) : [],
     revisao_agenda: Array.isArray(historico_agenda) ? historico_agenda.length : 0,
     confirmada_na_agenda: Array.isArray(historico_agenda) && historico_agenda.at(-1)?.acao === 'confirmar' };
 }
@@ -186,6 +187,7 @@ export class RegraMedica extends Error {}
 export async function criarCirurgias(userId: string, lista: z.infer<typeof CirurgiaSchema>[]): Promise<Cirurgia[]> {
   const { data, error } = await getServerSupabase()
     .rpc('cadastrar_cirurgias_medicas', { p_user_id: userId, p_linhas: lista });
+  if (error?.message === 'conflito_importacao_cirurgia') throw new RegraMedica('Os dados divergem da cirurgia existente. Confira a guia, o procedimento e o previsto antes de salvar.');
   if (error?.code === 'P0001') throw new RegraMedica('Já existe uma cirurgia semelhante. Confira a lista e informe uma guia, horário ou outro identificador se forem atos distintos.');
   if (error?.code === '22023') throw new RegraMedica('Confira o hospital e os dados de cada cirurgia.');
   if (error) throw new Error(`[medico] gravar cirurgias falhou: ${error.message}`);
@@ -193,8 +195,30 @@ export async function criarCirurgias(userId: string, lista: z.infer<typeof Cirur
 }
 
 export async function atualizarCirurgia(userId: string, id: string, patch: z.infer<typeof CirurgiaPatchSchema>): Promise<boolean> {
-  const { acao = 'editar', ...campos } = patch;
-  return gerenciarCirurgia(userId, id, acao, campos);
+  const { acao = 'editar', revisao_cadastro, ...campos } = patch;
+  if (acao !== 'editar_cadastro') return gerenciarCirurgia(userId, id, acao, campos);
+  const { revisao_agenda: _agenda, ...cadastro } = campos;
+  void _agenda;
+  const { error } = await getServerSupabase().rpc('editar_cadastro_cirurgia_medica', {
+    p_user_id: userId, p_id: id, p_revisao: revisao_cadastro, p_campos: cadastro,
+  });
+  if (!error) return true;
+  const mensagens: Record<string, string> = {
+    cirurgia_inexistente: 'Cirurgia não encontrada.',
+    cirurgia_atualizada: 'A cirurgia foi atualizada em outra ação. Reabra o cadastro para continuar.',
+    identidade_exige_conferencia: 'Alterações na identificação de uma cirurgia com vínculos exigem conferência.',
+    cirurgia_duplicada: 'Já existe uma cirurgia semelhante. Confira o cadastro antes de salvar.',
+    campos_invalidos: 'Confira o hospital, a data e os honorários.',
+  };
+  if (mensagens[error.message]) throw new RegraMedica(mensagens[error.message]);
+  return false;
+}
+
+export async function historicoDaCirurgia(userId: string, id: string): Promise<HistoricoCirurgia[] | null> {
+  const { data, error } = await getServerSupabase().from('medico_cirurgias').select('historico_cadastro')
+    .eq('user_id', userId).eq('id', id).maybeSingle();
+  if (error) throw new Error('Não foi possível consultar o histórico da cirurgia.');
+  return data ? data.historico_cadastro as HistoricoCirurgia[] : null;
 }
 
 async function gerenciarCirurgia(userId: string, id: string, acao: string, campos: object = {}): Promise<boolean> {
@@ -303,6 +327,7 @@ export async function carregarExemplo(userId: string, hoje: string): Promise<voi
         exemplo: true,
         hospital_id: idDe(c.hospital),
         data: c.data,
+        competencia: c.competencia,
         paciente: c.paciente,
         procedimento: c.procedimento,
         convenio: c.convenio,
@@ -327,6 +352,7 @@ export async function carregarExemplo(userId: string, hoje: string): Promise<voi
         exemplo: true,
         hospital_id,
         referencia: d.referencia,
+        cobertura_integral: d.cobertura_integral,
         recebido_em: d.recebido_em,
         valor_total: totalDosItens(d.itens),
         itens,

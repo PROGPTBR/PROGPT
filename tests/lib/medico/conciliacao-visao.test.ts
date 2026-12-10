@@ -10,7 +10,7 @@ const estado = {
     { id: 'c2', hospital_id: 'h1', data: '2026-11-04', competencia: '2026-11', paciente: 'Pessoa B', procedimento: 'Ato B', registro: 'B', valor: 2000, demonstrativo_id: 'd1' },
     { id: 'c3', hospital_id: 'h1', data: '2026-11-05', competencia: '2026-11', paciente: 'Pessoa C', procedimento: 'Ato C', registro: 'C', valor: null, demonstrativo_id: null },
   ],
-  demonstrativos: [{ id: 'd1', hospital_id: 'h1', referencia: '2026-12', recebido_em: '2026-12-02', valor_total: 4000, pago_em: null, itens: [
+  demonstrativos: [{ id: 'd1', hospital_id: 'h1', referencia: '2026-11', cobertura_integral: true, recebido_em: '2026-12-02', valor_total: 4000, pago_em: null, itens: [
     { cirurgia_id: 'c1', data: '2026-11-03', paciente: 'Pessoa A', procedimento: 'Ato A', registro: 'A', convenio: '', valor: 2500 },
     { cirurgia_id: 'c2', data: '2026-11-04', paciente: 'Pessoa B', procedimento: 'Ato B', registro: 'B', convenio: '', valor: 1500 },
     { cirurgia_id: null, data: '2026-11-06', paciente: 'Pessoa D', procedimento: 'Ato D', registro: 'D', convenio: '', valor: 700 },

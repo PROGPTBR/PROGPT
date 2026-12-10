@@ -35,7 +35,7 @@ export async function obterAutomacao(userId: string, estado: EstadoBase, integra
   const [config, atividades, outbox, entradas] = await Promise.all([
     db.from('medico_automacao_config').select('estado, proxima_execucao_em, ultima_execucao_em, ultimo_resultado, ultimo_resumo, ultimo_erro, lock_expira_em').eq('user_id', userId).maybeSingle(),
     db.from('medico_automacao_atividades').select('id, execucao_id, automacao, descricao, resultado, status, created_at').eq('user_id', userId).order('created_at', { ascending: false }).limit(50),
-    db.from('medico_outbox').select('id, acao, status, criado_em, enviado_em, modo_envio_nota, suspensa_em, retomada_em').eq('user_id', userId).order('criado_em', { ascending: false }).limit(20),
+    db.from('medico_outbox').select('id, acao, status, criado_em, enviado_em, modo_envio_nota, suspensa_em, retomada_em, demonstrativo_id, cirurgias_cobranca, rodada').eq('user_id', userId).order('criado_em', { ascending: false }).limit(400),
     db.from('medico_entradas').select('id, recebido_em, tratado_em, referencia_outbox, tipo:leitura->>tipo, duplicado:leitura->>duplicado')
       .eq('user_id', userId).eq('canal', 'email').order('recebido_em', { ascending: false }).limit(20),
   ]);
@@ -60,7 +60,7 @@ export async function obterAutomacao(userId: string, estado: EstadoBase, integra
     return item.modo_envio_nota === 'autorizado' ? 'envio_autorizado'
       : item.modo_envio_nota === 'independente' ? 'envio_nota' : 'envio_sem_evidencia';
   };
-  const envios: AutomationActivity[] = (outbox.data ?? []).map((item) => ({
+  const envios: AutomationActivity[] = (outbox.data ?? []).slice(0, 20).map((item) => ({
     id: item.id, execucao_id: '', automacao: 'E-mail', descricao: tipoDoEnvio(item) === 'envio_autorizado'
       ? 'Encaminhamento de nota conferida manualmente'
       : item.modo_envio_nota === 'manual_imediato' ? 'Envio manual de nota' : acoes[item.acao] ?? 'Envio',
@@ -90,8 +90,8 @@ export async function obterAutomacao(userId: string, estado: EstadoBase, integra
   let status: AutomationState;
   if (executando) status = 'executando';
   else if (c?.estado === 'pausada') status = 'pausada';
-  else if (!piloto && c?.estado === 'ativa') status = 'inativa';
-  else if (c?.estado === 'ativa' && !agendador_disponivel) status = 'erro';
+  else if (!agendadorDaAutomacaoDisponivel()) status = 'desativada_servidor';
+  else if (!piloto) status = 'indisponivel_conta';
   else if (c?.estado === 'ativa' && c?.ultimo_resultado === 'erro') status = 'erro';
   else if (c?.estado === 'ativa') status = 'ativa';
   else if (!fluxos.some((f) => f.operacional)) status = 'incompleta';
@@ -122,6 +122,8 @@ export async function obterAutomacao(userId: string, estado: EstadoBase, integra
   return {
     status,
     financeiro,
+    eventos_financeiros: (outbox.data ?? []).map(({ demonstrativo_id, cirurgias_cobranca, acao, status, enviado_em, rodada, suspensa_em, retomada_em }) =>
+      ({ demonstrativo_id, cirurgias_cobranca, acao, status, enviado_em, rodada, suspensa_em, retomada_em })),
     agendador_disponivel,
     proxima_execucao_em: agendador_disponivel ? (c?.proxima_execucao_em as string | null) ?? null : null,
     ultima_execucao_em: (c?.ultima_execucao_em as string | null) ?? null,

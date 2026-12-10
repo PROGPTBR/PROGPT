@@ -1,4 +1,5 @@
-import { diasEntre, limiteDoDemonstrativo } from './conciliacao';
+import { competenciaCanonica } from './competencia';
+import { cobreCompetenciaDaCirurgia, diasEntre, limiteDoDemonstrativo } from './conciliacao';
 import type { Cirurgia, Demonstrativo, Hospital } from './types';
 
 // Régua de cobrança (sub-projeto 116). PURA.
@@ -44,10 +45,9 @@ function somarDias(iso: string, dias: number): string {
  * data em que esse demonstrativo chegou (o que vier primeiro).
  */
 export function vencimentoDa(c: Cirurgia, demonstrativos: Demonstrativo[], hospital?: Hospital | null): string {
-  const limite = limiteDoDemonstrativo(c.data, hospital);
-  const inicioDoMes = `${c.data.slice(0, 7)}-01`;
+  const limite = limiteDoDemonstrativo(competenciaCanonica(c.competencia) ?? c.data, hospital);
   const semEla = demonstrativos
-    .filter((d) => !d.conferencia_documental && d.tipo !== 'direto' && d.hospital_id === c.hospital_id && d.recebido_em > c.data && d.itens.some((i) => !!i.data && i.data >= inicioDoMes))
+    .filter((d) => cobreCompetenciaDaCirurgia(c, d))
     .map((d) => d.recebido_em)
     .sort()[0];
   return semEla && semEla < limite ? semEla : limite;

@@ -1,4 +1,5 @@
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
+import { competenciaCanonica } from './competencia';
 import { cirurgiaRealizada } from './agenda';
 import { proximaCobranca, reguaDo, vencimentoDa } from './regua';
 import { normalizarDocumento } from './documento-leitura';
@@ -247,15 +248,21 @@ export function limiteDoDemonstrativo(data: string, hospital?: Pick<Hospital, 'd
   return `${mesMais(data.slice(0, 7), meses)}-${String(dia).padStart(2, '0')}`;
 }
 
-/** O hospital já mandou um demonstrativo que cobria o mês desta cirurgia (ou depois), e ela não veio nele. */
+/** A omissão exige cobertura integral confirmada para a mesma competência. */
+export function cobreCompetenciaDaCirurgia(c: Cirurgia, d: Demonstrativo): boolean {
+  const competencia = competenciaCanonica(c.competencia);
+  return !!competencia && d.cobertura_integral === true && !d.conferencia_documental && d.tipo !== 'direto'
+    && d.hospital_id === c.hospital_id && d.recebido_em >= c.data
+    && competenciaCanonica(d.referencia) === competencia && !d.itens.some((i) => i.cirurgia_id === c.id);
+}
+
 export function ficouDeFora(c: Cirurgia, demonstrativos: Demonstrativo[]): boolean {
-  const inicioDoMes = `${c.data.slice(0, 7)}-01`;
-  return demonstrativos.some((d) => !d.conferencia_documental && d.tipo !== 'direto' && d.hospital_id === c.hospital_id && d.recebido_em > c.data && d.itens.some((i) => !!i.data && i.data >= inicioDoMes));
+  return demonstrativos.some((d) => cobreCompetenciaDaCirurgia(c, d));
 }
 
 /** A cirurgia já deveria ter sido paga: ficou de fora de um demonstrativo, ou o prazo dele passou. */
 export function passouDoCiclo(c: Cirurgia, demonstrativos: Demonstrativo[], hoje: string, hospitais: Hospital[] = []): boolean {
-  return ficouDeFora(c, demonstrativos) || hoje > limiteDoDemonstrativo(c.data, hospitais.find((h) => h.id === c.hospital_id));
+  return ficouDeFora(c, demonstrativos) || hoje > limiteDoDemonstrativo(competenciaCanonica(c.competencia) ?? c.data, hospitais.find((h) => h.id === c.hospital_id));
 }
 
 /**

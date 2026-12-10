@@ -46,7 +46,7 @@ export const DemonstrativoExtraidoSchema = z.object({
 });
 
 export type CirurgiasExtraidas = z.infer<typeof CirurgiasExtraidasSchema>;
-export type DemonstrativoExtraido = z.infer<typeof DemonstrativoExtraidoSchema>;
+export type DemonstrativoExtraido = z.infer<typeof DemonstrativoExtraidoSchema> & { leitura_parcial?: boolean };
 
 const REGRAS = `- data no formato AAAA-MM-DD. Quando o texto traz só dia e mês, use o ano mais recente que não deixe a data no futuro em relação a hoje.
 - paciente: o nome ou as iniciais exatamente como aparecem.
@@ -100,23 +100,46 @@ export function dataLimpa(v: string | null): string | null {
   return v ? dataDocumento(v) : null;
 }
 
-/** Só apresenta detalhes que aparecem juntos no documento de origem. */
+const DATA_EVIDENCIA = /\b(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{4})\b/g;
+const MOEDA_EVIDENCIA = /R\$\s*\d+(?:[.,]\d+)*|\b\d+(?:[.,]\d{3})*[.,]\d{2}\b/g;
+const PACIENTE_CAMPO = /^(?:paciente|benefici[aá]rio|nome do paciente)\s*:\s*(.+)$/i;
+
+/** Valida uma linha tabular ou um bloco delimitado pelo campo Paciente. */
 export function linhaDemonstrativoComEvidencia(item: z.infer<typeof Linha>, fonte: string): boolean {
   const data = dataLimpa(item.data);
   if (!data || !item.paciente || !pacienteValido(item.paciente) || !item.procedimento || !procedimentoValido(item.procedimento) || item.valor === null) return false;
   const paciente = normalizarDocumento(item.paciente);
   const procedimento = normalizarDocumento(item.procedimento);
-  if (!procedimento) return false;
-  const linhas = fonte.split(/\r?\n/);
-  return linhas.some((linha) => {
-    const t = ` ${normalizarDocumento(linha)} `;
-    if (!t.includes(` ${paciente} `) || !t.includes(` ${procedimento} `)) return false;
-    const datas = linha.match(/\b(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{4})\b/g) ?? [];
-    if (!datas.some((d) => dataDocumento(d) === data)) return false;
-    const semDatas = datas.reduce((text, d) => text.replaceAll(d, ''), linha);
-    return [...semDatas.matchAll(/R\$\s*\d+(?:[.,]\d+)*|\b\d+(?:[.,]\d{3})*[.,]\d{2}\b/g)]
-      .some(([v]) => valorDocumento(v.trim()) === item.valor);
-  });
+  const linhas = fonte.split(/\r?\n/).map((linha) => linha.trim());
+  const datasIguais = (linha: string) => [...linha.matchAll(DATA_EVIDENCIA)].some(([valor]) => dataDocumento(valor) === data);
+  const camposRegex = {
+    data: /^(?:data(?:\s+d[aeo]\s+(?:cirurgia|procedimento|atendimento|realiza[cç][aã]o))?)\s*:\s*(.+)$/i,
+    procedimento: /^(?:procedimento|cirurgia|descri[cç][aã]o do procedimento)\s*:\s*(.+)$/i,
+    autorizado: /^(?:valor\s+)?(?:autorizado|liberado)(?:\s+para faturamento)?\s*:\s*(.+)$/i,
+  };
+  for (let i = 0; i < linhas.length; i++) {
+    const linha = linhas[i]!;
+    const identificado = PACIENTE_CAMPO.exec(linha);
+    if (identificado && normalizarDocumento(identificado[1]!) === paciente) {
+      const campos = { data: [] as string[], procedimento: [] as string[], autorizado: [] as string[] };
+      for (const parte of linhas.slice(i + 1, i + 10)) {
+        if (!parte || PACIENTE_CAMPO.test(parte) || /^(?:sub)?total\b/i.test(parte)) break;
+        for (const k of ['data','procedimento','autorizado'] as const) {
+          const valor = camposRegex[k].exec(parte)?.[1];
+          if (valor) campos[k].push(valor);
+        }
+      }
+      if (campos.data.length === 1 && datasIguais(campos.data[0]!)
+        && campos.procedimento.length === 1 && normalizarDocumento(campos.procedimento[0]!) === procedimento
+        && campos.autorizado.length === 1 && valorDocumento(campos.autorizado[0]!) === item.valor) return true;
+    }
+    const palavras = (' ' + normalizarDocumento(linha) + ' ');
+    if (!palavras.includes(' ' + paciente + ' ') || !palavras.includes(' ' + procedimento + ' ') || !datasIguais(linha)
+      || /\b(total|glosa(?:do|da)?|pago|recebido|previsto|apresentado)\b/i.test(linha)) continue;
+    const valores = [...linha.replace(DATA_EVIDENCIA,'').matchAll(MOEDA_EVIDENCIA)];
+    if (valores.length === 1 && valorDocumento(valores[0]![0].trim()) === item.valor) return true;
+  }
+  return false;
 }
 
 export async function extrairCirurgias(
@@ -167,11 +190,13 @@ export async function extrairDemonstrativo(texto: string, hoje: string, userId: 
     callCount: 1,
     userId,
   });
-  const completos = out.object.itens.every((i) => linhaDemonstrativoComEvidencia(i, texto.slice(0, MAX_TEXTO)));
-  const itens = completos ? out.object.itens.map((i) => ({ ...i, data: dataLimpa(i.data) })) : [];
+  const itens = out.object.itens.filter((i) => linhaDemonstrativoComEvidencia(i, texto.slice(0, MAX_TEXTO)))
+    .map((i) => ({ ...i, data: dataLimpa(i.data) }));
+  const leitura_parcial = itens.length !== out.object.itens.length;
   return {
     ...out.object,
     itens,
+    ...(leitura_parcial ? { leitura_parcial } : {}),
     valor_total: itens.length ? itens.reduce((centavos, i) => centavos + Math.round((i.valor ?? 0) * 100), 0) / 100 : null,
   };
 }

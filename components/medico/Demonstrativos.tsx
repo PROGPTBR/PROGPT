@@ -5,6 +5,9 @@ import { ChevronDown, FileUp, Mail, Paperclip, Plus, Trash2, Undo2, Zap } from '
 import { toast } from 'sonner';
 
 import { CompradorImportDialog } from '@/components/assistants/CompradorImportDialog';
+import { statusMedico } from '@/lib/medico/status-medico';
+import { competenciaBr, competenciaCanonica } from '@/lib/medico/competencia';
+import { StatusDoMedico } from './StatusDoMedico';
 import { cirurgiaRealizada } from '@/lib/medico/agenda';
 import { casarItens, ETAPA_LABEL, ETAPA_LABEL_DIRETO, ETAPAS, etapaDe, PROXIMO_PASSO, PROXIMO_PASSO_DIRETO, saldoDaNota, situacaoFinanceira, totalDosItens, valorRecebido, type Etapa } from '@/lib/medico/conciliacao';
 import { cobrancaAoPaciente, envioDaNota, pedidoDeNota, pedidoDeNotaDireto } from '@/lib/medico/mensagens';
@@ -246,13 +249,13 @@ function CartaoDoDemonstrativo({ d, estado, hoje, enviar, recarregar }: PropsDaA
         <div className="min-w-0">
           <h3 className="truncate text-base font-semibold">{direto ? d.pagador_nome || 'Paciente' : hospital.nome}</h3>
           <p className="truncate text-sm text-neutral-500">
-            {direto ? `${d.itens[0]?.procedimento || 'Procedimento'} · ${dataBr(d.recebido_em)}` : `${d.referencia || dataBr(d.recebido_em)} · ${d.itens.length} ${d.itens.length === 1 ? 'procedimento' : 'procedimentos'}`}
+            {direto ? `${d.itens[0]?.procedimento || 'Procedimento'} · ${dataBr(d.recebido_em)}` : `${d.referencia ? competenciaBr(d.referencia) : dataBr(d.recebido_em)} · ${d.itens.length} ${d.itens.length === 1 ? 'procedimento' : 'procedimentos'}`}
             {d.nota_numero && ` · nota ${d.nota_numero}`}
           </p>
         </div>
         <div className="text-right">
           <div className="text-lg font-semibold">{brl(d.valor_total)}</div>
-          <Selo cor={COR_ETAPA[etapa]}>{rotulos[etapa]}</Selo>
+          {direto ? <Selo cor={COR_ETAPA[etapa]}>{rotulos[etapa]}</Selo> : <StatusDoMedico status={statusMedico(estado, hoje, undefined, d)} />}
         </div>
       </div>
 
@@ -266,6 +269,13 @@ function CartaoDoDemonstrativo({ d, estado, hoje, enviar, recarregar }: PropsDaA
         {d[DATA_DA_ETAPA[etapa]] ? ` desde ${dataBr(d[DATA_DA_ETAPA[etapa]] as string)}` : ''}
       </p>
 
+      {!direto && !d.conferencia_documental && competenciaCanonica(d.referencia) && (
+        <label className="mt-3 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={!!d.cobertura_integral} disabled={ocupado}
+            onChange={(e) => void gravar({ cobertura_integral: e.target.checked }, 'Cobertura atualizada.')} />
+          O hospital confirmou cobertura integral desta competência
+        </label>
+      )}
       {!!temSituacaoFinanceira && (
         <p className="mt-3 rounded-xl bg-neutral-100 px-3 py-2 text-sm">
           {situacaoFinanceira(d, estado.hospitais, hoje)} · recebido {brl(valorRecebido(d))} · saldo {brl(saldoDaNota(d))}
@@ -448,6 +458,7 @@ function NovoDemonstrativo({ estado, hoje, enviar, onFechar, entrada }: PropsDaA
   const [lendo, setLendo] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [criarFaltantes, setCriarFaltantes] = useState(false);
+  const [leituraParcial, setLeituraParcial] = useState(false);
   const [itens, setItens] = useState<ItemLido[] | null>(() => {
     const linhas = entrada?.leitura?.linhas;
     if (!linhas?.length || new Set(linhas.map((l) => l.hospital).filter(Boolean)).size > 1
@@ -458,7 +469,7 @@ function NovoDemonstrativo({ estado, hoje, enviar, onFechar, entrada }: PropsDaA
 
   async function ler() {
     setLendo(true);
-    const r = await chamar<{ leitura: { hospital: string | null; referencia: string | null; valor_total: number | null; itens: (Omit<ItemLido, 'procedimento' | 'convenio'> & { procedimento: string | null; convenio: string | null })[] } }>(
+    const r = await chamar<{ leitura: { hospital: string | null; referencia: string | null; valor_total: number | null; leitura_parcial?: boolean; itens: (Omit<ItemLido, 'procedimento' | 'convenio'> & { procedimento: string | null; convenio: string | null })[] } }>(
       'POST',
       '/extrair',
       { tipo: 'demonstrativo', texto },
@@ -466,6 +477,7 @@ function NovoDemonstrativo({ estado, hoje, enviar, onFechar, entrada }: PropsDaA
     setLendo(false);
     if (!r.ok) return void toast.error(r.mensagem);
     const l = r.dados.leitura;
+    setLeituraParcial(!!l.leitura_parcial);
     if (l.itens.length === 0) return void toast.error('Não encontrei nenhum procedimento nesse demonstrativo.');
     setItens(l.itens.map((i) => ({ ...i, procedimento: i.procedimento ?? '', convenio: i.convenio ?? '' })));
     setTotal(l.valor_total);
@@ -475,9 +487,10 @@ function NovoDemonstrativo({ estado, hoje, enviar, onFechar, entrada }: PropsDaA
 
   const casados = useMemo(() => (itens && hospitalId ? casarItens(itens, estado.cirurgias, hospitalId, hoje) : []), [itens, hospitalId, estado.cirurgias, hoje]);
   const idsCasados = new Set(casados.map((i) => i.cirurgia_id).filter(Boolean));
-  const ultimaData = itens?.map((i) => i.data).filter(Boolean).sort().at(-1) ?? recebido;
-  const deFora = hospitalId ? estado.cirurgias.filter((c) => c.hospital_id === hospitalId && cirurgiaRealizada(c, hoje) && !c.demonstrativo_id && !idsCasados.has(c.id) && c.data <= ultimaData!) : [];
-  const itensValidos = !!itens?.length && itens.every((item) => ItemDemonstrativoSchema.safeParse(item).success);
+  const competencia = competenciaCanonica(referencia);
+  const deFora = hospitalId && competencia ? estado.cirurgias.filter((c) => c.hospital_id === hospitalId && cirurgiaRealizada(c, hoje)
+    && !c.demonstrativo_id && !idsCasados.has(c.id) && competenciaCanonica(c.competencia) === competencia) : [];
+  const itensValidos = !leituraParcial && !!itens?.length && itens.every((item) => ItemDemonstrativoSchema.safeParse(item).success);
 
   async function salvar() {
     if (!itensValidos || !hospitalId || !recebido) return;
@@ -555,7 +568,8 @@ function NovoDemonstrativo({ estado, hoje, enviar, onFechar, entrada }: PropsDaA
               </button>
             </div>
             {!hospitalId && <p className="rounded-xl bg-amber-500/10 px-3 py-2 text-amber-900 dark:text-amber-200">Escolha o hospital para conferir com as suas cirurgias.</p>}
-            {!itensValidos && <p role="status" className="text-sm text-muted-foreground">Confira o original. Cada linha precisa de paciente, data, procedimento e valor autorizado.</p>}
+            {leituraParcial && <p role="status" className="text-sm text-amber-800">Alguns procedimentos não puderam ser comprovados. Confira o original antes de registrar.</p>}
+            {!itensValidos && !leituraParcial && <p role="status" className="text-sm text-muted-foreground">Confira o original. Cada linha precisa de paciente, data, procedimento e valor autorizado.</p>}
             <div className="max-h-72 overflow-auto rounded-xl border border-border">
               <table className="w-full text-sm">
                 <thead className="sticky top-0 bg-muted text-left text-[11px] uppercase tracking-wider text-muted-foreground">
@@ -603,7 +617,7 @@ function NovoDemonstrativo({ estado, hoje, enviar, onFechar, entrada }: PropsDaA
             {deFora.length > 0 && (
               <div className="rounded-xl bg-red-500/10 px-3 py-2 text-red-800 dark:text-red-200">
                 <p className="font-medium">
-                  {deFora.length} {deFora.length === 1 ? 'cirurgia sua ficou de fora' : 'cirurgias suas ficaram de fora'} deste demonstrativo:
+                  {deFora.length} {deFora.length === 1 ? 'cirurgia desta competência sem vínculo' : 'cirurgias desta competência sem vínculo'}
                 </p>
                 <ul className="mt-1 list-disc pl-5">
                   {deFora.slice(0, 8).map((c) => (
@@ -614,7 +628,7 @@ function NovoDemonstrativo({ estado, hoje, enviar, onFechar, entrada }: PropsDaA
                     </li>
                   ))}
                 </ul>
-                <p className="mt-1 text-xs">Elas vão para &quot;Pendências a cobrar&quot;.</p>
+                <p className="mt-1 text-xs">Um demonstrativo parcial ou complementar não comprova o fechamento da competência.</p>
               </div>
             )}
             <div className="flex justify-end">
