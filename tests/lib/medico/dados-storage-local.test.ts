@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createClient } from '@supabase/supabase-js';
 import JSZip from 'jszip';
+import ExcelJS from 'exceljs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   limparBackupsExpirados,
@@ -19,7 +20,7 @@ import { linhasDaConciliacao } from '@/lib/medico/conciliacao-visao';
 import { apagar, atualizarCirurgia, carregarEstado, criarCirurgias, criarDemonstrativo, marcarEntradasTratadas } from '@/lib/medico/service';
 import { enviarPelaFila, executarPedidosDeNota } from '@/lib/medico/outbox';
 import { CirurgiaSchema } from '@/lib/medico/types';
-import { encaminharNota, executarFluxoEmail } from '@/lib/medico/faturamento-automatico';
+import { encaminharNota, enviarCobrancaHospitalManual, executarFluxoEmail } from '@/lib/medico/faturamento-automatico';
 import { hashExtrato, lerExtratoPersistente } from '@/lib/medico/extrato-importacao';
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 import { gerarPdfDeTexto } from '../../fixtures/medico/pdf-texto';
@@ -1331,13 +1332,14 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
       .select('registro, competencia, data, valor, demonstrativo_id').eq('user_id', usuario).order('registro'));
     const demonstrativos = async () => ok(await db.from('medico_demonstrativos')
       .select('referencia, valor_total, pago_em, itens').eq('user_id', usuario).order('referencia'));
-    const segundaVia = (data: string) => gerarPdfDeTexto([[
+    const segundaVia = (data: string, guia = 'TESTE-001', paciente = 'Paciente Teste 01', valor = 'R$ 2.500,00',
+      titulo = 'Demonstrativo de honorários autorizados') => gerarPdfDeTexto([[
       [770, [42, 'Hospital: Hospital Itaipu']],
       [745, [42, 'Referência: 11/2026']],
-      [720, [42, 'Demonstrativo de honorários autorizados']],
+      [720, [42, titulo]],
       [690, [42, 'Data de atendimento'], [130, 'Identificador'], [210, 'Beneficiário'], [340, 'Descrição'], [510, 'Valor autorizado']],
-      [630, [42, data], [130, 'TESTE-001'], [210, 'Paciente Teste 01'], [340, 'Artroscopia de joelho'], [510, 'R$ 2.500,00']],
-      [580, [340, 'Total geral'], [510, 'R$ 2.500,00']],
+      [630, [42, data], [130, guia], [210, paciente], [340, 'Artroscopia de joelho'], [510, valor]],
+      [580, [340, 'Total geral'], [510, valor]],
     ]]);
     try {
       vi.stubEnv('APP_ENV', 'production');
@@ -1386,7 +1388,8 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
       semErro(await db.from('medico_hospitais').delete().eq('id', duplicado).eq('user_id', usuario));
       const dataDivergente = await exercitar(novembro, { bytes: segundaVia('04/11/2026') });
       expect(dataDivergente).toMatchObject({ tratado_em: null, leitura: {
-        linhas: [{ registro: 'TESTE-001', data: '2026-11-04' }], motivo: expect.stringContaining('divergentes'),
+        linhas: [{ registro: 'TESTE-001', data: '2026-11-04' }],
+        processamento_linhas: [{ linha: 1, situacao: 'correspondencia_ambigua' }],
       } });
       expect(await demonstrativos()).toHaveLength(0);
 
@@ -1407,7 +1410,9 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
       expect(await demonstrativos()).toMatchObject([{ referencia: '11/2026', valor_total: 7000, pago_em: null }]);
       expect((await cirurgias()).filter((c) => !c.demonstrativo_id).map((c) => c.registro)).toEqual(['TESTE-004', 'TESTE-005']);
 
-      expect((await exercitar(novembro)).tratado_em).toBeNull();
+      expect(await exercitar(novembro)).toMatchObject({
+        tratado_em: expect.any(String), leitura: { duplicado: true },
+      });
       const duplicidade = await exercitar(novembro, { bytes: segundaVia('03/11/2026') });
       expect(duplicidade).toMatchObject({ tratado_em: null, leitura: {
         linhas: [{ registro: 'TESTE-001', data: '2026-11-03' }], motivo: expect.stringContaining('já conciliados'),
@@ -1426,8 +1431,122 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
         [3, 6, 12, 19, 25].map((dia) => [`2026-11-${String(dia).padStart(2, '0')}`, '11/2026', true]),
       );
       expect(ok(await db.from('medico_demonstrativos').select('id').eq('user_id', outro))).toHaveLength(0);
+
+      const nova = await exercitar(novembro, { bytes: segundaVia('27/11/2026', 'GUIA-NOVA', 'Pessoa Sintética', 'R$ 700,00') });
+      expect(nova.tratado_em).toEqual(expect.any(String));
+      const criada = ok(await db.from('medico_cirurgias').select('id, origem, valor, convenio, demonstrativo_id, proveniencia_importacao')
+        .eq('user_id', usuario).eq('registro', 'GUIA-NOVA').single());
+      expect(criada).toMatchObject({ origem: 'demonstrativo', valor: null, demonstrativo_id: expect.any(String),
+        proveniencia_importacao: [{ entrada_id: nova.id, linha: 1, origem: 'demonstrativo' }] });
+
+      const workbook = new ExcelJS.Workbook();
+      workbook.addWorksheet('Cirurgias realizadas').addRows([
+        ['Data', 'Paciente', 'Procedimento', 'Guia', 'Convênio', 'Valor previsto', 'Horário', 'Código TUSS'],
+        ['27/11/2026', 'Pessoa Sintética', 'Artroscopia de joelho', 'GUIA-NOVA', 'Convênio Sintético', 1000, '09:10', '31234567'],
+      ]);
+      const arquivo = { nome: 'complemento.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        buf: Buffer.from(await workbook.xlsx.writeBuffer()) };
+      const previa = await criarPreviaImportacao(usuario, arquivo, { tipo: 'cirurgias', hospital_id: hospital, competencia: '11/2026' });
+      expect(previa.linhas[0]?.situacao).toBe('complementar');
+      await confirmarImportacao(usuario, previa.id);
+      await expect(confirmarImportacao(usuario, previa.id)).rejects.toThrow(/já concluída/);
+      const complementada = ok(await db.from('medico_cirurgias').select('id, valor, convenio, hora, tuss, demonstrativo_id, proveniencia_importacao')
+        .eq('user_id', usuario).eq('registro', 'GUIA-NOVA').single());
+      expect(complementada).toMatchObject({ id: criada.id, valor: 1000, convenio: 'Convênio Sintético', hora: '09:10', tuss: '31234567',
+        demonstrativo_id: criada.demonstrativo_id, proveniencia_importacao: [expect.any(Object),
+          { entrada_id: previa.id, origem: 'upload', campos: expect.arrayContaining(['valor', 'convenio']) }] });
+      expect(ok(await db.from('medico_demonstrativos').select('valor_total, entrada_origem_id').eq('id', criada.demonstrativo_id).single()))
+        .toMatchObject({ valor_total: 700, entrada_origem_id: nova.id });
+
+      const equivalente = await exercitar('segunda-via.pdf', { bytes: segundaVia('27/11/2026', 'GUIA-NOVA', 'Pessoa Sintética', 'R$ 700,00', 'Honorários autorizados para faturamento') });
+      expect(equivalente.leitura).toMatchObject({ duplicado: true });
+      const corrigida = await exercitar('corrigido.pdf', { bytes: segundaVia('27/11/2026', 'GUIA-NOVA', 'Pessoa Sintética', 'R$ 800,00') });
+      expect(corrigida).toMatchObject({ tratado_em: null, leitura: { processamento_linhas: [{ linha: 1, situacao: 'ja_conciliada' }] } });
+      expect(ok(await db.from('medico_demonstrativos').select('valor_total').eq('id', criada.demonstrativo_id).single()).valor_total).toBe(700);
+
+      const [aguardando] = await criarCirurgias(usuario, [CirurgiaSchema.parse({
+        hospital_id: hospital, data: '2026-11-28', paciente: 'Pessoa Aguardando', procedimento: 'Artroscopia de joelho',
+        registro: 'AGUARDA', confirmar: true,
+      })]);
+      const lote = new ExcelJS.Workbook();
+      lote.addWorksheet('Honorários autorizados').addRows([
+        ['Hospital', 'Hospital Itaipu'],
+        ['Competência', '11/2026'],
+        ['Data', 'Paciente', 'Procedimento', 'Guia', 'Valor autorizado'],
+        ['28/11/2026', 'Pessoa Aguardando', 'Artroscopia de joelho', 'AGUARDA', 200],
+        ['29/11/2026', 'Pessoa Sem Cadastro', 'Artroscopia de joelho', 'NOVA-PARCIAL', 300],
+        ['30/11/2026', 'Pessoa Sem Procedimento', '', 'INCOMPLETA', 400],
+      ]);
+      const parcial = await exercitar('parcial.xlsx', { bytes: Buffer.from(await lote.xlsx.writeBuffer()) });
+      expect(parcial).toMatchObject({ tratado_em: null, leitura: {
+        demonstrativo_aplicado: expect.any(String),
+        processamento_linhas: [{ linha: 1, situacao: 'aguarda_realizacao' },
+          { linha: 2, situacao: 'conciliada' }, { linha: 3, situacao: 'informacoes_insuficientes' }],
+      } });
+      const idParcial = parcial.leitura.demonstrativo_aplicado;
+      const notaParcial = () => db.from('medico_demonstrativos').select('valor_total, conferencia_documental, itens').eq('id', idParcial).single();
+      expect(ok(await notaParcial())).toMatchObject({ valor_total: 300, conferencia_documental: true, itens: [{ valor: 300 }] });
+      expect((await db.from('medico_demonstrativos').update({ nota_pedida_em: hojeEmBrasilia() }).eq('id', idParcial)).error)
+        .toMatchObject({ message: 'demonstrativo_em_conferencia' });
+      await atualizarCirurgia(usuario, aguardando!.id, { acao: 'confirmar' });
+      await executarAutomacoesAgendadas();
+      expect(ok(await notaParcial())).toMatchObject({ valor_total: 500, conferencia_documental: true,
+        itens: [{ valor: 200 }, { valor: 300 }] });
+      expect(ok(await db.from('medico_cirurgias').select('id').eq('user_id', usuario).eq('registro', 'NOVA-PARCIAL'))).toHaveLength(1);
     } finally {
       vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  }, 30_000);
+
+  it('reconcilia demonstrativo antigo sem alterar valores e impede envio duplo entre cobrança manual e automática', async () => {
+    const medico = await novoMedico();
+    try {
+      vi.stubEnv('AREA_MEDICA_AUTOMACOES_PILOTOS', medico);
+      vi.stubEnv('AREA_MEDICA_SOLICITAR_DEMONSTRATIVO_AUTO', 'true');
+      vi.stubEnv('RESEND_INBOUND_DOMAIN', 'ficticio.example.test');
+      vi.stubEnv('SMTP_HOST', 'captura.example.test');
+      vi.stubEnv('SMTP_USER', 'smtp@example.test');
+      vi.stubEnv('SMTP_PASSWORD', 'somente-teste');
+      vi.stubEnv('EMAIL_FROM', 'smtp@example.test');
+      const hoje = hojeEmBrasilia();
+      const hospital = ok(await db.from('medico_hospitais').insert({ user_id: medico, nome: 'Hospital Sintético',
+        email: 'hospital@example.test', cobrar_auto: true }).select('id').single()).id;
+      semErro(await db.from('medico_automacao_config').insert({ user_id: medico, estado: 'ativa' }));
+      const base = { hospital_id: hospital, data: '2025-03-10', procedimento: 'Procedimento Exemplo' };
+      const item = { ...base, paciente: 'Pessoa Retroativa', registro: 'RETRO', convenio: '', valor: 700 };
+      const demo = await criarDemonstrativo(medico, { hospital_id: hospital, referencia: '2025-03', recebido_em: hoje,
+        valor_total: 700, itens: [item], criar_faltantes: false });
+      const [retro, emRevisao, livre] = await criarCirurgias(medico, [
+        CirurgiaSchema.parse({ ...base, paciente: item.paciente, registro: item.registro, valor: 900 }),
+        CirurgiaSchema.parse({ ...base, paciente: 'Pessoa Em Revisão', registro: 'REV' }),
+        CirurgiaSchema.parse({ ...base, paciente: 'Pessoa Sem Documento', registro: 'LIVRE' }),
+      ]);
+      expect(ok(await db.from('medico_cirurgias').select('demonstrativo_id, valor').eq('id', retro!.id).single()))
+        .toMatchObject({ demonstrativo_id: demo.id, valor: 900 });
+      expect(ok(await db.from('medico_demonstrativos').select('valor_total, itens').eq('id', demo.id).single()))
+        .toMatchObject({ valor_total: 700, itens: [{ cirurgia_id: retro!.id, valor: 700 }] });
+
+      const entrada = ok(await db.from('medico_entradas').insert({ user_id: medico, canal: 'email',
+        origem_id: randomUUID(), texto: '', remetente_verificado: 'hospital@example.test', autenticacao_consultada: true,
+        leitura: { tipo: 'autorizacao', linhas: [{ ...base, paciente: emRevisao!.paciente, registro: 'REV' }] },
+      }).select('id').single());
+      let enviosConcorrentes: number | undefined;
+      estado.antesDeAceitarSmtp = async () => {
+        estado.antesDeAceitarSmtp = undefined;
+        enviosConcorrentes = (await executarFluxoEmail(medico, await carregarEstado(medico), hoje)).demonstrativos;
+      };
+      await enviarCobrancaHospitalManual(medico, hospital, undefined);
+      expect(enviosConcorrentes).toBe(0);
+      expect(await executarFluxoEmail(medico, await carregarEstado(medico), hoje)).toMatchObject({ demonstrativos: 0 });
+      expect(estado.emails).toHaveLength(1);
+      expect(ok(await db.from('medico_outbox').select('rodada, status, cirurgias_cobranca, cobranca_manual, suspensa_em')
+        .eq('user_id', medico).single()))
+        .toMatchObject({ rodada: 1, status: 'enviado', cirurgias_cobranca: [livre!.id], cobranca_manual: true,
+          suspensa_em: expect.any(String) });
+      await marcarEntradasTratadas(medico, [entrada.id]);
+      expect(ok(await db.rpc('cirurgias_com_demonstrativo_em_conferencia', { p_user_id: medico, p_cirurgias: [emRevisao!.id] }))).toEqual([]);
+    } finally {
       vi.unstubAllEnvs();
     }
   }, 30_000);

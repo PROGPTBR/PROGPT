@@ -103,7 +103,10 @@ async function lerEntrada(entrada: EntradaDaFila, lease: string) {
           ]);
           if (upload.error || descarte.error) throw new Error('Não foi possível conferir o histórico de importação.');
           if (descarte.data) leitura.motivo = 'Este conteúdo já foi descartado na reinicialização e não foi reimportado.';
-          else if (upload.data) leitura.motivo = 'Arquivo duplicado. O conteúdo já foi importado. O original deste e-mail foi preservado.';
+          else if (upload.data) {
+            leitura.motivo = 'Arquivo duplicado. O conteúdo já foi importado. O original deste e-mail foi preservado.';
+            leitura.duplicado = true;
+          }
         }
         leituras.push(leitura);
       }
@@ -150,13 +153,15 @@ async function processar(entrada: EntradaDaFila, lease: string) {
     entrada.cabecalhos_medicos = remetente ? cabecalhos : null;
   }
   const { guardados, leitura } = await lerEntrada(entrada, lease);
+  const autorizacao = leitura.tipo === 'autorizacao' || leitura.tipo === 'complementar';
   const referencias = referenciasOutbox(entrada.assunto ?? '', entrada.cabecalhos_medicos);
   if (referencias.length === 1 && entrada.remetente_verificado) {
     const correlacao = await db.rpc('registrar_resposta_outbox_medico', {
       p_user_id: entrada.user_id, p_entrada: entrada.id, p_outbox: referencias[0]!, p_lease: lease,
     });
     if (correlacao.error) throw correlacao.error;
-    if (['envio_nota', 'cobranca_pagamento', 'cobranca_divergencia', 'cobranca_demonstrativo'].includes(correlacao.data)) {
+    if (['envio_nota', 'cobranca_pagamento', 'cobranca_divergencia'].includes(correlacao.data)
+      || (correlacao.data === 'cobranca_demonstrativo' && !autorizacao)) {
       const r = await atualizarEntrada(entrada, lease, {
         leitura: { ...leitura, motivo: 'Resposta do hospital vinculada. A cobrança fica suspensa até a conferência.' },
         anexos_guardados: guardados, processar_em: null,
@@ -235,15 +240,11 @@ async function processar(entrada: EntradaDaFila, lease: string) {
     const candidatos = nome ? (hospitais ?? []).filter((h) => normalizarDocumento(h.nome) === nome) : [];
     return { ...linha, hospital_id: candidatos.length === 1 ? candidatos[0]!.id : null };
   });
-  let motivo = leitura.motivo;
+  let motivo = autorizacao && leitura.parcialSeguro ? null : leitura.motivo;
   if (!motivo && (linhas.length === 0 || linhas.length > 300)) motivo = 'A quantidade de linhas está fora do limite de cadastro automático.';
-  if (!motivo && linhas.some((l) => !l.hospital_id)) motivo = 'O hospital indicado no documento não corresponde a um cadastro único.';
-  if (!motivo && linhas.some((l) => !l.data || l.data > hojeEmBrasilia())) motivo = 'Há procedimentos sem data válida ou com data futura.';
-  const autorizacao = leitura.tipo === 'autorizacao' || leitura.tipo === 'complementar';
-  if (!motivo && autorizacao && linhas.some((l) => !l.competencia || l.autorizado === null)) {
-    motivo = 'Informe a competência e o valor autorizado de cada procedimento para conferir o demonstrativo.';
-  }
-  if (!motivo && linhas.some((l) => l.pago !== null || (leitura.tipo === 'cirurgias' && l.autorizado !== null))) {
+  if (!autorizacao && !motivo && linhas.some((l) => !l.hospital_id)) motivo = 'O hospital indicado no documento não corresponde a um cadastro único.';
+  if (!autorizacao && !motivo && linhas.some((l) => !l.data || l.data > hojeEmBrasilia())) motivo = 'Há procedimentos sem data válida ou com data futura.';
+  if (!autorizacao && !motivo && linhas.some((l) => l.pago !== null || l.autorizado !== null)) {
     motivo = 'O arquivo contém valores de etapas diferentes. Confira antes de registrar.';
   }
   if (!motivo && leitura.tipo === 'cirurgias' && linhas.some((l) => l.previsto === null)) {
@@ -255,11 +256,22 @@ async function processar(entrada: EntradaDaFila, lease: string) {
     (pilotos?.length && !pilotos.includes(entrada.user_id)))) {
     motivo = 'O recebimento está ativo. O cadastro automático ainda não foi liberado para esta conta.';
   }
+  const leituraComHospitais = { ...leitura, linhas: linhas.length > 300 ? [] : linhas };
+  if (autorizacao && entrada.remetente_verificado && !leitura.duplicado) {
+    const publicada = await db.rpc('registrar_leitura_autorizacao_medica', {
+      p_user_id: entrada.user_id, p_entrada_id: entrada.id, p_lease: lease,
+      p_leitura: leituraComHospitais, p_anexos: guardados,
+    });
+    if (publicada.error) throw publicada.error;
+    if (publicada.data === false) return;
+  }
   if (!motivo && (autorizacao || leitura.tipo === 'cirurgias')) {
-    const { error } = await atualizarEntrada(entrada, lease, { anexos_guardados: guardados });
-    if (error) throw error;
-    const gravado = await db.rpc('aplicar_documento_medico', {
-      p_user_id: entrada.user_id, p_entrada_id: entrada.id, p_lease: lease, p_leitura: leitura, p_linhas: linhas,
+    if (!autorizacao) {
+      const { error } = await atualizarEntrada(entrada, lease, { anexos_guardados: guardados });
+      if (error) throw error;
+    }
+    const gravado = await db.rpc(autorizacao ? 'conciliar_autorizacao_recebida' : 'aplicar_documento_medico', {
+      p_user_id: entrada.user_id, p_entrada_id: entrada.id, p_lease: lease, p_leitura: leituraComHospitais, p_linhas: linhas,
     });
     if (!gravado.error) return;
     if (gravado.error.message === 'cobranca_demonstrativo_em_despacho') {
@@ -274,13 +286,16 @@ async function processar(entrada: EntradaDaFila, lease: string) {
       automacao_inativa: 'Ative a automação e solicite o reprocessamento para cadastrar automaticamente.',
       documentos_desativados: 'O cadastro automático está desligado nas suas Integrações.',
       remetente_nao_autorizado: 'O remetente autenticado não está autorizado para este hospital ou médico.',
+      hospital_ou_competencia_ambigua: 'O hospital não corresponde a um cadastro único ou a competência é ambígua. Confira o demonstrativo.',
+      demonstrativo_revisao_financeira: 'Uma versão já foi registrada. Confira o original sem alterar o faturamento existente.',
       cirurgia_nao_realizada: 'Confirme na Agenda a realização das cirurgias correspondentes antes de conciliá-las.',
     };
     motivo = mensagens[gravado.error.message] ?? 'Há procedimentos sem correspondência única, já conciliados ou com dados divergentes. Confira o original.';
   }
   const { error } = await atualizarEntrada(entrada, lease, {
-    leitura: { ...leitura, linhas: leitura.linhas.length > 300 ? [] : leitura.linhas, motivo: motivo ?? 'Confira o documento original.' },
+    leitura: { ...leituraComHospitais, motivo: motivo ?? 'Confira o documento original.' },
     anexos_guardados: guardados, processar_em: null,
+    ...(autorizacao && leitura.duplicado ? { tratado_em: new Date().toISOString() } : {}),
   });
   if (error) throw error;
 }

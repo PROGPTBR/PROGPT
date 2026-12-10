@@ -80,6 +80,13 @@ export type LinhaDocumento = {
   procedimento: string;
   registro: string;
   convenio: string;
+  hora?: string;
+  funcao?: string;
+  atendimento?: string;
+  carteirinha?: string;
+  senha?: string;
+  tuss?: string;
+  observacao?: string;
   previsto: number | null;
   autorizado: number | null;
   pago: number | null;
@@ -89,6 +96,10 @@ export type LeituraDocumento = {
   tipo: TipoEntrada;
   linhas: LinhaDocumento[];
   motivo: string | null;
+  parcialSeguro?: boolean;
+  duplicado?: boolean;
+  demonstrativo_aplicado?: string | null;
+  processamento_linhas?: { linha: number; situacao: string }[];
   valorDocumento?: number;
   demonstrativoSugerido?: string;
   hospitalSugerido?: { cnpj?: string; razaoSocial?: string };

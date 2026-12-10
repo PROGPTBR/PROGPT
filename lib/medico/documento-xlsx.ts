@@ -6,7 +6,17 @@ import { CAMPOS_TABELA_DOCUMENTO as CAMPOS, classificarDocumento, dadosHospitalN
 type Celula = string | number | Date | null;
 type Aba = { nome: string; linhas: Celula[][] };
 
-type Campo = keyof typeof CAMPOS;
+const CAMPOS_COMPLEMENTARES = {
+  hora: /^(hora|horario|hora da cirurgia)$/,
+  funcao: /^(funcao|papel|funcao na cirurgia)$/,
+  atendimento: /^(numero do atendimento|id do atendimento|atendimento)$/,
+  carteirinha: /^(carteirinha|numero da carteirinha)$/,
+  senha: /^(senha|senha de autorizacao)$/,
+  tuss: /^(tuss|codigo tuss)$/,
+  observacao: /^(observacao|observacoes)$/,
+};
+const CAMPOS_PLANILHA = { ...CAMPOS, ...CAMPOS_COMPLEMENTARES };
+type Campo = keyof typeof CAMPOS_PLANILHA;
 
 const str = (c: Celula | undefined): string => c instanceof Date ? c.toISOString().slice(0, 10) : String(c ?? '').trim();
 const chave = (c: Celula | undefined) => normalizarDocumento(str(c));
@@ -17,8 +27,8 @@ const MAX_COLUNAS = 128;
 
 function cabecalho(row: Celula[]): Partial<Record<Campo, number>> {
   const mapa: Partial<Record<Campo, number>> = {};
-  for (const campo of Object.keys(CAMPOS) as Campo[]) {
-    const col = row.findIndex((v) => CAMPOS[campo].test(chave(v)));
+  for (const campo of Object.keys(CAMPOS_PLANILHA) as Campo[]) {
+    const col = row.findIndex((v) => CAMPOS_PLANILHA[campo].test(chave(v)));
     if (col >= 0) mapa[campo] = col;
   }
   return mapa;
@@ -91,7 +101,12 @@ export function lerAbas(abas: Aba[], date1904 = false): LeituraDocumento {
         return valorDocumento(typeof value === 'number' ? value : str(value));
       };
       const data = dataCelula(get('data'), date1904);
+      const complemento = tipo === 'cirurgias' ? Object.fromEntries(
+        (Object.keys(CAMPOS_COMPLEMENTARES) as (keyof typeof CAMPOS_COMPLEMENTARES)[])
+          .map((campo) => [campo, str(get(campo))]).filter(([, valor]) => valor),
+      ) : {};
       const linha = {
+        ...complemento,
         hospital: str(get('hospital')) || hospital,
         competencia: str(get('competencia')) || competencia,
         paciente, data, procedimento, registro, convenio: str(get('convenio')),
@@ -120,6 +135,7 @@ export function lerAbas(abas: Aba[], date1904 = false): LeituraDocumento {
   return {
     tipo,
     linhas,
+    ...(incompleta && !totalDivergente && (tipo === 'autorizacao' || tipo === 'complementar') ? { parcialSeguro: true } : {}),
     ...(hospitalSugerido ? { hospitalSugerido } : {}),
     motivo: tipos.size > 1 ? 'O arquivo reúne tipos diferentes de documentos.'
       : linhas.length === 0 ? 'Nenhuma linha de procedimento foi localizada.'

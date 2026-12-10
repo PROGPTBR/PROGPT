@@ -2,12 +2,14 @@ import { getServerSupabase } from '@/lib/db/supabase';
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 import { areaMedicaLiberada } from './acesso';
 import { demonstrativoTemCirurgiaPendente } from './agenda';
-import { diasEntre, pagamentoIntegral, pendencias } from './conciliacao';
+import { diasEntre, pagamentoIntegral, paraCobrar, pendencias } from './conciliacao';
+import { getEmailConfigStatus } from '@/lib/email/client';
+import { cobranca, envioDaNota } from './mensagens';
+import { nomeDoArquivo, planilhaDePendencias } from './planilha-pendencias';
 import { notaGuardada } from './documentos';
 import { aliasDoMedico } from './integracoes';
-import { envioDaNota } from './mensagens';
 import { enviarPelaFila, revisarEnviosInterrompidos, type AcaoOutbox, type MensagemOutbox } from './outbox';
-import { demonstrativoDoUsuario, type carregarEstado } from './service';
+import { carregarEstado, demonstrativoDoUsuario, RegraMedica } from './service';
 import { medicoEhPiloto } from './pilotos';
 import { financeiraHabilitada } from './controles-financeiros';
 import { evidenciasDeNotas, prepararEncaminhamentoComEvidencia } from './despacho-nota';
@@ -35,6 +37,7 @@ function pendenciasDoHospital(estado: Estado, hoje: string) {
     const c = p.cirurgia;
     const h = estado.hospitais.find((hospital) => hospital.id === c.hospital_id && !hospital.exemplo && hospital.cobrar_auto);
     if (!h || c.exemplo || !p.atrasada || diasEntre(p.vencimento, hoje) < (h.cobrar_tolerancia ?? 1)) continue;
+    if (p.diasSemResposta !== null && p.diasSemResposta < (h.cobrar_intervalo ?? 7)) continue;
     const referencia = c.data.slice(0, 7);
     const chave = `${h.id}:${referencia}`;
     const grupo = grupos.get(chave) ?? { hospital_id: h.id, referencia, cirurgias: [] };
@@ -44,11 +47,16 @@ function pendenciasDoHospital(estado: Estado, hoje: string) {
   return grupos;
 }
 
-async function respostaEmRevisao(userId: string, historico: Historico[]): Promise<boolean> {
+async function respostaEmRevisao(userId: string, historico: Historico[], documental = false): Promise<boolean> {
   if (!historico.length) return false;
-  const resposta = await getServerSupabase().from('medico_entradas').select('id')
-    .eq('user_id', userId).is('tratado_em', null).in('referencia_outbox', historico.map((item) => item.id)).limit(1);
-  return !!resposta.error || !!resposta.data?.length;
+  const resposta = await getServerSupabase().from('medico_entradas').select('id, leitura')
+    .eq('user_id', userId).is('tratado_em', null).in('referencia_outbox', historico.map((item) => item.id));
+  return !!resposta.error || !!resposta.data?.some((entrada) => {
+    if (!documental) return true;
+    const leitura = entrada.leitura as { tipo?: string; linhas?: { data?: string; paciente?: string; procedimento?: string }[] } | null;
+    return !leitura || !['autorizacao', 'complementar'].includes(leitura.tipo ?? '')
+      || !leitura.linhas?.some((linha) => linha.data && linha.paciente && linha.procedimento);
+  });
 }
 
 async function cobrarDemonstrativos(userId: string, estado: Estado, hoje: string, replyTo: string) {
@@ -62,24 +70,76 @@ async function cobrarDemonstrativos(userId: string, estado: Estado, hoje: string
     if (historico.error) throw new Error('[medico/outbox] histórico de demonstrativos indisponível');
     const anteriores = (historico.data ?? []) as Historico[];
     const rodada = rodadaDeEnvio(anteriores, h.cobrar_intervalo ?? 7, h.cobrar_limite ?? 3, hoje);
-    if (!rodada || await respostaEmRevisao(userId, anteriores)) { revisoes++; continue; }
+    if (!rodada || await respostaEmRevisao(userId, anteriores, true)) { revisoes++; continue; }
     const result = await enviarPelaFila(userId, { hospital_id: grupo.hospital_id, referencia: grupo.referencia },
       'cobranca_demonstrativo', rodada, replyTo, async () => {
-        const { carregarEstado } = await import('./service');
         const atual = await carregarEstado(userId);
         const h = atual.hospitais.find((h) => h.id === grupo.hospital_id);
         const pendencia = pendenciasDoHospital(atual, hoje).get(`${grupo.hospital_id}:${grupo.referencia}`);
-        if (!h || !pendencia || rodada > (h.cobrar_limite ?? 3) || await respostaEmRevisao(userId, anteriores)) return null;
+        if (!h || !pendencia || rodada > (h.cobrar_limite ?? 3) || await respostaEmRevisao(userId, anteriores, true)) return null;
+        const cirurgias = await separarCirurgiasEmConferencia(userId, pendencia.cirurgias);
         return {
           para: emailCobranca(h),
           assunto: `Conferência de demonstrativo de honorários (${grupo.referencia})`,
-          corpo: `Olá. Temos ${pendencia.cirurgias.length} procedimento(s) na competência ${grupo.referencia} sem demonstrativo correspondente. Poderiam encaminhar o demonstrativo ou a posição atualizada pelo canal habitual?`,
-          cirurgiasSemDemonstrativo: pendencia.cirurgias,
+          corpo: `Olá. Temos ${cirurgias.length} procedimento(s) na competência ${grupo.referencia} sem demonstrativo correspondente. Poderiam encaminhar o demonstrativo ou a posição atualizada pelo canal habitual?`,
+          cirurgiasSemDemonstrativo: cirurgias,
         };
       });
     if (result === 'enviado') enviados++;
   }
   return { enviados, revisoes };
+}
+
+async function separarCirurgiasEmConferencia(userId: string, ids: string[]) {
+  const { data, error } = await getServerSupabase().rpc('cirurgias_com_demonstrativo_em_conferencia', {
+    p_user_id: userId, p_cirurgias: ids,
+  });
+  if (error) throw new RegraMedica('Não foi possível conferir os demonstrativos recebidos antes do envio.');
+  const suspensas = new Set((data ?? []).map((item: { cirurgia_id: string }) => item.cirurgia_id));
+  const livres = ids.filter((id) => !suspensas.has(id));
+  // Com todas suspensas, a validação final registra a suspensão na fila.
+  return livres.length ? livres : ids;
+}
+
+export async function enviarCobrancaHospitalManual(userId: string, hospitalId: string, corpo: string | undefined) {
+  const hoje = await diaFinanceiro();
+  const estado = await carregarEstado(userId);
+  const hospital = estado.hospitais.find((h) => h.id === hospitalId && !h.exemplo);
+  const abertas = hospital ? paraCobrar(estado.cirurgias, estado.demonstrativos, hospitalId, hoje, estado.hospitais) : [];
+  if (!hospital || !abertas.length) throw new RegraMedica('Não há cirurgias pendentes nesse hospital.');
+  const replyTo = aliasDoMedico(userId) || estado.config.medico_email.trim() || getEmailConfigStatus().from;
+  let enviados = 0;
+  for (const referencia of new Set(abertas.map((c) => c.data.slice(0, 7)))) {
+    const { data, error } = await getServerSupabase().from('medico_outbox').select('id,acao,rodada,status,enviado_em')
+      .eq('user_id', userId).eq('acao', 'cobranca_demonstrativo').eq('hospital_id', hospitalId).eq('referencia', referencia);
+    if (error) throw new RegraMedica('Não foi possível conferir o histórico de cobranças.');
+    const historico = (data ?? []) as Historico[];
+    const rodada = rodadaDeEnvio(historico, 1, Number.MAX_SAFE_INTEGER, hoje);
+    if (!rodada || await respostaEmRevisao(userId, historico, true)) continue;
+    const envio = await enviarPelaFila(userId, { hospital_id: hospitalId, referencia }, 'cobranca_demonstrativo', rodada, replyTo, async () => {
+      const atual = await carregarEstado(userId);
+      const h = atual.hospitais.find((item) => item.id === hospitalId && !item.exemplo);
+      const candidatas = paraCobrar(atual.cirurgias, atual.demonstrativos, hospitalId, hoje, atual.hospitais)
+        .filter((c) => c.data.slice(0, 7) === referencia);
+      if (!h || !candidatas.length || await respostaEmRevisao(userId, historico, true)) return null;
+      const ids = new Set(await separarCirurgiasEmConferencia(userId, candidatas.map((c) => c.id)));
+      const cirurgias = candidatas.filter((c) => ids.has(c.id));
+      const mensagem = cobranca(cirurgias, h, atual.config);
+      return {
+        ...mensagem,
+        corpo: corpo?.trim().slice(0, 20_000) || mensagem.corpo,
+        cc: atual.config.medico_email.trim() || undefined,
+        cirurgiasSemDemonstrativo: [...ids],
+        anexo: {
+          nome: nomeDoArquivo(h, atual.config, hoje),
+          buf: await planilhaDePendencias(cirurgias, atual.config),
+          mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        },
+      };
+    }, { manual: true });
+    if (envio === 'enviado') enviados++;
+  }
+  if (!enviados) throw new RegraMedica('Nenhuma cobrança foi enviada. Confira o histórico e os demonstrativos em conferência.');
 }
 
 function contarDivergencias(estado: Estado, nota: Estado['demonstrativos'][number]): number {
@@ -128,7 +188,7 @@ export async function encaminharNota(userId: string, id: string, manual?: {
   return enviarPelaFila(userId, id, 'envio_nota', 1, replyTo, async () => {
     if (!manual) return prepararEncaminhamentoComEvidencia(userId, id, autorizado);
     const atual = await demonstrativoDoUsuario(userId, id);
-    if (!atual || atual.d.exemplo || atual.hospital.exemplo || atual.d.tipo !== 'hospital' || !atual.d.nota_emitida_em ||
+    if (!atual || atual.d.exemplo || atual.hospital.exemplo || atual.d.tipo !== 'hospital' || atual.d.conferencia_documental || !atual.d.nota_emitida_em ||
       !atual.d.nota_numero || atual.d.nota_enviada_em || atual.d.contestacao_aberta) return null;
     const anexo = manual.anexo ?? await notaGuardada(userId, id);
     if (!anexo) return null;

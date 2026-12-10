@@ -517,61 +517,10 @@ function VisaoGeral({
         </div>
       </section>
 
-      <AutomationStatusCard automacao={estado.automacao} ocupado={automacaoOcupada} gerenciar={gerenciarAutomacao} verAutomacoes={() => irPara('automacoes')} />
-
-      {semHospital ? (
-        <div className="order-2 px-5 py-8 text-center sm:px-8 lg:mt-6 lg:rounded-[2rem] lg:bg-white lg:py-12 lg:ring-1 lg:ring-black/[0.05]">
-          <p className="text-lg font-semibold">Comece pelos hospitais onde você opera</p>
-          <div className="mt-4 flex flex-wrap justify-center gap-2">
-            <Botao onClick={() => irPara('cadastros')}>Cadastrar hospital</Botao>
-            <Botao tipo="secundario" ocupado={carregando} onClick={carregarExemplo}>
-              <Sparkles className="h-4 w-4" aria-hidden /> Ver com exemplo
-            </Botao>
-          </div>
-        </div>
-      ) : (
+      {!semHospital && (
         <>
-          {/* Atalhos: rolam de lado, de borda a borda, sem barra */}
-          <ul data-tour="medico-atalhos" className="order-3 flex gap-1 overflow-x-auto px-3 py-5 [scrollbar-width:none] sm:px-6 lg:mt-6 lg:flex-wrap lg:justify-between lg:gap-y-5 lg:rounded-[2rem] lg:bg-white lg:px-6 lg:py-7 lg:ring-1 lg:ring-black/[0.05] [&::-webkit-scrollbar]:hidden">
-            {atalhos.map(([rotulo, Icone, acao]) => (
-              <li key={rotulo} className="shrink-0">
-                <button type="button" onClick={acao} className="group flex w-[4.75rem] flex-col items-center gap-2 text-center text-xs font-medium text-neutral-800 lg:w-24 lg:text-sm">
-                  <span className="grid h-16 w-16 place-items-center rounded-full bg-neutral-100 text-medico transition group-hover:bg-neutral-200 group-active:scale-95">
-                    <Icone className="h-6 w-6" aria-hidden />
-                  </span>
-                  {rotulo}
-                </button>
-              </li>
-            ))}
-          </ul>
-
-          {faltam.length > 0 && !estado.hospitais.some((h) => h.exemplo) && (
-            <section className="order-4 mx-4 mt-2 rounded-[2rem] bg-medico/5 p-5 ring-1 ring-medico/15 sm:mx-6 lg:mx-0 lg:mt-6">
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="text-base font-semibold">Primeiros passos</h2>
-                <span className="text-xs font-medium text-neutral-500">
-                  {passos.length - faltam.length} de {passos.length}
-                </span>
-              </div>
-              <ol className="mt-3 space-y-1.5">
-                {passos.map((p) => (
-                  <li key={p.id}>
-                    <button type="button" onClick={() => (p.destino === 'inicio' ? (window.location.href = '/area-medica/inicio') : irPara(p.destino))} disabled={p.feito} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm ${p.feito ? 'text-neutral-400 line-through' : 'font-medium hover:bg-white'}`}>
-                      <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-bold ${p.feito ? 'bg-emerald-500 text-white' : 'bg-white text-medico ring-1 ring-medico/30'}`}>{p.feito ? '✓' : passos.indexOf(p) + 1}</span>
-                      <span className="flex-1">{p.titulo}</span>
-                      {!p.feito && <ArrowRight className="h-4 w-4 text-neutral-400" aria-hidden />}
-                    </button>
-                  </li>
-                ))}
-              </ol>
-              <a href="/area-medica/guia" className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-medico hover:underline">
-                Ver o guia e o vídeo de como usar <ArrowRight className="h-4 w-4" aria-hidden />
-              </a>
-            </section>
-          )}
-
           {/* Números: linhas simples */}
-          <ul className="order-5 mt-4 divide-y divide-neutral-200 border-y border-neutral-200 lg:mt-6 lg:grid lg:grid-cols-3 lg:gap-4 lg:divide-y-0 lg:border-0">
+          <ul className="order-1 mt-4 divide-y divide-neutral-200 border-y border-neutral-200 lg:mt-6 lg:grid lg:grid-cols-3 lg:gap-4 lg:divide-y-0 lg:border-0">
             {linhas.map((l) => (
               <li
                 key={l.rotulo}
@@ -579,14 +528,14 @@ function VisaoGeral({
                 tabIndex={0}
                 onClick={() => irPara(l.ir)}
                 onKeyDown={(e) => e.key === 'Enter' && irPara(l.ir)}
-                className="flex cursor-pointer items-center gap-2 px-5 py-4 transition hover:bg-neutral-50 sm:px-8 lg:flex-col lg:items-start lg:gap-4 lg:rounded-[2rem] lg:bg-white lg:p-6 lg:ring-1 lg:ring-black/[0.05] lg:hover:-translate-y-0.5 lg:hover:bg-white lg:hover:shadow-lg"
+                className="flex cursor-pointer items-center gap-2 px-5 py-4 transition hover:bg-neutral-50 sm:px-8 lg:flex-col lg:items-start lg:gap-4 lg:rounded-[2rem] lg:bg-white lg:px-2 lg:py-6 xl:px-5 2xl:px-6 lg:ring-1 lg:ring-black/[0.05] lg:hover:-translate-y-0.5 lg:hover:bg-white lg:hover:shadow-lg"
               >
                 <span className="flex min-w-0 flex-1 items-center gap-1 text-sm text-neutral-600" onClick={(e) => e.stopPropagation()}>
                   {l.rotulo} <Info>{l.info}</Info>
                 </span>
-                <button type="button" tabIndex={-1} className="flex items-center gap-2">
-                  <span className={`text-base font-semibold lg:text-3xl ${l.alerta ? 'text-red-600' : 'text-neutral-900'}`}>{l.valor}</span>
-                  <ArrowRight className="h-4 w-4 shrink-0 text-neutral-300" aria-hidden />
+                <button type="button" tabIndex={-1} className="flex min-w-0 max-w-full items-center gap-2 lg:gap-1">
+                  <span className={`min-w-0 text-base font-semibold [overflow-wrap:anywhere] xl:text-2xl 2xl:text-3xl ${l.alerta ? 'text-red-600' : 'text-neutral-900'}`}>{l.valor}</span>
+                  <ArrowRight className="h-4 w-4 shrink-0 text-neutral-300 lg:h-3 lg:w-3 xl:h-4 xl:w-4" aria-hidden />
                 </button>
               </li>
             ))}
@@ -594,7 +543,7 @@ function VisaoGeral({
 
           {/* O ciclo de cada mês: cirurgias do mês, demonstrativo no mês seguinte, nota e pagamento */}
           {ciclos.length > 0 && (
-            <section className="order-5 px-5 pb-2 pt-6 sm:px-8 lg:mt-6 lg:rounded-[2rem] lg:bg-white lg:p-6 lg:ring-1 lg:ring-black/[0.05]">
+            <section className="order-1 px-5 pb-2 pt-6 sm:px-8 lg:mt-6 lg:rounded-[2rem] lg:bg-white lg:p-6 lg:ring-1 lg:ring-black/[0.05]">
               <h2 className="flex items-center gap-1 text-base font-semibold">
                 Por mês{' '}
                 <Info>O hospital paga por mês: as cirurgias de um mês entram no demonstrativo que chega no fim do mês seguinte. Depois dele sai a nota, e o pagamento vem em seguida. Aqui você vê em que ponto cada mês está.</Info>
@@ -677,6 +626,61 @@ function VisaoGeral({
                   );
                 })}
               </ul>
+            </section>
+          )}
+        </>
+      )}
+
+      <AutomationStatusCard automacao={estado.automacao} ocupado={automacaoOcupada} gerenciar={gerenciarAutomacao} verAutomacoes={() => irPara('automacoes')} />
+
+      {semHospital ? (
+        <div className="order-2 px-5 py-8 text-center sm:px-8 lg:mt-6 lg:rounded-[2rem] lg:bg-white lg:py-12 lg:ring-1 lg:ring-black/[0.05]">
+          <p className="text-lg font-semibold">Comece pelos hospitais onde você opera</p>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <Botao onClick={() => irPara('cadastros')}>Cadastrar hospital</Botao>
+            <Botao tipo="secundario" ocupado={carregando} onClick={carregarExemplo}>
+              <Sparkles className="h-4 w-4" aria-hidden /> Ver com exemplo
+            </Botao>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Atalhos: rolam de lado, de borda a borda, sem barra */}
+          <ul data-tour="medico-atalhos" className="order-3 flex gap-1 overflow-x-auto px-3 py-5 [scrollbar-width:none] sm:px-6 lg:mt-6 lg:flex-wrap lg:justify-between lg:gap-y-5 lg:rounded-[2rem] lg:bg-white lg:px-6 lg:py-7 lg:ring-1 lg:ring-black/[0.05] [&::-webkit-scrollbar]:hidden">
+            {atalhos.map(([rotulo, Icone, acao]) => (
+              <li key={rotulo} className="shrink-0">
+                <button type="button" onClick={acao} className="group flex w-[4.75rem] flex-col items-center gap-2 text-center text-xs font-medium text-neutral-800 lg:w-24 lg:text-sm">
+                  <span className="grid h-16 w-16 place-items-center rounded-full bg-neutral-100 text-medico transition group-hover:bg-neutral-200 group-active:scale-95">
+                    <Icone className="h-6 w-6" aria-hidden />
+                  </span>
+                  {rotulo}
+                </button>
+              </li>
+            ))}
+          </ul>
+
+          {faltam.length > 0 && !estado.hospitais.some((h) => h.exemplo) && (
+            <section className="order-4 mx-4 mt-2 rounded-[2rem] bg-medico/5 p-5 ring-1 ring-medico/15 sm:mx-6 lg:mx-0 lg:mt-6">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-base font-semibold">Primeiros passos</h2>
+                <span className="text-xs font-medium text-neutral-500">
+                  {passos.length - faltam.length} de {passos.length}
+                </span>
+              </div>
+              <ol className="mt-3 space-y-1.5">
+                {passos.map((p) => (
+                  <li key={p.id}>
+                    <button type="button" onClick={() => (p.destino === 'inicio' ? (window.location.href = '/area-medica/inicio') : irPara(p.destino))} disabled={p.feito} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm ${p.feito ? 'text-neutral-400 line-through' : 'font-medium hover:bg-white'}`}>
+                      <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-bold ${p.feito ? 'bg-emerald-500 text-white' : 'bg-white text-medico ring-1 ring-medico/30'}`}>{p.feito ? '✓' : passos.indexOf(p) + 1}</span>
+                      <span className="flex-1">{p.titulo}</span>
+                      {!p.feito && <ArrowRight className="h-4 w-4 text-neutral-400" aria-hidden />}
+                    </button>
+                  </li>
+                ))}
+              </ol>
+              <a href="/area-medica/guia" className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-medico hover:underline">
+                Ver o guia e o vídeo de como usar <ArrowRight className="h-4 w-4" aria-hidden />
+              </a>
             </section>
           )}
 

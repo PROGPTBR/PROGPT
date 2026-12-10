@@ -35,8 +35,8 @@ export async function obterAutomacao(userId: string, estado: EstadoBase, integra
   const [config, atividades, outbox, entradas] = await Promise.all([
     db.from('medico_automacao_config').select('estado, proxima_execucao_em, ultima_execucao_em, ultimo_resultado, ultimo_resumo, ultimo_erro, lock_expira_em').eq('user_id', userId).maybeSingle(),
     db.from('medico_automacao_atividades').select('id, execucao_id, automacao, descricao, resultado, status, created_at').eq('user_id', userId).order('created_at', { ascending: false }).limit(50),
-    db.from('medico_outbox').select('id, acao, status, criado_em, enviado_em, modo_envio_nota').eq('user_id', userId).order('criado_em', { ascending: false }).limit(20),
-    db.from('medico_entradas').select('id, recebido_em, tratado_em, referencia_outbox, tipo:leitura->>tipo')
+    db.from('medico_outbox').select('id, acao, status, criado_em, enviado_em, modo_envio_nota, suspensa_em, retomada_em').eq('user_id', userId).order('criado_em', { ascending: false }).limit(20),
+    db.from('medico_entradas').select('id, recebido_em, tratado_em, referencia_outbox, tipo:leitura->>tipo, duplicado:leitura->>duplicado')
       .eq('user_id', userId).eq('canal', 'email').order('recebido_em', { ascending: false }).limit(20),
   ]);
   if (config.error) throw new Error(`[medico/automacao] leitura falhou: ${config.error.message}`);
@@ -64,7 +64,11 @@ export async function obterAutomacao(userId: string, estado: EstadoBase, integra
     id: item.id, execucao_id: '', automacao: 'E-mail', descricao: tipoDoEnvio(item) === 'envio_autorizado'
       ? 'Encaminhamento de nota conferida manualmente'
       : item.modo_envio_nota === 'manual_imediato' ? 'Envio manual de nota' : acoes[item.acao] ?? 'Envio',
-    resultado: rotulos[item.status] ?? '', status: item.status === 'enviado' ? 'sucesso' : 'atencao',
+    resultado: item.suspensa_em && !item.retomada_em && ['pendente', 'enviado'].includes(item.status)
+      ? item.status === 'enviado' ? 'SMTP aceitou a cobrança das cirurgias elegíveis. Outros procedimentos aguardam conferência.'
+        : 'Suspensa: demonstrativo relacionado em conferência.'
+      : item.retomada_em && item.status === 'enviado' ? 'Retomada após a conferência. E-mail aceito pelo SMTP.' : rotulos[item.status] ?? '',
+    status: item.status === 'enviado' ? 'sucesso' : 'atencao',
     created_at: item.enviado_em ?? item.criado_em,
   }));
   const verificacoes = ((atividades.data ?? []) as AutomationActivity[]).map((a) =>
@@ -72,8 +76,9 @@ export async function obterAutomacao(userId: string, estado: EstadoBase, integra
   );
   const recebidas: AutomationActivity[] = (entradas.data ?? []).filter((item) => !!item.tipo || !!item.referencia_outbox).map((item) => ({
     id: item.id, execucao_id: '', automacao: 'Recebimento',
-    descricao: item.tipo === 'nota' ? 'Nota recebida' : item.referencia_outbox ? 'Resposta recebida' : 'Documento recebido',
-    resultado: item.tratado_em ? 'Processado.' : 'Aguardando conferência.', status: item.tratado_em ? 'sucesso' : 'atencao',
+    descricao: item.duplicado === 'true' ? 'Demonstrativo duplicado' : item.tipo === 'nota' ? 'Nota recebida' : item.referencia_outbox ? 'Resposta recebida' : 'Documento recebido',
+    resultado: item.duplicado === 'true' ? 'O original já foi processado.' : item.tratado_em ? 'Processado.' : 'Aguardando conferência.',
+    status: item.tratado_em ? 'sucesso' : 'atencao',
     created_at: item.tratado_em ?? item.recebido_em,
   }));
 

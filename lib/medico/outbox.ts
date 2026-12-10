@@ -17,7 +17,7 @@ const valido = (email: string) => /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(
 const cobrancaDeNota = (acao: AcaoOutbox) => acao === 'cobranca_pagamento' || acao === 'cobranca_divergencia';
 
 function envioPermitido(userId: string, acao: AcaoOutbox, manual: boolean, autorizado = false) {
-  if (manual) return acao === 'pedido_nota' || acao === 'envio_nota';
+  if (manual) return acao === 'pedido_nota' || acao === 'envio_nota' || acao === 'cobranca_demonstrativo';
   return medicoEhPiloto(userId) && financeiraHabilitada(acao === 'envio_nota' && autorizado ? 'envio_autorizado' : acao);
 }
 
@@ -75,6 +75,7 @@ export type MensagemOutbox = Mensagem & {
   cirurgiasSemDemonstrativo?: string[];
   anexo?: { nome: string; buf: Buffer; mime: string };
   emRespostaA?: string;
+  cc?: string;
   saldoCentavos?: number;
   conferirAntesDoSmtp?: () => Promise<boolean>;
 };
@@ -117,6 +118,7 @@ export async function enviarPelaFila(
   const reservaToken = randomUUID();
   const reserva = await db.from('medico_outbox').update({
     status: 'processando', iniciado_em: 'now', reserva_token: reservaToken, tentativas,
+    ...(acao === 'cobranca_demonstrativo' ? { cobranca_manual: manual } : {}),
   }).eq('id', atual.data.id).eq('user_id', userId).eq('status', 'pendente')
     .eq('tentativas', atual.data.tentativas).select('id').maybeSingle();
   if (reserva.error) throw new RegraMedica('Não foi possível reservar o envio.');
@@ -197,7 +199,7 @@ export async function enviarPelaFila(
   let provedorId: string;
   try {
     const info = await smtp.sendMail({
-      to: mensagem.para.trim(), from, replyTo, subject: `${mensagem.assunto} [2B-${reserva.data.id}]`,
+      to: mensagem.para.trim(), from, replyTo, cc: mensagem.cc, subject: `${mensagem.assunto} [2B-${reserva.data.id}]`,
       messageId: `<${reserva.data.id}@2bsupply.ia.br>`,
       text: mensagem.corpo,
       attachments: mensagem.anexo ? [{ filename: mensagem.anexo.nome, content: mensagem.anexo.buf, contentType: mensagem.anexo.mime }] : undefined,

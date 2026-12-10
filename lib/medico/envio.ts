@@ -1,11 +1,9 @@
 import { sendEmail } from '@/lib/email/client';
 
 import { enviarDocumento, enviarTexto, estadoDaInstancia, instanciaDoMedico, numeroLimpo, whatsappConfigurado } from './evolution';
-import { paraCobrar } from './conciliacao';
-import { cobranca, cobrancaAoPaciente, pedidoDeNota, pedidoDeNotaDireto, type Mensagem } from './mensagens';
+import { cobrancaAoPaciente, pedidoDeNota, pedidoDeNotaDireto, type Mensagem } from './mensagens';
 import { notaGuardada } from './documentos';
-import { nomeDoArquivo, planilhaDePendencias } from './planilha-pendencias';
-import { atualizarDemonstrativo, carregarEstado, registrarCobranca, RegraMedica } from './service';
+import { atualizarDemonstrativo, carregarEstado, RegraMedica } from './service';
 import { aliasDoMedico } from './integracoes';
 
 // Envio automático da Área Médica (sub-projeto 101): o sistema manda o e-mail
@@ -25,6 +23,11 @@ export async function enviarMensagem(
   pedido: { tipo: TipoDeEnvio; canal: 'email' | 'whatsapp'; id: string; corpo?: string; anexo?: Anexo | null },
   hoje: string,
 ): Promise<void> {
+  if (pedido.tipo === 'cobranca_hospital') {
+    if (pedido.canal !== 'email') throw new RegraMedica('A cobrança do hospital é enviada por e-mail.');
+    const { enviarCobrancaHospitalManual } = await import('./faturamento-automatico');
+    return enviarCobrancaHospitalManual(userId, pedido.id, pedido.corpo);
+  }
   const estado = await carregarEstado(userId);
   const { config } = estado;
 
@@ -32,41 +35,27 @@ export async function enviarMensagem(
   let aoConcluir: () => Promise<unknown>;
   let anexo = pedido.anexo ?? null;
 
-  if (pedido.tipo === 'cobranca_hospital') {
-    const hospital = estado.hospitais.find((h) => h.id === pedido.id);
-    const abertas = paraCobrar(estado.cirurgias, estado.demonstrativos, pedido.id, hoje, estado.hospitais);
-    if (!hospital || abertas.length === 0) throw new RegraMedica('Não há cirurgias pendentes nesse hospital.');
-    mensagem = cobranca(abertas, hospital, config);
-    // A cobrança vai sempre na planilha de pendências, o modelo que o hospital exige.
-    anexo = {
-      nome: nomeDoArquivo(hospital, config, hoje),
-      buf: await planilhaDePendencias(abertas, config),
-      mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    };
-    aoConcluir = () => registrarCobranca(userId, abertas, hoje);
-  } else {
-    const d = estado.demonstrativos.find((x) => x.id === pedido.id);
-    const hospital = d && estado.hospitais.find((h) => h.id === d.hospital_id);
-    if (!d || !hospital) throw new RegraMedica('Registro não encontrado.');
-    if (pedido.tipo === 'pedido_nota') {
-      if (d.tipo === 'hospital' && pedido.canal === 'email') {
-        const { pedirNotaHospitalAgora } = await import('./outbox');
-        return pedirNotaHospitalAgora(userId, d.id, pedido.corpo);
-      }
-      mensagem = d.tipo === 'direto' ? pedidoDeNotaDireto(d, hospital, config) : pedidoDeNota(d, hospital, config);
-      aoConcluir = () => atualizarDemonstrativo(userId, d.id, { nota_pedida_em: hoje });
-    } else if (pedido.tipo === 'envio_nota' && d.tipo === 'hospital') {
-      if (pedido.canal !== 'email') throw new RegraMedica('A nota do hospital é enviada por e-mail.');
-      const { encaminharNota } = await import('./faturamento-automatico');
-      const resultado = await encaminharNota(userId, d.id, { replyTo: config.medico_email, anexo: anexo ?? undefined, corpo: pedido.corpo });
-      if (resultado !== 'enviado') throw new RegraMedica('Confira a nota vinculada, os contatos e o histórico antes de tentar outro envio.');
-      return;
-    } else if (pedido.tipo === 'cobranca_paciente' && d.tipo === 'direto') {
-      mensagem = cobrancaAoPaciente(d, config);
-      aoConcluir = () => atualizarDemonstrativo(userId, d.id, { nota_enviada_em: hoje });
-    } else {
-      throw new RegraMedica('Esse envio não vale para este registro.');
+  const d = estado.demonstrativos.find((x) => x.id === pedido.id);
+  const hospital = d && estado.hospitais.find((h) => h.id === d.hospital_id);
+  if (!d || !hospital) throw new RegraMedica('Registro não encontrado.');
+  if (pedido.tipo === 'pedido_nota') {
+    if (d.tipo === 'hospital' && pedido.canal === 'email') {
+      const { pedirNotaHospitalAgora } = await import('./outbox');
+      return pedirNotaHospitalAgora(userId, d.id, pedido.corpo);
     }
+    mensagem = d.tipo === 'direto' ? pedidoDeNotaDireto(d, hospital, config) : pedidoDeNota(d, hospital, config);
+    aoConcluir = () => atualizarDemonstrativo(userId, d.id, { nota_pedida_em: hoje });
+  } else if (pedido.tipo === 'envio_nota' && d.tipo === 'hospital') {
+    if (pedido.canal !== 'email') throw new RegraMedica('A nota do hospital é enviada por e-mail.');
+    const { encaminharNota } = await import('./faturamento-automatico');
+    const resultado = await encaminharNota(userId, d.id, { replyTo: config.medico_email, anexo: anexo ?? undefined, corpo: pedido.corpo });
+    if (resultado !== 'enviado') throw new RegraMedica('Confira a nota vinculada, os contatos e o histórico antes de tentar outro envio.');
+    return;
+  } else if (pedido.tipo === 'cobranca_paciente' && d.tipo === 'direto') {
+    mensagem = cobrancaAoPaciente(d, config);
+    aoConcluir = () => atualizarDemonstrativo(userId, d.id, { nota_enviada_em: hoje });
+  } else {
+    throw new RegraMedica('Esse envio não vale para este registro.');
   }
 
   // Sem anexo escolhido na hora, a nota guardada no recebimento vai junto.

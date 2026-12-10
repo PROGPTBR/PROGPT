@@ -237,7 +237,7 @@ export type Cirurgia = {
   procedimento: string;
   convenio: string;
   valor: number | null;
-  origem: 'manual' | 'whatsapp' | 'demonstrativo' | 'upload';
+  origem: 'manual' | 'whatsapp' | 'demonstrativo' | 'upload' | 'email';
   demonstrativo_id: string | null;
   cobrada_em: string | null;
   /** Papel na cirurgia (cirurgião, 1º auxiliar...) e o número de registro da descrição cirúrgica. */
@@ -274,6 +274,7 @@ export type ItemDemonstrativo = {
 };
 
 export type Demonstrativo = {
+  conferencia_documental?: boolean;
   id: string;
   hospital_id: string;
   referencia: string;

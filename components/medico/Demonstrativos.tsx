@@ -18,6 +18,15 @@ import { ImportadorDocumentos } from './ImportadorDocumentos';
 // Demonstrativos e notas: cada demonstrativo que o hospital manda percorre
 // recebido → nota pedida ao contador → nota emitida → nota enviada → pago.
 
+const SITUACAO_LINHA: Record<string, string> = {
+  conciliada: 'Conciliada',
+  divergencia_de_valores: 'Divergência de valores',
+  informacoes_insuficientes: 'Informações insuficientes',
+  correspondencia_ambigua: 'Correspondência ambígua',
+  ja_conciliada: 'Cirurgia já conciliada',
+  aguarda_realizacao: 'Aguardando confirmação na Agenda',
+};
+
 const COR_ETAPA: Record<Etapa, 'amarelo' | 'azul' | 'verde'> = {
   recebido: 'amarelo',
   nota_pedida: 'azul',
@@ -92,7 +101,7 @@ export function Demonstrativos(props: PropsDaAba & { abrir?: string | null }) {
                 <ul className="space-y-1">
                   {e.leitura.linhas.map((linha, i) => (
                     <li key={i} className="text-muted-foreground">
-                      {[linha.registro, linha.hospital, linha.competencia, linha.data && dataBr(linha.data), linha.paciente, linha.procedimento,
+                      {[SITUACAO_LINHA[e.leitura?.processamento_linhas?.[i]?.situacao ?? ''], linha.registro, linha.hospital, linha.competencia, linha.data && dataBr(linha.data), linha.paciente, linha.procedimento,
                         linha.previsto !== null && `Previsto: ${brl(linha.previsto)}`,
                         linha.autorizado !== null && `Autorizado: ${brl(linha.autorizado)}`,
                         linha.pago !== null && `Pago no documento: ${brl(linha.pago)}`].filter(Boolean).join(' · ')}
@@ -103,11 +112,12 @@ export function Demonstrativos(props: PropsDaAba & { abrir?: string | null }) {
             )}
           </div>
           <div className="flex flex-wrap gap-2">
-            <Botao tipo="secundario" onClick={() => void enviar('POST', '/entradas', { ids: [e.id] }, 'E-mail descartado.')}>
+            {!e.leitura?.demonstrativo_aplicado && <Botao tipo="secundario" onClick={() => void enviar('POST', '/entradas', { ids: [e.id] }, 'E-mail descartado.')}>
               Descartar
-            </Botao>
+            </Botao>}
             {!processando && <Botao tipo="secundario" onClick={() => void enviar('PATCH', '/entradas', { id: e.id }, 'Conferência do e-mail concluída.')}>{e.leitura ? 'Reprocessar' : 'Ler e-mail e anexos'}</Botao>}
-            {!processando && (!e.leitura || ['autorizacao', 'complementar'].includes(e.leitura.tipo)) &&
+            {e.leitura?.demonstrativo_aplicado && <a className="underline" href={`#demonstrativo-${e.leitura.demonstrativo_aplicado}`}>Ver demonstrativo em conferência</a>}
+            {!processando && !e.leitura?.demonstrativo_aplicado && (!e.leitura || ['autorizacao', 'complementar'].includes(e.leitura.tipo)) &&
               <Botao onClick={() => setConferindo(e)}>Conferir demonstrativo</Botao>}
           </div>
         </div>
@@ -272,7 +282,8 @@ function CartaoDoDemonstrativo({ d, estado, hoje, enviar, recarregar }: PropsDaA
           </Botao>}
         </div>
       )}
-      {etapa !== 'pago' && (
+      {d.conferencia_documental && <p className="mt-3 text-sm text-amber-800">Faturamento suspenso até a conferência do demonstrativo.</p>}
+      {etapa !== 'pago' && !d.conferencia_documental && (
         <div className="mt-4">
           <p className="sr-only">Agora: {(direto ? PROXIMO_PASSO_DIRETO : PROXIMO_PASSO)[etapa]}</p>
           {etapa === 'recebido' && <Botao onClick={() => setMensagem('pedido')}>Pedir a nota ao contador</Botao>}
@@ -436,6 +447,7 @@ function NovoDemonstrativo({ estado, hoje, enviar, onFechar, entrada }: PropsDaA
   const [importar, setImportar] = useState(false);
   const [lendo, setLendo] = useState(false);
   const [salvando, setSalvando] = useState(false);
+  const [criarFaltantes, setCriarFaltantes] = useState(false);
   const [itens, setItens] = useState<ItemLido[] | null>(() => {
     const linhas = entrada?.leitura?.linhas;
     if (!linhas?.length || new Set(linhas.map((l) => l.hospital).filter(Boolean)).size > 1
@@ -477,6 +489,7 @@ function NovoDemonstrativo({ estado, hoje, enviar, onFechar, entrada }: PropsDaA
       valor_total: total,
       itens,
       entrada_id: entrada?.id,
+      criar_faltantes: criarFaltantes,
     });
     setSalvando(false);
     if (!r) return;
@@ -555,26 +568,38 @@ function NovoDemonstrativo({ estado, hoje, enviar, onFechar, entrada }: PropsDaA
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {(hospitalId ? casados : itens.map((i) => ({ ...i, cirurgia_id: null }))).map((i, k) => (
-                    <tr key={k}>
+                  {(hospitalId ? casados : itens.map((i) => ({ ...i, cirurgia_id: null }))).map((i, k) => {
+                    const candidatas = estado.cirurgias.filter((c) => c.hospital_id === hospitalId && c.data === i.data
+                      && c.paciente.trim().toLowerCase() === i.paciente.trim().toLowerCase()
+                      && (!c.procedimento || c.procedimento.trim().toLowerCase() === i.procedimento.trim().toLowerCase())
+                      && (!c.registro || !i.registro || c.registro.trim().toLowerCase() === i.registro.trim().toLowerCase()));
+                    const unica = candidatas.length === 1 ? candidatas[0] : undefined;
+                    return <tr key={k}>
                       <td className={`${TD} whitespace-nowrap`}>{dataBr(i.data)}</td>
                       <td className={`${TD} whitespace-nowrap font-medium`}>{i.paciente}</td>
                       <td className={TD}>{i.procedimento}</td>
                       <td className={`${TD} whitespace-nowrap text-right`}>{brl(i.valor)}</td>
                       <td className={TD}>
-                        {!hospitalId ? null : i.cirurgia_id ? (
-                          <Selo cor="verde">Bate com a sua lista</Selo>
-                        ) : i.data ? (
-                          <Selo cor="azul">Sem cirurgia correspondente</Selo>
-                        ) : (
-                          <Selo cor="amarelo">Sem data, não conferida</Selo>
-                        )}
+                        {!ItemDemonstrativoSchema.safeParse(i).success ? <Selo cor="amarelo">Informações insuficientes</Selo>
+                          : !hospitalId ? null
+                          : candidatas.length > 1 ? <Selo cor="amarelo">Correspondência ambígua</Selo>
+                          : unica?.demonstrativo_id ? <Selo cor="amarelo">Cirurgia já conciliada</Selo>
+                          : unica && unica.valor != null && i.valor != null && Math.abs(unica.valor - i.valor) > 0.005
+                            ? <Selo cor="amarelo">Divergência de valores</Selo>
+                          : i.cirurgia_id ? <Selo cor="verde">Bate com a sua lista</Selo>
+                          : <Selo cor="azul">Cirurgia não cadastrada</Selo>}
                       </td>
-                    </tr>
-                  ))}
+                    </tr>;
+                  })}
                 </tbody>
               </table>
             </div>
+            {itensValidos && hospitalId && casados.some((i) => !i.cirurgia_id) && (
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={criarFaltantes} onChange={(e) => setCriarFaltantes(e.target.checked)} />
+                Criar as cirurgias faltantes com os dados do demonstrativo
+              </label>
+            )}
             {deFora.length > 0 && (
               <div className="rounded-xl bg-red-500/10 px-3 py-2 text-red-800 dark:text-red-200">
                 <p className="font-medium">

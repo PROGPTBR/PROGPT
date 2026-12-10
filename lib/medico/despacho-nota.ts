@@ -35,7 +35,7 @@ export async function prepararEncaminhamentoComEvidencia(userId: string, id: str
   const [alvo, [evidencia]] = await Promise.all([demonstrativoDoUsuario(userId, id), evidenciasDeNotas(userId, [id])]);
   if (!alvo || !evidencia || evidencia.modo !== (autorizado ? 'manual' : 'independente')) return null;
   const { d, hospital } = alvo;
-  if (d.exemplo || hospital.exemplo || d.tipo !== 'hospital' || !d.nota_emitida_em || !d.nota_numero
+  if (d.conferencia_documental || d.exemplo || hospital.exemplo || d.tipo !== 'hospital' || !d.nota_emitida_em || !d.nota_numero
       || d.nota_enviada_em || d.contestacao_aberta || (!autorizado && (!hospital.encaminhar_nota_auto || !d.chave_fiscal))) return null;
   const mensagem = envioDaNota(d, hospital, { medico_nome: '' } as MedicoConfig);
   const destino = mensagem.para.trim().toLowerCase();
@@ -72,7 +72,7 @@ export async function prepararEncaminhamentoComEvidencia(userId: string, id: str
     ]);
     if (!atual || !registro || agenda.error || agenda.data?.estado !== 'ativa' || documento.error || !documento.data
         || atual.d.exemplo || atual.hospital.exemplo || atual.d.tipo !== 'hospital'
-        || atual.d.nota_enviada_em || atual.d.contestacao_aberta
+        || atual.d.conferencia_documental || atual.d.nota_enviada_em || atual.d.contestacao_aberta
         || registro.documento_id !== evidencia.documento_id || registro.sha256 !== evidencia.sha256
         || registro.modo !== evidencia.modo || atual.d.hospital_id !== d.hospital_id
         || atual.d.nota_numero !== d.nota_numero || atual.d.nota_emitida_em !== d.nota_emitida_em

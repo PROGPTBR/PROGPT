@@ -204,7 +204,8 @@ function LinhaDoHospital({ h, enviar, homonimo }: { h: Hospital; enviar: PropsDa
         <summary>Regras de automação</summary>
         <div className="my-2 grid gap-2 sm:grid-cols-2">
           <label><input type="checkbox" checked={regras.encaminhar_nota_auto} onChange={(e) => setRegras({ ...regras, encaminhar_nota_auto: e.target.checked })} /> Autorizar encaminhamento de nota vinculada</label>
-          <label><input type="checkbox" checked={regras.cobrar_auto} onChange={(e) => setRegras({ ...regras, cobrar_auto: e.target.checked })} /> Autorizar cobrança de notas com saldo vencido</label>
+          <p className="text-xs text-neutral-500">Conforme as automações habilitadas, essa opção permite solicitar demonstrativos pendentes, questionar divergências e cobrar notas com saldo vencido.</p>
+          <label><input type="checkbox" checked={regras.cobrar_auto} onChange={(e) => setRegras({ ...regras, cobrar_auto: e.target.checked })} /> Autorizar e-mails automáticos de cobrança ao hospital</label>
           {([
             ['cobrar_tolerancia', 'Dias após o vencimento', 1, 60], ['cobrar_intervalo', 'Intervalo de cobrança (dias)', 1, 90],
             ['cobrar_limite', 'Limite de cobranças', 1, 10], ['contador_prazo', 'Prazo para emissão da nota (dias)', 1, 60],

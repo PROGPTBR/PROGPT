@@ -10,6 +10,7 @@ import { Botao, brl, CAMPO, dataBr, Janela, ROTULO, Selo, TD, TH, type PropsDaAb
 
 const COR = {
   novo: 'verde',
+  complementar: 'azul',
   duplicado: 'azul',
   incompleto: 'amarelo',
   divergente: 'vermelho',
@@ -18,6 +19,7 @@ const COR = {
 
 const ROTULOS = {
   novo: 'Novo',
+  complementar: 'Complementar cirurgia',
   duplicado: 'Já cadastrado',
   incompleto: 'Informação incompleta',
   divergente: 'Dados divergentes',

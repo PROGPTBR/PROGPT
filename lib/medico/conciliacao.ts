@@ -250,7 +250,7 @@ export function limiteDoDemonstrativo(data: string, hospital?: Pick<Hospital, 'd
 /** O hospital já mandou um demonstrativo que cobria o mês desta cirurgia (ou depois), e ela não veio nele. */
 export function ficouDeFora(c: Cirurgia, demonstrativos: Demonstrativo[]): boolean {
   const inicioDoMes = `${c.data.slice(0, 7)}-01`;
-  return demonstrativos.some((d) => d.tipo !== 'direto' && d.hospital_id === c.hospital_id && d.recebido_em > c.data && d.itens.some((i) => !!i.data && i.data >= inicioDoMes));
+  return demonstrativos.some((d) => !d.conferencia_documental && d.tipo !== 'direto' && d.hospital_id === c.hospital_id && d.recebido_em > c.data && d.itens.some((i) => !!i.data && i.data >= inicioDoMes));
 }
 
 /** A cirurgia já deveria ter sido paga: ficou de fora de um demonstrativo, ou o prazo dele passou. */

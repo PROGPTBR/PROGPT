@@ -120,6 +120,66 @@ describe('Área Médica (tela)', () => {
     expect(screen.getByText(/Dados de exemplo/)).toBeTruthy();
   });
 
+  it('agrupa os indicadores antes dos atalhos e dos primeiros passos, mantendo suas ações', () => {
+    const estado = estadoDeExemplo();
+    estado.hospitais = estado.hospitais.map((hospital) => ({ ...hospital, exemplo: false }));
+    estado.config.inicio_status = 'pulado';
+    render(<AreaMedicaRoot estadoInicial={estado} hoje={HOJE} abaInicial="visao" />);
+
+    const saldo = screen.getByText('A receber').closest('section')!;
+    const indicadores = screen.getByText('Recebido neste mês').closest('ul')!;
+    const mensal = screen.getByRole('heading', { name: /^Por mês/ }).closest('section')!;
+    const atalhos = screen.getByRole('button', { name: 'Importar cirurgias' }).closest('ul')!;
+    const passos = screen.getByRole('heading', { name: 'Primeiros passos' }).closest('section')!;
+
+    expect(saldo.nextElementSibling).toBe(indicadores);
+    expect(indicadores.nextElementSibling).toBe(mensal);
+    expect(mensal.compareDocumentPosition(atalhos) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(atalhos.nextElementSibling).toBe(passos);
+    expect(Array.from(indicadores.children).map((item) => item.querySelector('span')?.textContent))
+      .toEqual(['Recebido neste mês ', 'Cirurgias sem pagamento ', 'Pago a menos ']);
+    for (const rotulo of ['Recebido neste mês', 'Cirurgias sem pagamento', 'Pago a menos']) {
+      expect(screen.getAllByText(rotulo)).toHaveLength(1);
+    }
+    expect(within(passos).getByRole('list').children).toHaveLength(7);
+    expect(within(passos).getByRole('link', { name: /Ver o guia/ }).getAttribute('href')).toBe('/area-medica/guia');
+
+    const semPagamento = within(indicadores).getByRole('button', { name: /^Cirurgias sem pagamento/ });
+    fireEvent.click(within(semPagamento).getByRole('button', { name: 'Saiba mais' }));
+    expect(screen.getByRole('tooltip').textContent).toContain('Cirurgias que já deveriam ter sido pagas');
+    expect(within(semPagamento).getByRole('button', { name: '2' })).toBeTruthy();
+
+    const mes = within(mensal).getAllByRole('button', { expanded: false }).find((botao) => botao.textContent?.includes('cirurgia'))!;
+    fireEvent.click(mes);
+    expect(mes.getAttribute('aria-expanded')).toBe('true');
+    expect(within(mensal).getByRole('button', { name: 'Abrir em Cirurgias' })).toBeTruthy();
+
+    fireEvent.keyDown(semPagamento, { key: 'Enter' });
+    expect(new URL(window.location.href).searchParams.get('aba')).toBe('pendencias');
+  });
+
+  it('oculta os primeiros passos quando estão completos e os exibe se uma etapa voltar a ficar pendente', async () => {
+    const estado = estadoDeExemplo();
+    estado.hospitais = estado.hospitais.map((hospital) => ({ ...hospital, exemplo: false }));
+    estado.cirurgias = estado.cirurgias.map((cirurgia) => ({ ...cirurgia, exemplo: false }));
+    estado.demonstrativos = estado.demonstrativos.map((demonstrativo) => ({ ...demonstrativo, exemplo: false }));
+    estado.config = { ...estado.config, inicio_status: 'respondido', medico_email: 'medico@example.test', whatsapp_numero: '5511999999999' };
+    const fetchAnterior = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...estado.automacao, status: 'pausada' })));
+
+    try {
+      render(<AreaMedicaRoot estadoInicial={estado} hoje={HOJE} abaInicial="visao" />);
+      expect(screen.queryByRole('heading', { name: 'Primeiros passos' })).toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Pausar' }));
+      const passos = (await screen.findByRole('heading', { name: 'Primeiros passos' })).closest('section')!;
+      expect(within(passos).getByText('5 de 6')).toBeTruthy();
+      expect((within(passos).getByRole('button', { name: /Ative sua automação/ }) as HTMLButtonElement).disabled).toBe(false);
+    } finally {
+      vi.stubGlobal('fetch', fetchAnterior);
+    }
+  });
+
   it('percorre as abas: cirurgias, demonstrativos (com o e-mail ao contador) e pendências (com a cobrança)', () => {
     render(<AreaMedicaRoot estadoInicial={estadoDeExemplo()} hoje={HOJE} abaInicial="visao" />);
     const abas = screen.getByRole('navigation', { name: 'Seções da Área Médica' });

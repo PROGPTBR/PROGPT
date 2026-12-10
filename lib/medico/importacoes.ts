@@ -14,7 +14,7 @@ export const LIMITE_ARQUIVOS_IMPORTACAO = 10;
 export const LIMITE_XLSX_LEITURA = 5 * 1024 * 1024;
 
 export type TipoImportacao = 'cirurgias' | 'demonstrativo';
-export type SituacaoLinhaImportada = 'novo' | 'duplicado' | 'incompleto' | 'divergente' | 'necessita_conferencia';
+export type SituacaoLinhaImportada = 'novo' | 'duplicado' | 'complementar' | 'incompleto' | 'divergente' | 'necessita_conferencia';
 
 export type LinhaPreviaImportacao = LinhaDocumento & {
   situacao: SituacaoLinhaImportada;
@@ -110,6 +110,18 @@ function previaDasLinhas(leitura: LeituraDocumento, tipo: TipoImportacao, hospit
     if (tipo === 'cirurgias' && cirurgia) {
       if (cirurgia.valor !== null && linha.previsto !== null && Math.abs(cirurgia.valor - linha.previsto) > 0.005) {
         return { ...linha, situacao: 'divergente', motivo: 'Já existe uma cirurgia correspondente com valor previsto diferente.' };
+      }
+      if (cirurgia.origem === 'demonstrativo') {
+        if ((cirurgia.registro && linha.registro && cirurgia.registro.trim().toLowerCase() !== linha.registro.trim().toLowerCase())
+          || (cirurgia.convenio && linha.convenio && cirurgia.convenio.trim().toLowerCase() !== linha.convenio.trim().toLowerCase())) {
+          return { ...linha, situacao: 'divergente', motivo: 'A guia ou o convênio diverge do cadastro existente.' };
+        }
+        if ((cirurgia.valor === null && linha.previsto !== null) || (!cirurgia.registro && linha.registro)
+          || (!cirurgia.convenio && linha.convenio) || (!cirurgia.competencia && linha.competencia)
+          || (['hora', 'funcao', 'atendimento', 'carteirinha', 'senha', 'tuss', 'observacao'] as const)
+            .some((campo) => !cirurgia[campo] && linha[campo])) {
+          return { ...linha, situacao: 'complementar', motivo: 'Os campos vazios serão completados na cirurgia existente.' };
+        }
       }
       return { ...linha, situacao: 'duplicado', motivo: 'A cirurgia já está cadastrada e não será criada novamente.' };
     }
@@ -213,7 +225,7 @@ export async function criarPreviaImportacao(userId: string, arquivo: Arquivo, co
   const [documentoResult, cirurgiasResult] = await Promise.all([
     db.from('medico_documentos').select(CAMPOS_DOCUMENTO)
       .eq('user_id', userId).eq('id', documentoId).maybeSingle(),
-    db.from('medico_cirurgias').select('id, hospital_id, data, paciente, procedimento, registro, valor, demonstrativo_id, confirmar, cancelada_em')
+    db.from('medico_cirurgias').select('id, hospital_id, data, paciente, procedimento, registro, convenio, competencia, origem, hora, funcao, atendimento, carteirinha, senha, tuss, observacao, valor, demonstrativo_id, confirmar, cancelada_em')
       .eq('user_id', userId).eq('hospital_id', contexto.hospital_id).limit(2_000),
   ]);
   if (documentoResult.error || !documentoResult.data) throw new RegraMedica('O arquivo já não está disponível para confirmação.');
@@ -313,6 +325,7 @@ export async function confirmarImportacao(userId: string, id: string) {
   if (aplicado.error?.message === 'cobranca_demonstrativo_em_despacho') {
     throw new RegraMedica('A solicitação de demonstrativo está em envio. Confirme a importação após a conclusão.');
   }
+  if (aplicado.error?.message === 'conflito_importacao_cirurgia') throw new RegraMedica('A planilha contém dados que divergem do cadastro. Confira a cirurgia existente.');
   if (aplicado.error?.code === 'P0001') throw new RegraMedica('Há duplicidades, correspondências ambíguas ou divergências. Confira as linhas antes de tentar novamente.');
   if (aplicado.error?.code === '22023') throw new RegraMedica('Confira os campos obrigatórios e os valores de cada linha.');
   throw new Error(`Não foi possível aplicar a importação: ${aplicado.error?.message ?? 'resultado inválido'}`);

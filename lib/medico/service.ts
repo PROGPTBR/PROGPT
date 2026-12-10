@@ -35,7 +35,7 @@ const HOSPITAL = 'id, nome, email, cnpj, razao_social, emails_demonstrativos, em
 const CIRURGIA =
   'id, hospital_id, data, competencia, paciente, procedimento, convenio, valor, origem, demonstrativo_id, cobrada_em, funcao, registro, atendimento, carteirinha, senha, tuss, hora, confirmar, cancelada_em, historico_agenda, cobrancas, observacao, exemplo';
 const DEMONSTRATIVO =
-  'id, hospital_id, referencia, recebido_em, valor_total, itens, nota_pedida_em, nota_numero, nota_emitida_em, nota_liquido, nota_enviada_em, vencimento_em, contestacao_aberta, chave_fiscal, pago_em, valor_pago, recebido_alocado, ultimo_credito_em, exemplo, tipo, pagador_nome, pagador_documento, pagador_contato';
+  'id, hospital_id, referencia, recebido_em, valor_total, itens, nota_pedida_em, nota_numero, nota_emitida_em, nota_liquido, nota_enviada_em, vencimento_em, contestacao_aberta, chave_fiscal, pago_em, valor_pago, recebido_alocado, ultimo_credito_em, conferencia_documental, exemplo, tipo, pagador_nome, pagador_documento, pagador_contato';
 export const CONFIG =
   'medico_nome, contador_nome, contador_email, medico_email, whatsapp_numero, chave_pix, avisos_email, avisos_whatsapp, lembretes_agenda, grupo_jid, grupo_nome, empresa_nome, empresa_cnpj, crm, especialidade, contato, banco_nome, secretaria_nome, secretaria_contato, inicio_status, inicio_em, documentos_auto, encaminhadores_documentos';
 const ENTRADA = 'id, canal, remetente, assunto, texto, recebido_em, tratado_em, leitura, processar_em, anexos_guardados, contexto';
@@ -233,6 +233,7 @@ export async function criarDemonstrativo(
     p_referencia: input.referencia, p_recebido_em: input.recebido_em,
     p_total: input.valor_total ?? totalDosItens(input.itens), p_itens: input.itens, p_criar_faltantes: input.criar_faltantes,
   });
+  if (error?.message === 'demonstrativo_duplicado') throw new RegraMedica('Demonstrativo duplicado. Os itens já foram registrados.');
   if (error?.message === 'cirurgia_nao_realizada') throw new RegraMedica('Confirme na Agenda a realização das cirurgias correspondentes antes de conciliá-las.');
   if (error?.message === 'cobranca_demonstrativo_em_despacho') throw new RegraMedica('A solicitação de demonstrativo está em envio. Tente conciliar novamente após a conclusão.');
   if (error?.code === 'P0001') throw new RegraMedica('Há procedimentos ambíguos ou já conciliados. Confira a guia, os dados da cirurgia e o histórico.');

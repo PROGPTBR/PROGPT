@@ -47,7 +47,7 @@ export function vencimentoDa(c: Cirurgia, demonstrativos: Demonstrativo[], hospi
   const limite = limiteDoDemonstrativo(c.data, hospital);
   const inicioDoMes = `${c.data.slice(0, 7)}-01`;
   const semEla = demonstrativos
-    .filter((d) => d.tipo !== 'direto' && d.hospital_id === c.hospital_id && d.recebido_em > c.data && d.itens.some((i) => !!i.data && i.data >= inicioDoMes))
+    .filter((d) => !d.conferencia_documental && d.tipo !== 'direto' && d.hospital_id === c.hospital_id && d.recebido_em > c.data && d.itens.some((i) => !!i.data && i.data >= inicioDoMes))
     .map((d) => d.recebido_em)
     .sort()[0];
   return semEla && semEla < limite ? semEla : limite;

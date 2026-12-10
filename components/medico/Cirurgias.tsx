@@ -19,6 +19,14 @@ import { cirurgiaRealizada, etapaDaCirurgia } from '@/lib/medico/agenda';
 type Linha = { hospital_id: string; data: string; paciente: string; procedimento: string; convenio: string; valor: string; funcao: string; registro: string; atendimento: string; carteirinha: string; senha: string; tuss: string; competencia?: string };
 
 /** "2o auxiliar", "2º Auxiliar", "cirurgiao" → a grafia da lista; o que não for reconhecido fica em branco. */
+const ORIGEM_CIRURGIA: Record<Cirurgia['origem'], string> = {
+  manual: 'Cadastro manual',
+  whatsapp: 'WhatsApp',
+  demonstrativo: 'Demonstrativo hospitalar',
+  upload: 'Importação de planilha',
+  email: 'Lista de cirurgias recebida por e-mail',
+};
+
 export function funcaoPadrao(v: string | null | undefined): string {
   const t = (v ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   if (t.includes('aux')) {
@@ -148,7 +156,7 @@ export function Cirurgias({ estado, hoje, enviar, recarregar, abrir }: PropsDaAb
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium">{c.paciente}</span>
                 <span className="block truncate text-xs text-neutral-500">
-                  {dataBr(c.data)} · {nomeHospital(c.hospital_id)} · {c.procedimento || 'Cirurgia'}
+                  {dataBr(c.data)} · {nomeHospital(c.hospital_id)} · {c.procedimento || 'Cirurgia'} · {ORIGEM_CIRURGIA[c.origem]}
                 </span>
                 <Selo cor={s.cor}>{s.rotulo}</Selo>
               </span>
@@ -178,7 +186,7 @@ export function Cirurgias({ estado, hoje, enviar, recarregar, abrir }: PropsDaAb
                 <tr key={c.id}>
                   <td className={`${TD} whitespace-nowrap`}>{dataBr(c.data)}{c.competencia && <div className="text-xs text-muted-foreground">{c.competencia}</div>}</td>
                   <td className={`${TD} whitespace-nowrap font-medium`}>{c.paciente}</td>
-                  <td className={`${TD} min-w-[12rem]`}>{c.procedimento}</td>
+                  <td className={`${TD} min-w-[12rem]`}>{c.procedimento}<div className="text-xs text-muted-foreground">{ORIGEM_CIRURGIA[c.origem]}</div></td>
                   <td className={`${TD} whitespace-nowrap`}>{nomeHospital(c.hospital_id)}</td>
                   <td className={`${TD} whitespace-nowrap`}>{c.convenio}</td>
                   <td className={`${TD} whitespace-nowrap text-right`}>{brl(c.valor)}</td>

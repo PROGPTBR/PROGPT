@@ -19,7 +19,7 @@ export function proximasCirurgias(cirurgias: Cirurgia[], hoje: string): Cirurgia
 
 /** Bloqueia inclusive vínculos antigos que antecedem a proteção no banco. */
 export function demonstrativoTemCirurgiaPendente(d: Demonstrativo, cirurgias: Cirurgia[], hoje: string): boolean {
-  if (d.itens.some((i) => i.data && i.data > hoje)) return true;
+  if (d.conferencia_documental || d.itens.some((i) => i.data && i.data > hoje)) return true;
   const ids = new Set(d.itens.map((i) => i.cirurgia_id).filter(Boolean));
   return cirurgias.some((c) => (c.demonstrativo_id === d.id || ids.has(c.id)) && !cirurgiaRealizada(c, hoje));
 }
