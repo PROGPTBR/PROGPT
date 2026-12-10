@@ -25,9 +25,9 @@ export function pedidoDeNota(d: Demonstrativo, hospital: Hospital, config: Medic
       `Por favor, emita a nota fiscal para o ${hospital.nome}${ref}.\n\n` +
       (hospital.razao_social ? `Razão social: ${hospital.razao_social}\n` : '') +
       (hospital.cnpj ? `CNPJ do tomador: ${hospital.cnpj}\n` : '') +
-      `Valor total: ${brl(d.valor_total)}\n` +
+      `Valor autorizado para faturamento: ${brl(d.valor_total)}\n` +
       `Quantidade de procedimentos: ${d.itens.length}\n\n` +
-      (incluirProcedimentos ? `Procedimentos do demonstrativo:\n${linhas}` : '') +
+      (incluirProcedimentos ? `Procedimentos do demonstrativo:\n${linhas}` : 'Responda a este e-mail com a nota fiscal anexada.\n') +
       assinatura(config),
   };
 }

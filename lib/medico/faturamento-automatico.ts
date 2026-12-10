@@ -15,6 +15,7 @@ import { financeiraHabilitada } from './controles-financeiros';
 import { evidenciasDeNotas, prepararEncaminhamentoComEvidencia } from './despacho-nota';
 import { verificadorFiscalConfigurado } from './validacao-fiscal';
 import { diaFinanceiro } from './relogio-financeiro';
+import { lembreteDoContadorPermitido } from './nota-contador';
 
 type Estado = Awaited<ReturnType<typeof carregarEstado>>;
 type Acao = Exclude<AcaoOutbox, 'pedido_nota'>;
@@ -239,7 +240,7 @@ export async function executarFluxoEmail(userId: string, estado: Estado, dataDeR
       continue;
     }
     const atrasoContador = lembrete && h.lembrete_contador_auto && !d.contestacao_aberta && !d.nota_emitida_em &&
-      !d.nota_numero && d.nota_pedida_em && diasEntre(d.nota_pedida_em, hoje) >= (h.contador_prazo ?? 3);
+      !d.nota_numero && d.nota_pedida_em && await lembreteDoContadorPermitido(userId, d, h, estado.config.contador_email, hoje);
     const atrasoPagamento = cobranca && h.cobrar_auto && d.nota_enviada_em && !pagamentoIntegral(d) &&
       (d.vencimento_em ? diasEntre(d.vencimento_em, hoje) : diasEntre(d.nota_enviada_em, hoje) - h.prazo_pagamento_dias)
         >= (h.cobrar_tolerancia ?? 1);
@@ -270,13 +271,17 @@ export async function executarFluxoEmail(userId: string, estado: Estado, dataDeR
         if (!atual.hospital.lembrete_contador_auto || atual.d.nota_emitida_em || atual.d.nota_numero ||
           !atual.d.nota_pedida_em || rodada > (atual.hospital.contador_limite ?? 2) ||
           diasEntre(atual.d.nota_pedida_em, hoje) < (atual.hospital.contador_prazo ?? 3)) return null;
-        const remetente = await db.from('medico_config').select('contador_email').eq('user_id', userId).maybeSingle();
-        const pedido = await db.from('medico_outbox').select('id').eq('user_id', userId)
-          .eq('demonstrativo_id', d.id).eq('acao', 'pedido_nota').eq('status', 'enviado').maybeSingle();
-        if (!remetente.data?.contador_email || !pedido.data) return null;
-        return { para: remetente.data.contador_email, assunto: 'Lembrete de emissão de nota fiscal',
+        const destino = baseAtual.config.contador_email;
+        const pedido = await lembreteDoContadorPermitido(userId, atual.d, atual.hospital, destino, hoje);
+        if (!pedido) return null;
+        return { para: destino, assunto: 'Lembrete de emissão de nota fiscal',
           corpo: `A nota referente a ${atual.hospital.nome} (${atual.d.referencia || atual.d.recebido_em}) segue pendente. Responda com a nota quando estiver disponível.`,
-          emRespostaA: `<${pedido.data.id}@2bsupply.ia.br>` };
+          emRespostaA: `<${pedido}@2bsupply.ia.br>`,
+          conferirAntesDoSmtp: async () => {
+            const ultima = await demonstrativoDoUsuario(userId, d.id);
+            return !!ultima && !!await lembreteDoContadorPermitido(userId, ultima.d, ultima.hospital, destino, hoje);
+          },
+        };
       }
       if (rodada > (atual.hospital.cobrar_limite ?? 3)) return null;
       const saldo = await db.rpc('saldo_cobravel_medico', { p_user_id: userId, p_nota: d.id });

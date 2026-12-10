@@ -11,6 +11,7 @@ import { medicoEhPiloto, medicosPilotos } from './pilotos';
 import type { AutomationActivity, AutomationOverview, AutomationState, EstadoMedico, Integracoes } from './types';
 import { FLAGS_FINANCEIRAS, financeiraHabilitada } from './controles-financeiros';
 import { verificadorFiscalConfigurado } from './validacao-fiscal';
+import { controlesDoContadorConfigurados } from './nota-contador';
 
 const INTERVALO_MS = 60 * 60 * 1000;
 
@@ -79,10 +80,10 @@ export async function obterAutomacao(userId: string, estado: EstadoBase, integra
     descricao: item.duplicado === 'true' ? 'Demonstrativo duplicado'
       : item.demonstrativo ? 'Demonstrativo cadastrado'
         : item.motivo?.startsWith('Não foi possível recuperar ou processar') ? 'Falha no processamento do documento'
-          : item.tipo === 'nota' ? 'Nota recebida' : item.referencia_outbox ? 'Resposta recebida' : 'Documento recebido',
+          : item.tipo === 'nota' ? (item.referencia_outbox ? 'Nota fiscal recebida do contador' : 'Nota recebida para conferência') : item.referencia_outbox ? 'Resposta recebida' : 'Documento recebido',
     resultado: item.duplicado === 'true' ? 'O demonstrativo já estava registrado.'
       : item.demonstrativo ? item.tratado_em ? 'Procedimentos conciliados.' : 'Procedimentos elegíveis conciliados. Há itens para conferir.'
-        : item.tratado_em ? 'Processado.' : 'Aguardando conferência.',
+        : item.tratado_em ? 'Processado.' : item.tipo === 'nota' && item.referencia_outbox ? 'Aguardando validação fiscal.' : 'Aguardando conferência.',
     status: item.tratado_em ? 'sucesso' : 'atencao',
     created_at: item.tratado_em ?? item.recebido_em,
   }));
@@ -117,7 +118,9 @@ export async function obterAutomacao(userId: string, estado: EstadoBase, integra
     const [nome, configurada] = configuracoes[id];
     const ultimo_envio = (outbox.data ?? []).filter((item) => item.status === 'enviado' && tipoDoEnvio(item) === id)
       .map((item) => item.enviado_em as string | null).filter((data): data is string => !!data).sort().at(-1) ?? null;
-    const temConfiguracao = configurada && !!integracoes.email_envio && !!integracoes.email_entrada;
+    const enviaAoContador = id === 'pedido_nota' || id === 'lembrete_contador';
+    const temConfiguracao = configurada && !!integracoes.email_envio && !!integracoes.email_entrada
+      && (!enviaAoContador || controlesDoContadorConfigurados());
     const agendaAtiva = agendador_disponivel && c?.estado === 'ativa';
     const situacao = !habilitada ? 'Desligada' : !temConfiguracao
       ? 'Falta configuração' : !agendador_disponivel || c?.estado !== 'ativa' ? 'Agendamento indisponível ou pausado'

@@ -588,14 +588,71 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
       expect(estadoInicial.config.empresa_cnpj).toBe(CNPJ_INVALIDO_SINTETICO);
       expect(estado.emails).toHaveLength(0);
       expect(await fila()).toHaveLength(0);
+      vi.stubEnv('AREA_MEDICA_DOCUMENTOS_ESCOPO', 'demonstrativos');
+      vi.stubEnv('AREA_MEDICA_DOCUMENTOS_PILOTOS', medico);
+      vi.stubEnv('AREA_MEDICA_RECEBER_NOTA_CONTADOR', 'true');
       semErro(await db.from('medico_config').update({ empresa_cnpj: emitente }).eq('user_id', medico));
       await rodar();
+      expect(estado.emails).toHaveLength(0);
+      vi.stubEnv('AREA_MEDICA_CONTADOR_A_PARTIR_DE', '2099-01-01T00:00:00Z');
+      await rodar();
+      expect(estado.emails).toHaveLength(0);
+      vi.stubEnv('AREA_MEDICA_CONTADOR_A_PARTIR_DE', new Date(Date.now() - 3600_000).toISOString());
+      vi.stubEnv('AREA_MEDICA_RECEBER_NOTA_CONTADOR', 'false');
+      await rodar();
+      expect(estado.emails).toHaveLength(0);
+      vi.stubEnv('AREA_MEDICA_RECEBER_NOTA_CONTADOR', 'true');
+      const notaOriginal = estadoInicial.demonstrativos[0]!;
+      const c = estadoInicial.cirurgias.find((cirurgia) => cirurgia.demonstrativo_id === nota)!;
+      semErro(await db.from('medico_demonstrativos').update({ conferencia_documental: true }).eq('id', nota));
+      await rodar();
+      expect(estado.emails).toHaveLength(0);
+      semErro(await db.from('medico_demonstrativos').update({ conferencia_documental: false }).eq('id', nota));
+      semErro(await db.from('medico_hospitais').update({ razao_social: '' }).eq('id', hospital));
+      await rodar();
+      expect(estado.emails).toHaveLength(0);
+      semErro(await db.from('medico_hospitais').update({ razao_social: 'Hospital Itaipu' }).eq('id', hospital));
+      semErro(await db.from('medico_config').update({ contador_email: '' }).eq('user_id', medico));
+      await rodar();
+      expect(estado.emails).toHaveLength(0);
+      semErro(await db.from('medico_config').update({ contador_email: contador }).eq('user_id', medico));
+      semErro(await db.from('medico_demonstrativos').update({
+        valor_total: notaOriginal.valor_total + 1,
+        itens: notaOriginal.itens.map((i) => i.cirurgia_id === c.id ? { ...i, valor: (i.valor ?? 0) + 1 } : i),
+      }).eq('id', nota));
+      await rodar();
+      expect(estado.emails).toHaveLength(0);
+      semErro(await db.from('medico_demonstrativos').update({ itens: notaOriginal.itens, valor_total: notaOriginal.valor_total }).eq('id', nota));
+      await rodar();
       expect(estado.emails).toHaveLength(1);
+      expect(estado.emails[0]?.text).toContain('nota fiscal anexada');
+      expect(estado.emails[0]?.attachments).toBeUndefined();
       expect(estado.emails[0]?.to).toBe(contador);
       expect(estado.emails[0]?.subject).toContain('11/2026');
       const pedido = ok(await db.from('medico_outbox').select('enviado_em, provedor_id').eq('user_id', medico).eq('acao', 'pedido_nota').single());
       expect(pedido).toMatchObject({ enviado_em: expect.any(String), provedor_id: estado.emails[0]?.messageId });
       const referencia = estado.emails[0]?.messageId;
+      const recebido = await email(contador, 'nota-ficticia.pdf', 'application/pdf', PDF_NFSE_SINTETICO, referencia);
+      const duplicado = await email(contador, 'nota-ficticia.pdf', 'application/pdf', PDF_NFSE_SINTETICO, referencia);
+      const assuntoSemCabecalho = await email(contador, 'nota-ficticia.pdf', 'application/pdf', PDF_NFSE_SINTETICO);
+      semErro(await db.from('medico_entradas').update({ assunto: estado.emails[0]?.subject }).eq('id', assuntoSemCabecalho));
+      const intruso = await email('intruso@example.test', 'nota-ficticia.pdf', 'application/pdf', PDF_NFSE_SINTETICO, referencia);
+      await rodar();
+      const idPedido = referencia?.replace(/^<|@.*$/g, '');
+      for (const id of [recebido, duplicado]) {
+        expect(ok(await db.from('medico_entradas').select('referencia_outbox,leitura,tratado_em').eq('id', id).single()))
+          .toMatchObject({ referencia_outbox: idPedido, leitura: { demonstrativoSugerido: nota }, tratado_em: null });
+      }
+      for (const id of [intruso, assuntoSemCabecalho]) {
+        expect(ok(await db.from('medico_entradas').select('referencia_outbox').eq('id', id).single()).referencia_outbox).toBeNull();
+      }
+      expect(ok(await db.from('medico_demonstrativos').select('nota_emitida_em,chave_fiscal').eq('id', nota).single()))
+        .toMatchObject({ nota_emitida_em: null, chave_fiscal: null });
+      expect(totalConsultasFiscais).toBe(0);
+      expect(estado.emails).toHaveLength(1);
+      semErro(await db.from('medico_entradas').update({ tratado_em: new Date().toISOString() }).in('id', [recebido, duplicado, assuntoSemCabecalho, intruso]));
+      vi.stubEnv('AREA_MEDICA_DOCUMENTOS_ESCOPO', undefined);
+      vi.stubEnv('AREA_MEDICA_CONTADOR_A_PARTIR_DE', undefined);
       const alheio = await email('intruso@example.test', 'nfse.xml', 'application/xml', xml, referencia);
       const semReferencia = await email(contador, 'nfse.xml', 'application/xml', xml, `<${randomUUID()}@2bsupply.ia.br>`);
       const invalido = await email(contador, 'invalido.xml', 'application/xml', XML_NFSE_INVALIDO, referencia);
@@ -875,7 +932,7 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
         id: nota, user_id: medico, hospital_id: hospital, valor_total: 7000, tipo: 'hospital', recebido_em: dia(-2), nota_pedida_em: dia(0),
       }));
       const pedido = ok(await db.from('medico_outbox').insert({
-        user_id: medico, demonstrativo_id: nota, acao: 'pedido_nota', status: 'enviado', enviado_em: base.toISOString(),
+        user_id: medico, demonstrativo_id: nota, acao: 'pedido_nota', status: 'enviado', enviado_em: base.toISOString(), destinatario: contador,
       }).select('id').single());
       expect((await rodar(2)).lembretes).toBe(0);
       expect((await rodar(3, outro)).lembretes).toBe(0);
@@ -898,6 +955,13 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
       semErro(await db.from('medico_outbox').update({ enviado_em: `${dia(3)}T15:00:00Z` })
         .eq('user_id', medico).eq('acao', 'lembrete_contador').eq('rodada', 1));
       expect((await rodar(9)).lembretes).toBe(0);
+      const resposta = randomUUID();
+      semErro(await db.from('medico_entradas').insert({
+        id: resposta, user_id: medico, canal: 'email', origem_id: resposta, texto: '',
+        autenticacao_consultada: true, remetente_verificado: contador, referencia_outbox: pedido.id,
+      }));
+      expect((await rodar(10)).lembretes).toBe(0);
+      semErro(await db.from('medico_entradas').update({ tratado_em: new Date().toISOString() }).eq('id', resposta));
       await configurar({ contestacao_aberta: true });
       expect((await rodar(10)).lembretes).toBe(0);
       await configurar({ contestacao_aberta: false, nota_emitida_em: dia(0) });

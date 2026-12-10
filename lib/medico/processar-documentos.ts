@@ -173,6 +173,33 @@ async function processar(entrada: EntradaDaFila, lease: string) {
       return;
     }
   }
+  let respostaDoContador: string | null = null;
+  const referenciasDoCabecalho = referenciasOutbox('', entrada.cabecalhos_medicos);
+  if (soDemonstrativos && piloto && process.env.AREA_MEDICA_RECEBER_NOTA_CONTADOR === 'true'
+      && leitura.tipo === 'nota' && guardados.some((a) => a.tipo === 'nota')
+      && entrada.remetente_verificado && referencias.length === 1 && referenciasDoCabecalho.includes(referencias[0]!)) {
+    const [cadastro, pedido] = await Promise.all([
+      db.from('medico_config').select('contador_email').eq('user_id', entrada.user_id).maybeSingle(),
+      db.from('medico_outbox').select('id,demonstrativo_id,destinatario').eq('user_id', entrada.user_id)
+        .eq('id', referencias[0]!).eq('status', 'enviado').not('enviado_em', 'is', null)
+        .in('acao', ['pedido_nota', 'lembrete_contador']).maybeSingle(),
+    ]);
+    if (cadastro.error || pedido.error) throw new Error('Falha ao consultar a resposta do contador.');
+    const remetente = entrada.remetente_verificado;
+    if (cadastro.data?.contador_email.trim().toLowerCase() === remetente
+        && pedido.data?.destinatario?.trim().toLowerCase() === remetente && pedido.data.demonstrativo_id) {
+      const { data: nota, error } = await db.from('medico_demonstrativos').select('valor_total')
+        .eq('user_id', entrada.user_id).eq('id', pedido.data.demonstrativo_id).maybeSingle();
+      if (error) throw error;
+      if (nota) {
+        respostaDoContador = pedido.data.id;
+        leitura.demonstrativoSugerido = pedido.data.demonstrativo_id;
+        leitura.motivo = leitura.valorDocumento != null && Math.round(leitura.valorDocumento * 100) === Math.round(Number(nota.valor_total) * 100)
+          ? 'Nota recebida do contador e aguardando validação fiscal.'
+          : 'Nota recebida do contador. Confira o valor e a autenticidade antes de validar.';
+      }
+    }
+  }
   if (!escopo && leitura.tipo === 'nota' && referencias.length === 1 && entrada.remetente_verificado) {
     const [contador, pedido] = await Promise.all([
       db.from('medico_config').select('contador_email').eq('user_id', entrada.user_id).maybeSingle(),
@@ -310,6 +337,7 @@ async function processar(entrada: EntradaDaFila, lease: string) {
   const { error } = await atualizarEntrada(entrada, lease, {
     leitura: { ...leituraComHospitais, motivo: motivo ?? 'Confira o documento original.' },
     anexos_guardados: guardados, processar_em: null,
+    ...(respostaDoContador ? { referencia_outbox: respostaDoContador } : {}),
     ...(autorizacao && leitura.duplicado ? { tratado_em: new Date().toISOString() } : {}),
   });
   if (error) throw error;

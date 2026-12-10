@@ -64,14 +64,24 @@ export function statusMedico(estado: EstadoMedico, hoje: string, c?: Cirurgia, d
     }
     if (d.nota_emitida_em) return { rotulo: 'Nota fiscal emitida', cor: 'azul', detalhes: [`Emissão registrada em ${formatar(d.nota_emitida_em)}.`, ...falha('envio_nota')] };
     if (d.nota_pedida_em) {
+      const recebida = estado.entradas.some((entrada) => !entrada.tratado_em && entrada.leitura?.tipo === 'nota'
+        && entrada.leitura.demonstrativoSugerido === d.id);
+      if (recebida) return { rotulo: 'Nota recebida, aguardando validação', cor: 'amarelo' };
+      const pedido = aceito('pedido_nota');
       const e = aceito('lembrete_contador');
-      return { rotulo: e ? 'Contador notificado por atraso' : 'Nota solicitada ao contador', cor: 'azul',
+      const aceitoEm = pedido?.enviado_em ? hojeEmBrasilia(new Date(pedido.enviado_em)) : null;
+      const prazo = aceitoEm ? somarDias(aceitoEm, h?.contador_prazo ?? 3) : null;
+      const atrasada = !!prazo && hoje >= prazo;
+      return { rotulo: e ? 'Lembrete enviado ao contador' : atrasada ? 'Prazo de emissão vencido' : 'Aguardando nota fiscal',
+        cor: atrasada ? 'amarelo' : 'azul',
         detalhes: [`Solicitação registrada em ${formatar(d.nota_pedida_em)}.`,
-          `Prazo de emissão em ${formatar(somarDias(d.nota_pedida_em, h?.contador_prazo ?? 3))}.`,
+          ...(prazo ? [`Prazo de emissão em ${formatar(prazo)}.`] : []),
           ...envio(e ?? aceito('pedido_nota'), e ? h?.contador_intervalo ?? 7 : undefined, h?.contador_limite ?? 2, !!h?.lembrete_contador_auto),
           ...falha('lembrete_contador')] };
     }
-    return { rotulo: c ? 'Procedimento autorizado' : 'Demonstrativo recebido', cor: 'azul', detalhes: falha('pedido_nota') };
+    const pedido = ultimo('pedido_nota');
+    return { rotulo: pedido?.status === 'pendente' || pedido?.status === 'processando' ? 'Solicitação de nota preparada'
+      : c ? 'Procedimento autorizado' : 'Aguardando autorização para faturamento', cor: 'azul', detalhes: falha('pedido_nota') };
   }
   if (c) {
     const entrada = estado.entradas.find((e) => e.canal === 'email' && !e.tratado_em && !e.leitura?.duplicado

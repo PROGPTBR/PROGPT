@@ -298,6 +298,7 @@ export type ItemDemonstrativo = {
 };
 
 export type Demonstrativo = {
+  entrada_origem_id?: string | null;
   conferencia_documental?: boolean;
   cobertura_integral?: boolean;
   id: string;

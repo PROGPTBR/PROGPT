@@ -77,6 +77,17 @@ describe('envio de pedido de nota via fila', () => {
     });
   });
 
+  it('mantém a reserva quando o SMTP aceitou mas a confirmação no banco falhou', async () => {
+    mocks.sendMail.mockResolvedValue({ messageId: '<outbox@example.invalid>' });
+    mocks.db.rpc.mockResolvedValue({ error: { message: 'Falha de gravação simulada' } });
+    await expect(pedirNotaHospitalAgora('medico', 'nota')).rejects.toThrow('Confira o histórico');
+    expect(mocks.sendMail).toHaveBeenCalledOnce();
+    expect(mocks.writes).toEqual([
+      expect.objectContaining({ status: 'processando' }),
+      { destinatario: 'contador@example.invalid' },
+    ]);
+  });
+
   it.each([[451, 'pendente'], [550, 'falhou'], [undefined, 'revisao']])(
     'trata a resposta SMTP %s como %s sem gravar envio confirmado',
     async (responseCode, status) => {

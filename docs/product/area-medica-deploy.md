@@ -361,3 +361,21 @@ dc logs --tail=150 web
 ```
 
 Preserve alocações, fila, originais e logs. Compare o que foi aceito pelo SMTP antes de reabrir qualquer rodada. Se a imagem anterior ignora o financeiro novo ou se precisa recuperar o schema anterior, mantenha o serviço parado e restaure o backup de homologação em projeto separado, incluindo objetos e Auth. No primeiro deploy, se não existe imagem anterior, mantenha a aplicação parada enquanto a falha é analisada.
+
+## Solicitações e lembretes ao contador com escopo documental
+
+| Variável | Efeito |
+| --- | --- |
+| `AREA_MEDICA_PEDIDOS_NOTA_AUTO` | Habilita a solicitação ao contador para demonstrativos conciliados elegíveis. |
+| `AREA_MEDICA_LEMBRETES_CONTADOR_AUTO` | Habilita lembretes para pedidos aceitos pelo SMTP, com data e destinatário conhecidos. A conta e o hospital também precisam autorizar o fluxo. |
+| `AREA_MEDICA_RECEBER_NOTA_CONTADOR` | Com escopo `demonstrativos`, correlaciona notas de um contador autenticado a pedidos ou lembretes aceitos para o mesmo destinatário. É obrigatória para os dois envios nesse escopo. Mantém o original em conferência e suspende lembretes enquanto a resposta estiver pendente. |
+| `AREA_MEDICA_CONTADOR_A_PARTIR_DE` | Data de corte UTC no formato `AAAA-MM-DDTHH:mm:ssZ`. Com escopo `demonstrativos`, ausência de data válida bloqueia pedidos e lembretes. O sistema usa a data de recebimento da autorização original, de modo que processar um e-mail antigo não o torna elegível. |
+| `AREA_MEDICA_FATURAMENTO_AUTO` | Não é requisito desses dois envios. Mantenha em `false` neste piloto, com encaminhamentos fiscais e manuais, cobranças, BTG e avisos também desligados. |
+
+Na liberação futura:
+
+1. Confirme em produção uma autorização hospitalar real, a identidade do hospital, o valor autorizado e todos os vínculos. Confirme razão social e CNPJ do hospital e do prestador, a autorização por hospital e o endereço cadastrado do contador.
+2. Confirme que o agendador e o piloto documental contêm apenas a conta aprovada. Registre a data de corte e audite a fila e o histórico anteriores a ela. Mantenha solicitações antigas e resultados SMTP incertos fora de qualquer reenvio automático.
+3. Faça backup verificável dos dados médicos e do Storage. Guarde o Compose, o ambiente e o ID da imagem anterior em armazenamento protegido antes de publicar. Verifique a configuração efetiva antes de habilitar o transporte.
+4. Libere a correlação das notas e as duas flags de envio somente na janela aprovada. Confirme o primeiro aceite no histórico e acompanhe a próxima rodada. O primeiro lembrete usa o dia do aceite SMTP em Brasília e o prazo do hospital, com padrão de 3 dias. O intervalo padrão seguinte é de 7 dias e o limite padrão é de 2 lembretes.
+5. Para reverter, restaure o Compose e a imagem preservados, com as flags de pedidos e lembretes em `false`. Recrie somente a aplicação e verifique HTTPS, agendador e fila. Preserve os originais e o histórico. Confirme o estado no provedor antes de reenviar uma mensagem com resultado incerto.

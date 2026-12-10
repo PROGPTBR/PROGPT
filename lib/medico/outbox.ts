@@ -12,6 +12,7 @@ import { empresaMedicaCompleta, hospitalFiscalmenteCompleto } from './identifica
 import { normalizarCnpj } from '@/lib/validators/cnpj';
 import { financeiraHabilitada } from './controles-financeiros';
 import { agoraFinanceiro, diaFinanceiro } from './relogio-financeiro';
+import { demonstrativoAptoParaNota, origemLiberadaParaContador } from './nota-contador';
 
 const valido = (email: string) => /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email);
 const cobrancaDeNota = (acao: AcaoOutbox) => acao === 'cobranca_pagamento' || acao === 'cobranca_divergencia';
@@ -54,6 +55,7 @@ async function enviarPedido(userId: string, id: string, manual?: { corpo?: strin
     nota.d.nota_emitida_em || nota.d.nota_pedida_em || nota.d.nota_numero || nota.d.valor_total <= 0 ||
     demonstrativoTemCirurgiaPendente(nota.d, cirurgias, dia) ||
     (!manual && !nota.hospital.pedido_nota_automatico)) return 'ignorado';
+  if (!manual && (!demonstrativoAptoParaNota(nota.d, cirurgias, dia) || !await origemLiberadaParaContador(userId, nota.d))) return 'ignorado';
   const { hasKey, isSandboxFrom } = getEmailConfigStatus();
   const replyTo = aliasDoMedico(userId) || (manual ? config.medico_email.trim() : '');
   const mensagem = pedidoDeNota(nota.d, nota.hospital, config, !!manual);
@@ -66,7 +68,18 @@ async function enviarPedido(userId: string, id: string, manual?: { corpo?: strin
       demonstrativoTemCirurgiaPendente(atual.d, cadastro.cirurgias, dia) ||
       (!manual && !atual.hospital.pedido_nota_automatico)) return null;
     const pronta = pedidoDeNota(atual.d, atual.hospital, cadastro.config, !!manual);
-    return { ...pronta, corpo: manual?.corpo?.trim().slice(0, 20_000) || pronta.corpo };
+    return {
+      ...pronta,
+      corpo: manual?.corpo?.trim().slice(0, 20_000) || pronta.corpo,
+      ...(!manual ? { conferirAntesDoSmtp: async () => {
+        const [ultima, base] = await Promise.all([demonstrativoDoUsuario(userId, id), carregarEstado(userId)]);
+        return !!ultima?.hospital.pedido_nota_automatico && !ultima.d.nota_pedida_em && !ultima.d.nota_emitida_em
+          && !ultima.d.nota_numero && !ultima.d.nota_enviada_em
+          && demonstrativoAptoParaNota(ultima.d, base.cirurgias, await diaFinanceiro())
+          && await origemLiberadaParaContador(userId, ultima.d)
+          && pedidoDeNota(ultima.d, ultima.hospital, base.config, false).corpo === pronta.corpo;
+      } } : {}),
+    };
   }, { manual: !!manual });
 }
 
@@ -190,6 +203,14 @@ export async function enviarPelaFila(
     if (error) throw new RegraMedica('Não foi possível devolver a reserva à fila.');
     return 'ignorado';
   }
+  if (!manual && (acao === 'pedido_nota' || acao === 'lembrete_contador')) {
+    const agenda = await db.from('medico_automacao_config').select('estado').eq('user_id', userId).maybeSingle();
+    if (agenda.error || agenda.data?.estado !== 'ativa') {
+      const { error } = await devolverReserva();
+      if (error) throw new RegraMedica('Não foi possível devolver a reserva fiscal à fila.');
+      return 'ignorado';
+    }
+  }
   const porta = Number(process.env.SMTP_PORT ?? 587);
   const smtp = nodemailer.createTransport({
     host: process.env.SMTP_HOST, port: porta, secure: porta === 465, requireTLS: porta !== 465,
@@ -250,9 +271,13 @@ export async function executarPedidosDeNota(userId: string, estado: Awaited<Retu
   const hospitais = new Set(estado.hospitais.filter((h) => h.pedido_nota_automatico && !h.exemplo).map((h) => h.id));
   const notas = estado.demonstrativos.filter((d) => !d.exemplo && d.tipo === 'hospital' && hospitais.has(d.hospital_id) &&
     !bloqueadas.has(d.id) && !d.nota_pedida_em && !d.nota_emitida_em && !d.nota_numero && d.valor_total > 0 &&
-    !demonstrativoTemCirurgiaPendente(d, estado.cirurgias, hoje));
+    demonstrativoAptoParaNota(d, estado.cirurgias, hoje));
   let enviados = 0;
-  for (const nota of notas.slice(0, 5)) {
+  let selecionadas = 0;
+  for (const nota of notas) {
+    if (selecionadas >= 5) break;
+    if (!await origemLiberadaParaContador(userId, nota)) continue;
+    selecionadas++;
     try {
       if (await enviarPedido(userId, nota.id, undefined, hoje) === 'enviado') enviados++;
     } catch (erro) {

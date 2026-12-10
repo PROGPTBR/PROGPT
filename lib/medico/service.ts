@@ -36,7 +36,7 @@ const HOSPITAL = 'id, nome, email, cnpj, razao_social, emails_demonstrativos, em
 const CIRURGIA =
   'id, hospital_id, data, competencia, paciente, procedimento, convenio, valor, revisao_cadastro, previsto_revisado, previsto_base_divergencia, origem, demonstrativo_id, cobrada_em, funcao, registro, atendimento, carteirinha, senha, tuss, hora, confirmar, cancelada_em, historico_agenda, cobrancas, observacao, exemplo';
 const DEMONSTRATIVO =
-  'id, hospital_id, referencia, recebido_em, valor_total, itens, nota_pedida_em, nota_numero, nota_emitida_em, nota_liquido, nota_enviada_em, vencimento_em, contestacao_aberta, chave_fiscal, pago_em, valor_pago, recebido_alocado, ultimo_credito_em, conferencia_documental, cobertura_integral, exemplo, tipo, pagador_nome, pagador_documento, pagador_contato';
+  'id, hospital_id, referencia, recebido_em, valor_total, itens, nota_pedida_em, nota_numero, nota_emitida_em, nota_liquido, nota_enviada_em, vencimento_em, contestacao_aberta, chave_fiscal, pago_em, valor_pago, recebido_alocado, ultimo_credito_em, conferencia_documental, cobertura_integral, entrada_origem_id, exemplo, tipo, pagador_nome, pagador_documento, pagador_contato';
 export const CONFIG =
   'medico_nome, contador_nome, contador_email, medico_email, whatsapp_numero, chave_pix, avisos_email, avisos_whatsapp, lembretes_agenda, grupo_jid, grupo_nome, empresa_nome, empresa_cnpj, crm, especialidade, contato, banco_nome, secretaria_nome, secretaria_contato, inicio_status, inicio_em, documentos_auto, encaminhadores_documentos';
 const ENTRADA = 'id, canal, remetente, assunto, texto, recebido_em, tratado_em, leitura, processar_em, anexos_guardados, contexto';
