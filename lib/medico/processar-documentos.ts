@@ -140,6 +140,9 @@ function atualizarEntrada(entrada: EntradaDaFila, lease: string, valores: Record
 async function processar(entrada: EntradaDaFila, lease: string) {
   const db = getServerSupabase();
   const piloto = medicoEhPiloto(entrada.user_id);
+  const escopo = process.env.AREA_MEDICA_DOCUMENTOS_ESCOPO;
+  const soDemonstrativos = escopo === 'demonstrativos';
+  const pilotosDocumentais = process.env.AREA_MEDICA_DOCUMENTOS_PILOTOS?.split(',').map((id) => id.trim().toLowerCase()).filter(Boolean) ?? [];
   if (!entrada.autenticacao_consultada) {
     const email = await fetchInboundEmailEnvelope(entrada.origem_id);
     const remetente = remetenteAutenticado(entrada.user_id, email);
@@ -155,7 +158,7 @@ async function processar(entrada: EntradaDaFila, lease: string) {
   const { guardados, leitura } = await lerEntrada(entrada, lease);
   const autorizacao = leitura.tipo === 'autorizacao' || leitura.tipo === 'complementar';
   const referencias = referenciasOutbox(entrada.assunto ?? '', entrada.cabecalhos_medicos);
-  if (referencias.length === 1 && entrada.remetente_verificado) {
+  if (!escopo && referencias.length === 1 && entrada.remetente_verificado) {
     const correlacao = await db.rpc('registrar_resposta_outbox_medico', {
       p_user_id: entrada.user_id, p_entrada: entrada.id, p_outbox: referencias[0]!, p_lease: lease,
     });
@@ -170,7 +173,7 @@ async function processar(entrada: EntradaDaFila, lease: string) {
       return;
     }
   }
-  if (leitura.tipo === 'nota' && referencias.length === 1 && entrada.remetente_verificado) {
+  if (!escopo && leitura.tipo === 'nota' && referencias.length === 1 && entrada.remetente_verificado) {
     const [contador, pedido] = await Promise.all([
       db.from('medico_config').select('contador_email').eq('user_id', entrada.user_id).maybeSingle(),
       db.from('medico_outbox').select('demonstrativo_id').eq('user_id', entrada.user_id)
@@ -232,7 +235,7 @@ async function processar(entrada: EntradaDaFila, lease: string) {
       }
     }
   }
-  const { data: hospitais, error: erroHospitais } = await db.from('medico_hospitais').select('id, nome')
+  const { data: hospitais, error: erroHospitais } = await db.from('medico_hospitais').select('id, nome, cnpj, razao_social')
     .eq('user_id', entrada.user_id).eq('exemplo', false);
   if (erroHospitais) throw erroHospitais;
   const linhas = leitura.linhas.map((linha) => {
@@ -241,6 +244,15 @@ async function processar(entrada: EntradaDaFila, lease: string) {
     return { ...linha, hospital_id: candidatos.length === 1 ? candidatos[0]!.id : null };
   });
   let motivo = autorizacao && leitura.parcialSeguro ? null : leitura.motivo;
+  const identidade = leitura.hospitalSugerido;
+  if (!motivo && autorizacao && identidade) {
+    const ids = new Set(linhas.map((l) => l.hospital_id));
+    const hospital = ids.size === 1 ? hospitais?.find((h) => ids.has(h.id)) : undefined;
+    const cnpjDivergente = identidade.cnpj && hospital?.cnpj && identidade.cnpj !== hospital.cnpj;
+    const razaoDivergente = identidade.razaoSocial && hospital?.razao_social
+      && normalizarDocumento(identidade.razaoSocial) !== normalizarDocumento(hospital.razao_social);
+    if (cnpjDivergente || razaoDivergente) motivo = 'A identificação fiscal do hospital diverge do cadastro. Confira o original.';
+  }
   if (!motivo && (linhas.length === 0 || linhas.length > 300)) motivo = 'A quantidade de linhas está fora do limite de cadastro automático.';
   if (!autorizacao && !motivo && linhas.some((l) => !l.hospital_id)) motivo = 'O hospital indicado no documento não corresponde a um cadastro único.';
   if (!autorizacao && !motivo && linhas.some((l) => !l.data || l.data > hojeEmBrasilia())) motivo = 'Há procedimentos sem data válida ou com data futura.';
@@ -251,9 +263,12 @@ async function processar(entrada: EntradaDaFila, lease: string) {
     motivo = 'Confira o valor previsto de cada procedimento. Se for zero, informe zero no documento.';
   }
   if (!motivo && !entrada.remetente_verificado) motivo = 'A origem do e-mail não pôde ser autenticada. Confira o original.';
-  const pilotos = process.env.AREA_MEDICA_DOCUMENTOS_PILOTOS?.split(',').map((id) => id.trim().toLowerCase()).filter(Boolean);
-  if (!motivo && (!medicoEhPiloto(entrada.user_id) || process.env.AREA_MEDICA_DOCUMENTOS_AUTO !== 'true' ||
-    (pilotos?.length && !pilotos.includes(entrada.user_id)))) {
+  const exigePilotoDocumental = soDemonstrativos || pilotosDocumentais.length > 0;
+  if (!motivo && soDemonstrativos && !autorizacao) {
+    motivo = 'Somente demonstrativos de autorização estão liberados para cadastro automático. Confira o original.';
+  }
+  if (!motivo && (!piloto || process.env.AREA_MEDICA_DOCUMENTOS_AUTO !== 'true' ||
+    (!!escopo && !soDemonstrativos) || (exigePilotoDocumental && !pilotosDocumentais.includes(entrada.user_id.toLowerCase())))) {
     motivo = 'O recebimento está ativo. O cadastro automático ainda não foi liberado para esta conta.';
   }
   const leituraComHospitais = { ...leitura, linhas: linhas.length > 300 ? [] : linhas };

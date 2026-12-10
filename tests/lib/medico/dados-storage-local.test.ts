@@ -1373,8 +1373,9 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
     const demonstrativos = async () => ok(await db.from('medico_demonstrativos')
       .select('referencia, valor_total, pago_em, itens').eq('user_id', usuario).order('referencia'));
     const segundaVia = (data: string, guia = 'TESTE-001', paciente = 'Paciente Teste 01', valor = 'R$ 2.500,00',
-      titulo = 'Demonstrativo de honorários autorizados') => gerarPdfDeTexto([[
+      titulo = 'Demonstrativo de honorários autorizados', cnpj?: string) => gerarPdfDeTexto([[
       [770, [42, 'Hospital: Hospital Itaipu']],
+      ...(cnpj ? [[758, [42, 'CNPJ do hospital: ' + cnpj]] as [number, [number, string]]] : []),
       [745, [42, 'Referência: 11/2026']],
       [720, [42, titulo]],
       [690, [42, 'Data de atendimento'], [130, 'Identificador'], [210, 'Beneficiário'], [340, 'Descrição'], [510, 'Valor autorizado']],
@@ -1414,6 +1415,14 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
         ['TESTE-004', 1800, null], ['TESTE-005', 1200, null],
       ]);
 
+      vi.stubEnv('AREA_MEDICA_DOCUMENTOS_ESCOPO', 'demonstrativos');
+      vi.stubEnv('AREA_MEDICA_DOCUMENTOS_PILOTOS', '');
+      const semPilotoDocumental = await exercitar(novembro);
+      expect(semPilotoDocumental).toMatchObject({ tratado_em: null, leitura: { motivo: expect.stringContaining('cadastro automático ainda não foi liberado') } });
+      vi.stubEnv('AREA_MEDICA_DOCUMENTOS_PILOTOS', [usuario, outro].join(','));
+      const nota = await exercitar(novembro, { bytes: gerarPdfDeTexto([[[740, [42, 'Nota Fiscal Eletrônica de Serviços']]]]) });
+      expect(nota).toMatchObject({ tratado_em: null, leitura: { tipo: 'nota' } });
+      expect(await demonstrativos()).toHaveLength(0);
       const semAutorizacao = await exercitar(novembro, { de: 'outro@hospital.example.test' });
       expect(semAutorizacao).toMatchObject({ tratado_em: null, leitura: { motivo: expect.stringContaining('não está autorizado') } });
       const semAutenticacao = await exercitar(novembro, { de: null });
@@ -1422,6 +1431,9 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
       expect(semHospital).toMatchObject({ tratado_em: null, leitura: { motivo: expect.stringContaining('cadastro único') } });
       const duplicado = randomUUID();
       semErro(await db.from('medico_hospitais').update({ cnpj: '11222333000181' }).eq('id', hospital).eq('user_id', usuario));
+      const hospitalDivergente = await exercitar(novembro, { bytes: segundaVia('03/11/2026', undefined, undefined, undefined, undefined, '12.345.678/0001-95') });
+      expect(hospitalDivergente).toMatchObject({ tratado_em: null, leitura: { motivo: expect.stringContaining('identificação fiscal') } });
+      expect(await demonstrativos()).toHaveLength(0);
       semErro(await db.from('medico_hospitais').insert({ id: duplicado, user_id: usuario, nome: 'HOSPITAL ITAIPU', email: remetente, cnpj: '12345678000195' }));
       const hospitalAmbiguo = await exercitar(novembro);
       expect(hospitalAmbiguo).toMatchObject({ tratado_em: null, leitura: { motivo: expect.stringContaining('cadastro único') } });

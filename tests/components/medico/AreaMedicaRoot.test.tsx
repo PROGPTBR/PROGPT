@@ -40,7 +40,7 @@ describe('Área Médica (tela)', () => {
   it('envia somente os campos alterados após proteger a identificação vinculada', async () => {
     const estado = estadoDeExemplo();
     const cirurgia = estado.cirurgias.find((c) => c.demonstrativo_id)!;
-    const enviar = vi.fn(async () => true);
+    const enviar = vi.fn().mockResolvedValue(true);
     const fechar = vi.fn();
     render(<EditarCadastroCirurgia estado={estado} origem="Demonstrativo hospitalar" cirurgia={cirurgia} enviar={enviar} onFechar={fechar} />);
     expect(screen.getByText('Editar cirurgia')).toBeTruthy();

@@ -174,11 +174,13 @@ describe('e-mail médico nas duas rotas assinadas', () => {
     { caso: 'hospital com DKIM e DMARC válidos', from: 'contato@hospital.exemplo.test', dkim: 'pass', dmarc: 'pass', habilitado: 'true', grava: true },
     { caso: 'encaminhamento legítimo pelo Gmail com SPF alterado', from: 'doutor@gmail.com', dkim: 'pass', dmarc: 'pass', habilitado: 'true', grava: true },
     { caso: 'From falsificado sem autenticação de domínio', from: 'contato@hospital.exemplo.test', dkim: 'fail', dmarc: 'fail', habilitado: 'true', grava: false },
+    { caso: 'piloto restrito a demonstrativos', from: 'contato@hospital.exemplo.test', dkim: 'pass', dmarc: 'pass', habilitado: 'true', grava: false, escopo: 'demonstrativos' },
     { caso: 'chave de publicação desligada', from: 'contato@hospital.exemplo.test', dkim: 'pass', dmarc: 'pass', habilitado: 'false', grava: false },
-  ])('preserva o XLSX e decide a gravação sem sessão para $caso', async ({ from, dkim, dmarc, habilitado, grava }) => {
+  ])('preserva o XLSX e decide a gravação sem sessão para $caso', async ({ from, dkim, dmarc, habilitado, grava, escopo }) => {
     vi.stubEnv('APP_ENV', 'production');
     vi.stubEnv('AREA_MEDICA_AUTOMACOES', 'true');
     vi.stubEnv('AREA_MEDICA_DOCUMENTOS_AUTO', habilitado);
+    vi.stubEnv('AREA_MEDICA_DOCUMENTOS_ESCOPO', escopo);
     vi.stubEnv('AREA_MEDICA_DOCUMENTOS_PILOTOS', userA);
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Cirurgias realizadas');
