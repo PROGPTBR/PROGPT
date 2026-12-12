@@ -132,6 +132,7 @@ function LinhaDoHospital({ h, enviar, homonimo }: { h: Hospital; enviar: PropsDa
   });
   const [regras, setRegras] = useState({
     encaminhar_nota_auto: h.encaminhar_nota_auto ?? false, cobrar_auto: h.cobrar_auto ?? false,
+    prazo_demonstrativo_fonte: h.prazo_demonstrativo_fonte ?? '',
     cobrar_tolerancia: h.cobrar_tolerancia ?? 1, cobrar_intervalo: h.cobrar_intervalo ?? 7,
     cobrar_limite: h.cobrar_limite ?? 3, cobrar_modelo: h.cobrar_modelo ?? '',
     contador_prazo: h.contador_prazo ?? 3, contador_intervalo: h.contador_intervalo ?? 7,
@@ -206,6 +207,12 @@ function LinhaDoHospital({ h, enviar, homonimo }: { h: Hospital; enviar: PropsDa
           <label><input type="checkbox" checked={regras.encaminhar_nota_auto} onChange={(e) => setRegras({ ...regras, encaminhar_nota_auto: e.target.checked })} /> Autorizar encaminhamento automático do XML para o e-mail de notas, com prazo contado a partir do envio</label>
           <p className="text-xs text-neutral-500">Conforme as automações habilitadas, essa opção permite solicitar demonstrativos pendentes, questionar divergências e cobrar notas com saldo vencido.</p>
           <label><input type="checkbox" checked={regras.cobrar_auto} onChange={(e) => setRegras({ ...regras, cobrar_auto: e.target.checked })} /> Autorizar e-mails automáticos de cobrança ao hospital</label>
+          <label><span className={ROTULO}>Fonte do prazo de demonstrativos</span>
+            <input className={CAMPO} maxLength={240} value={regras.prazo_demonstrativo_fonte}
+              placeholder="Contrato, protocolo ou confirmação do hospital"
+              onChange={(e) => setRegras({ ...regras, prazo_demonstrativo_fonte: e.target.value })} />
+          </label>
+          <p className="text-xs text-neutral-500">Confira também o mês e o dia de apresentação deste hospital. Sem fonte registrada, o prazo serve apenas para acompanhamento.</p>
           {([
             ['cobrar_tolerancia', 'Dias após o vencimento', 1, 60], ['cobrar_intervalo', 'Intervalo de cobrança (dias)', 1, 90],
             ['cobrar_limite', 'Limite de cobranças', 1, 10], ['contador_prazo', 'Prazo para emissão da nota (dias)', 1, 60],
@@ -226,7 +233,7 @@ function LinhaDoHospital({ h, enviar, homonimo }: { h: Hospital; enviar: PropsDa
       <details className="sm:col-span-6 text-sm">
         <summary>Identificação, e-mails e faturamento</summary>
         {homonimo && <p className="my-2 text-amber-800">Existe outro cadastro com nome equivalente. Confira a identidade antes de ajustar o nome ou o CNPJ. Os vínculos deste cadastro são preservados.</p>}
-        <p className="my-2 text-muted-foreground">O e-mail principal é usado quando um destinatário específico não foi informado.</p>
+        <p className="my-2 text-muted-foreground">Os envios hospitalares automáticos usam o endereço específico de cobranças ou do financeiro.</p>
         <div className="grid gap-2 sm:grid-cols-2">
           {([
             ['nome', 'Nome do hospital'], ['cnpj', 'CNPJ'], ['razao_social', 'Razão social'], ['emails_demonstrativos', 'Remetentes de demonstrativos (separados por vírgula)'],

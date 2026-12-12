@@ -184,7 +184,9 @@ export async function enviarPelaFila(
     if (!salvo.data) return 'ignorado';
   }
   if (mensagem.conferirAntesDoSmtp && !await mensagem.conferirAntesDoSmtp().catch(() => false)) {
-    const { error } = await devolverReserva();
+    const { error } = cobrancaDeNota(acao)
+      ? await db.rpc('reagendar_cobranca_medica', { ...tentativa, p_proxima: 'now', p_contar_tentativa: false })
+      : await devolverReserva();
     if (error) throw new RegraMedica('Não foi possível devolver o encaminhamento à fila.');
     return 'ignorado';
   }
@@ -203,11 +205,13 @@ export async function enviarPelaFila(
     if (error) throw new RegraMedica('Não foi possível devolver a reserva à fila.');
     return 'ignorado';
   }
-  if (!manual && (acao === 'pedido_nota' || acao === 'lembrete_contador')) {
+  if (!manual && acao !== 'envio_nota') {
     const agenda = await db.from('medico_automacao_config').select('estado').eq('user_id', userId).maybeSingle();
     if (agenda.error || agenda.data?.estado !== 'ativa') {
-      const { error } = await devolverReserva();
-      if (error) throw new RegraMedica('Não foi possível devolver a reserva fiscal à fila.');
+      const { error } = cobrancaDeNota(acao)
+        ? await db.rpc('reagendar_cobranca_medica', { ...tentativa, p_proxima: 'now', p_contar_tentativa: false })
+        : await devolverReserva();
+      if (error) throw new RegraMedica('Não foi possível devolver a reserva à fila.');
       return 'ignorado';
     }
   }

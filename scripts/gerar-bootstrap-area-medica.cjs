@@ -8,6 +8,7 @@ const pasta = join(root, 'migrations');
 const controle = join(root, 'bootstrap-area-medica');
 const sha256Historico = '9580f9dedc31d5f49e0664eec9adaa8fb2d955ea56dd7358756cea9f87dd20a0';
 const incrementaisAuditadas = new Map([
+  ['20261212165340_area_medica_cobrancas_conferidas.sql', 'c51c1bda8b34aadf095f2fc574aadd0d7b0ae77065340c4ed226f9ff74f7bbf2'],
   ['20261210175903_area_medica_edicao_cirurgias.sql', 'a7e66388b96be18ef5fa843f75ac65bc1151369788f7f93cc291528e6858aa0b'],
   ['20261210134834_area_medica_automacao_demonstrativos.sql', '2b85ea12c9dc3a5f27a9f6488baafece090c9a7041e4f9ef358105985d1246f8'],
   ['20261208194303_area_medica_cnpj_alfanumerico.sql', 'ce57b0699633d2055babdabd30c9d3d8534bfe7542d3c7649a52cdc11aa6d790'],

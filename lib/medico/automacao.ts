@@ -104,14 +104,16 @@ export async function obterAutomacao(userId: string, estado: EstadoBase, integra
   else status = 'inativa';
 
   const hospitais = estado.hospitais.filter((h) => !h.exemplo);
+  const autorizados = hospitais.filter((h) => h.cobrar_auto && (h.email_cobrancas?.trim() || h.email_financeiro?.trim()));
+  const autorizadosIds = new Set(autorizados.map((h) => h.id));
   const configuracoes = {
     pedido_nota: ['Solicitação de NF ao contador', !!estado.config.contador_email && hospitais.some((h) => h.pedido_nota_automatico)],
     lembrete_contador: ['Lembretes ao contador', !!estado.config.contador_email && hospitais.some((h) => h.lembrete_contador_auto)],
     envio_nota: ['Encaminhamento fiscal independente', verificadorFiscalConfigurado() && hospitais.some((h) => h.encaminhar_nota_auto)],
     envio_autorizado: ['Encaminhamento com autorização manual', true],
-    cobranca_pagamento: ['Cobranças de pagamento', hospitais.some((h) => h.cobrar_auto)],
-    cobranca_demonstrativo: ['Solicitações de demonstrativo', hospitais.some((h) => h.cobrar_auto)],
-    cobranca_divergencia: ['Questionamentos de divergência', hospitais.some((h) => h.cobrar_auto)],
+    cobranca_pagamento: ['Cobranças de pagamento', estado.demonstrativos.some((d) => autorizadosIds.has(d.hospital_id) && !!d.conferencia_hospitalar?.pagamento)],
+    cobranca_demonstrativo: ['Solicitações de demonstrativo', autorizados.some((h) => (h.prazo_demonstrativo_fonte?.trim().length ?? 0) >= 3)],
+    cobranca_divergencia: ['Questionamentos de divergência', estado.demonstrativos.some((d) => autorizadosIds.has(d.hospital_id) && !!d.conferencia_hospitalar?.divergencia)],
   } as const;
   const financeiro = (Object.keys(FLAGS_FINANCEIRAS) as (keyof typeof FLAGS_FINANCEIRAS)[]).map((id) => {
     const habilitada = financeiraHabilitada(id);

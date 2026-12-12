@@ -33,6 +33,9 @@ describe('experiência operacional da Área Médica', () => {
       ...exemplo, integracoes: { whatsapp: false, email_envio: false, email_entrada: null, super_admin: false, btg: false },
       automacao: { ...AUTOMACAO_VAZIA, eventos_financeiros: [evento] },
     };
+    expect(statusMedico(estado, hoje, cirurgia).rotulo).toBe('Prazo de demonstrativo a conferir');
+    estado.hospitais = estado.hospitais.map((h) => h.id === cirurgia.hospital_id
+      ? { ...h, prazo_demonstrativo_fonte: 'Contrato fictício' } : h);
     expect(statusMedico(estado, hoje, cirurgia)).toMatchObject({
       rotulo: 'Demonstrativo atrasado', detalhes: [expect.stringContaining('falhou')],
     });

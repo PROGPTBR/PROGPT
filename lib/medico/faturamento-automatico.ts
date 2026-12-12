@@ -2,7 +2,7 @@ import { getServerSupabase } from '@/lib/db/supabase';
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 import { areaMedicaLiberada } from './acesso';
 import { demonstrativoTemCirurgiaPendente } from './agenda';
-import { diasEntre, pagamentoIntegral, paraCobrar, pendencias } from './conciliacao';
+import { diasEntre, ficouDeFora, limiteDoDemonstrativo, pagamentoIntegral, paraCobrar, pendencias } from './conciliacao';
 import { getEmailConfigStatus } from '@/lib/email/client';
 import { cobranca, envioDaNota } from './mensagens';
 import { nomeDoArquivo, planilhaDePendencias } from './planilha-pendencias';
@@ -16,12 +16,13 @@ import { evidenciasDeNotas, prepararEncaminhamentoComEvidencia } from './despach
 import { verificadorFiscalConfigurado } from './validacao-fiscal';
 import { diaFinanceiro } from './relogio-financeiro';
 import { lembreteDoContadorPermitido } from './nota-contador';
+import { competenciaCanonica } from './competencia';
 
 type Estado = Awaited<ReturnType<typeof carregarEstado>>;
 type Acao = Exclude<AcaoOutbox, 'pedido_nota'>;
 type Historico = { id: string; acao: Acao; rodada: number; status: string; enviado_em: string | null };
 type Hosp = Estado['hospitais'][number];
-const emailCobranca = (h: Hosp) => h.email_cobrancas || h.email_financeiro || h.email;
+export const emailCobrancaAutomatica = (h: Hosp) => h.email_cobrancas?.trim() || h.email_financeiro?.trim() || '';
 
 export function rodadaDeEnvio(historico: Historico[], dias: number, limite: number, hoje: string): number | null {
   const ultima = [...historico].sort((a, b) => b.rodada - a.rodada)[0];
@@ -33,27 +34,33 @@ export function rodadaDeEnvio(historico: Historico[], dias: number, limite: numb
 }
 
 function pendenciasDoHospital(estado: Estado, hoje: string) {
-  const grupos = new Map<string, { hospital_id: string; referencia: string; cirurgias: string[] }>();
+  const grupos = new Map<string, { hospital_id: string; referencia: string; cirurgias: string[]; ausenciasConfirmadas: number; parcial: boolean }>();
   for (const p of pendencias(estado.cirurgias, estado.hospitais, hoje, estado.demonstrativos)) {
     const c = p.cirurgia;
     const h = estado.hospitais.find((hospital) => hospital.id === c.hospital_id && !hospital.exemplo && hospital.cobrar_auto);
-    if (!h || c.exemplo || !p.atrasada || diasEntre(p.vencimento, hoje) < (h.cobrar_tolerancia ?? 1)) continue;
+    if (!h || c.exemplo || !emailCobrancaAutomatica(h) || (h.prazo_demonstrativo_fonte?.trim().length ?? 0) < 3) continue;
+    const mes = c.data.slice(0, 7);
+    if (c.competencia?.trim() && competenciaCanonica(c.competencia) !== mes) continue;
+    if (diasEntre(limiteDoDemonstrativo(c.data, h), hoje) < (h.cobrar_tolerancia ?? 1)) continue;
     if (p.diasSemResposta !== null && p.diasSemResposta < (h.cobrar_intervalo ?? 7)) continue;
     const referencia = c.data.slice(0, 7);
     const chave = `${h.id}:${referencia}`;
-    const grupo = grupos.get(chave) ?? { hospital_id: h.id, referencia, cirurgias: [] };
+    const grupo = grupos.get(chave) ?? { hospital_id: h.id, referencia, cirurgias: [], ausenciasConfirmadas: 0, parcial: false };
+    if (ficouDeFora(c, estado.demonstrativos)) grupo.ausenciasConfirmadas++;
+    grupo.parcial ||= estado.demonstrativos.some((d) => d.hospital_id === h.id && d.tipo === 'hospital' && !d.exemplo &&
+      competenciaCanonica(d.referencia) === referencia && !d.cobertura_integral);
     grupo.cirurgias.push(c.id);
     grupos.set(chave, grupo);
   }
   return grupos;
 }
 
-async function respostaEmRevisao(userId: string, historico: Historico[], documental = false): Promise<boolean> {
+async function respostaEmRevisao(userId: string, historico: Historico[], permitirProcessamentoParcial = false): Promise<boolean> {
   if (!historico.length) return false;
   const resposta = await getServerSupabase().from('medico_entradas').select('id, leitura')
     .eq('user_id', userId).is('tratado_em', null).in('referencia_outbox', historico.map((item) => item.id));
   return !!resposta.error || !!resposta.data?.some((entrada) => {
-    if (!documental) return true;
+    if (!permitirProcessamentoParcial) return true;
     const leitura = entrada.leitura as { tipo?: string; linhas?: { data?: string; paciente?: string; procedimento?: string }[] } | null;
     return !leitura || !['autorizacao', 'complementar'].includes(leitura.tipo ?? '')
       || !leitura.linhas?.some((linha) => linha.data && linha.paciente && linha.procedimento);
@@ -71,18 +78,23 @@ async function cobrarDemonstrativos(userId: string, estado: Estado, hoje: string
     if (historico.error) throw new Error('[medico/outbox] histórico de demonstrativos indisponível');
     const anteriores = (historico.data ?? []) as Historico[];
     const rodada = rodadaDeEnvio(anteriores, h.cobrar_intervalo ?? 7, h.cobrar_limite ?? 3, hoje);
-    if (!rodada || await respostaEmRevisao(userId, anteriores, true)) { revisoes++; continue; }
+    if (!rodada || await respostaEmRevisao(userId, anteriores)) { revisoes++; continue; }
     const result = await enviarPelaFila(userId, { hospital_id: grupo.hospital_id, referencia: grupo.referencia },
       'cobranca_demonstrativo', rodada, replyTo, async () => {
         const atual = await carregarEstado(userId);
         const h = atual.hospitais.find((h) => h.id === grupo.hospital_id);
         const pendencia = pendenciasDoHospital(atual, hoje).get(`${grupo.hospital_id}:${grupo.referencia}`);
-        if (!h || !pendencia || rodada > (h.cobrar_limite ?? 3) || await respostaEmRevisao(userId, anteriores, true)) return null;
+        if (!h || !pendencia || rodada > (h.cobrar_limite ?? 3) || await respostaEmRevisao(userId, anteriores)) return null;
         const cirurgias = await separarCirurgiasEmConferencia(userId, pendencia.cirurgias);
         return {
-          para: emailCobranca(h),
-          assunto: `Conferência de demonstrativo de honorários (${grupo.referencia})`,
-          corpo: `Olá. Temos ${cirurgias.length} procedimento(s) na competência ${grupo.referencia} sem demonstrativo correspondente. Poderiam encaminhar o demonstrativo ou a posição atualizada pelo canal habitual?`,
+          para: emailCobrancaAutomatica(h),
+          assunto: `Demonstrativo de honorários (${grupo.referencia})`,
+          corpo: `Olá. Temos ${cirurgias.length} procedimento(s) sem demonstrativo correspondente na competência ${grupo.referencia}. ` +
+            (pendencia.ausenciasConfirmadas && cirurgias.length === pendencia.cirurgias.length
+              ? 'O demonstrativo foi confirmado como integral. Poderiam conferir os procedimentos que ficaram de fora?'
+              : pendencia.parcial ? 'Recebemos parte da documentação. Poderiam informar se haverá um demonstrativo complementar?'
+                : 'Poderiam encaminhar o demonstrativo ou informar a situação pelo canal habitual?') +
+            '\n\nObrigado.',
           cirurgiasSemDemonstrativo: cirurgias,
         };
       });
@@ -143,21 +155,21 @@ export async function enviarCobrancaHospitalManual(userId: string, hospitalId: s
   if (!enviados) throw new RegraMedica('Nenhuma cobrança foi enviada. Confira o histórico e os demonstrativos em conferência.');
 }
 
-function contarDivergencias(estado: Estado, nota: Estado['demonstrativos'][number]): number {
-  const previstas = new Map(estado.cirurgias.filter((c) => c.demonstrativo_id === nota.id).map((c) => [c.id, c.previsto_revisado ? c.previsto_base_divergencia ?? null : c.valor]));
-  return nota.itens.filter((item) => {
-    const previsto = item.cirurgia_id ? previstas.get(item.cirurgia_id) : null;
-    return previsto != null && item.valor != null && Math.round(previsto * 100) !== Math.round(item.valor * 100);
-  }).length;
-}
+const motivosDivergencia = {
+  valor: 'diferença entre os valores registrados e os valores autorizados',
+  glosa: 'glosa registrada',
+  parcial: 'autorização parcial registrada',
+  procedimento: 'procedimento ainda não reconhecido',
+} as const;
 
 async function pedirEsclarecimento(userId: string, estado: Estado, hoje: string, replyTo: string) {
   const db = getServerSupabase();
   let enviados = 0;
   for (const d of estado.demonstrativos.filter((d) => d.tipo === 'hospital' && !d.exemplo && !d.contestacao_aberta && !pagamentoIntegral(d)).slice(0, 50)) {
     const h = estado.hospitais.find((h) => h.id === d.hospital_id && h.cobrar_auto && !h.exemplo);
-    if (!h || demonstrativoTemCirurgiaPendente(d, estado.cirurgias, hoje) ||
-      diasEntre(d.recebido_em, hoje) < (h.cobrar_tolerancia ?? 1) || !contarDivergencias(estado, d)) continue;
+    if (!h || !emailCobrancaAutomatica(h) || !d.conferencia_hospitalar?.divergencia || d.conferencia_documental
+      || demonstrativoTemCirurgiaPendente(d, estado.cirurgias, hoje)
+      || diasEntre(d.recebido_em, hoje) < (h.cobrar_tolerancia ?? 1)) continue;
     const r = await db.from('medico_outbox').select('id,acao,rodada,status,enviado_em')
       .eq('user_id', userId).eq('demonstrativo_id', d.id).eq('acao', 'cobranca_divergencia');
     if (r.error) throw new Error('[medico/outbox] histórico de divergências indisponível');
@@ -172,10 +184,15 @@ async function pedirEsclarecimento(userId: string, estado: Estado, hoje: string,
       if (!nota || !hospital || nota.contestacao_aberta || pagamentoIntegral(nota) ||
         demonstrativoTemCirurgiaPendente(nota, atual.cirurgias, hoje) ||
         rodada > (hospital.cobrar_limite ?? 3) || await respostaEmRevisao(userId, anteriores)) return null;
-      const quantidade = contarDivergencias(atual, nota);
-      if (!quantidade) return null;
-      return { para: emailCobranca(hospital), assunto: 'Conferência de valores do demonstrativo',
-        corpo: `Olá. Identificamos ${quantidade} diferença(s) entre os valores previstos e autorizados no demonstrativo de ${nota.referencia || nota.recebido_em}. Poderiam informar se houve glosa, ajuste ou correção?` };
+      const confirmado = nota.conferencia_hospitalar?.divergencia;
+      if (!confirmado || nota.conferencia_documental) return null;
+      return { para: emailCobrancaAutomatica(hospital), assunto: 'Conferência de demonstrativo',
+        corpo: `Olá. Poderiam esclarecer a seguinte pendência no demonstrativo de ${nota.referencia || nota.recebido_em}: ${motivosDivergencia[confirmado.motivo]}? Responda por este mesmo e-mail. Obrigado.`,
+        conferirAntesDoSmtp: async () => {
+          const atualizada = await demonstrativoDoUsuario(userId, d.id);
+          return !!atualizada && atualizada.d.conferencia_hospitalar?.divergencia?.confirmado_em === confirmado.confirmado_em;
+        },
+      };
     });
     if (resultado === 'enviado' && ++enviados >= 5) break;
   }
@@ -241,9 +258,14 @@ export async function executarFluxoEmail(userId: string, estado: Estado, dataDeR
     }
     const atrasoContador = lembrete && h.lembrete_contador_auto && !d.contestacao_aberta && !d.nota_emitida_em &&
       !d.nota_numero && d.nota_pedida_em && await lembreteDoContadorPermitido(userId, d, h, estado.config.contador_email, hoje);
-    const atrasoPagamento = cobranca && h.cobrar_auto && d.nota_enviada_em && !pagamentoIntegral(d) &&
-      (d.vencimento_em ? diasEntre(d.vencimento_em, hoje) : diasEntre(d.nota_enviada_em, hoje) - h.prazo_pagamento_dias)
-        >= (h.cobrar_tolerancia ?? 1);
+    const deveriaConferirPagamento = cobranca && h.cobrar_auto && d.nota_enviada_em && !pagamentoIntegral(d) &&
+      (!d.vencimento_em || d.vencimento_em < hoje);
+    const vencimento = d.conferencia_hospitalar?.pagamento?.vencimento;
+    const atrasoPagamento = deveriaConferirPagamento && !!vencimento && vencimento === d.vencimento_em
+      && !!emailCobrancaAutomatica(h) && diasEntre(vencimento, hoje) >= (h.cobrar_tolerancia ?? 1);
+    if (deveriaConferirPagamento && !atrasoPagamento && (!vencimento || vencimento !== d.vencimento_em || !emailCobrancaAutomatica(h))) {
+      resultado.revisoes++;
+    }
     if (!atrasoContador && !atrasoPagamento) continue;
     const acao = atrasoPagamento ? 'cobranca_pagamento' : 'lembrete_contador';
     const { data, error } = await db.from('medico_outbox').select('id,acao,rodada,status,enviado_em')
@@ -288,11 +310,11 @@ export async function executarFluxoEmail(userId: string, estado: Estado, dataDeR
       if (saldo.error || !(Number(saldo.data) > 0)) return null;
       const formatado = Number(saldo.data).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
       return {
-        para: emailCobranca(atual.hospital),
+        para: emailCobrancaAutomatica(atual.hospital),
         assunto: `Pagamento da nota ${atual.d.nota_numero || atual.d.referencia}`,
         saldoCentavos: Math.round(Number(saldo.data) * 100),
         corpo: `Olá. A nota ${atual.d.nota_numero || atual.d.referencia} tem saldo pendente de ${formatado}.\n\n` +
-          (atual.hospital.cobrar_modelo || 'Poderiam confirmar a previsão de pagamento? Se o pagamento já ocorreu, responda a este e-mail.'),
+          'Poderiam confirmar a previsão de pagamento? Se o pagamento já ocorreu, responda a este e-mail para conferência. Obrigado.',
       };
     });
     if (envio === 'enviado') {

@@ -1,5 +1,7 @@
 # Atualização incremental da 2BSUPPLY
 
+Para a publicação consolidada a partir de `7639fad`, use o [roteiro das etapas 3 a 5](etapa-cobrancas.md).
+
 Para a produção que já roda `d4717b42`, siga a [etapa de pagamentos](etapa-pagamentos.md). A [etapa Agenda](etapa-agenda.md) e a [etapa fiscal](etapa-fiscal.md) documentam as atualizações anteriores. Os comandos-base deste arquivo descrevem o ambiente, backup e retorno.
 
 **Origem** `e2c8d75bf9699b31d5652d3103ebd0e6c965776e`  

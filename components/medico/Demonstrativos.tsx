@@ -221,6 +221,12 @@ function CartaoDoDemonstrativo({ d, estado, hoje, enviar, recarregar }: PropsDaA
   const [valorPago, setValorPago] = useState(String(saldoDaNota(d).toFixed(2)).replace('.', ','));
   const [dataPago, setDataPago] = useState(hoje);
   const [ocupado, setOcupado] = useState(false);
+  const [fontePagamento, setFontePagamento] = useState('');
+  const [marcoPagamento, setMarcoPagamento] = useState('envio');
+  const [inicioPagamento, setInicioPagamento] = useState('');
+  const [vencePagamento, setVencePagamento] = useState('');
+  const [fonteDivergencia, setFonteDivergencia] = useState('');
+  const [motivoDivergencia, setMotivoDivergencia] = useState('valor');
   if (!hospital) return null;
 
   async function gravar(patch: Record<string, unknown>, sucesso: string) {
@@ -242,6 +248,9 @@ function CartaoDoDemonstrativo({ d, estado, hoje, enviar, recarregar }: PropsDaA
   }
 
   const temSituacaoFinanceira = d.nota_enviada_em || d.pago_em || d.recebido_alocado;
+  const confirmacaoPagamento = d.conferencia_hospitalar?.pagamento;
+  const confirmacaoDivergencia = d.conferencia_hospitalar?.divergencia;
+
 
   return (
     <article id={`demonstrativo-${d.id}`} className="rounded-3xl bg-neutral-50 p-4 ring-1 ring-black/[0.05] sm:p-5 lg:rounded-[2rem] lg:bg-white lg:p-6">
@@ -291,6 +300,62 @@ function CartaoDoDemonstrativo({ d, estado, hoje, enviar, recarregar }: PropsDaA
             {d.contestacao_aberta ? 'Encerrar revisão' : 'Suspender para revisão'}
           </Botao>}
         </div>
+      )}
+      {!direto && etapa !== 'pago' && !d.conferencia_documental && !d.contestacao_aberta && (
+        <details className="mt-4 rounded-xl border bg-white p-3 text-sm">
+          <summary className="cursor-pointer font-medium">Conferência antes de comunicar o hospital</summary>
+          {d.nota_enviada_em && (
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <p className="sm:col-span-2 text-neutral-600">{confirmacaoPagamento
+                ? `Vencimento conferido em contrato ou protocolo: ${dataBr(confirmacaoPagamento.vencimento)}.`
+                : 'Confirme o vencimento contratual antes de autorizar uma cobrança. A previsão do sistema serve para acompanhamento.'}
+                {' '}Confira também os extratos e registre créditos na aba Banco.</p>
+              <label><span className={ROTULO}>Evento que inicia o prazo</span>
+                <select className={CAMPO} value={marcoPagamento} onChange={(e) => setMarcoPagamento(e.target.value)}>
+                  <option value="envio">Envio da nota</option><option value="aceite">Aceite hospitalar</option>
+                  <option value="protocolo">Protocolo</option><option value="outro">Outro evento contratual</option>
+                </select>
+              </label>
+              <label><span className={ROTULO}>Data do evento</span>
+                <input type="date" className={CAMPO} value={inicioPagamento || (marcoPagamento === 'envio' ? d.nota_enviada_em : '')}
+                  onChange={(e) => setInicioPagamento(e.target.value)} /></label>
+              <label><span className={ROTULO}>Vencimento contratual</span>
+                <input type="date" className={CAMPO} value={vencePagamento} onChange={(e) => setVencePagamento(e.target.value)} /></label>
+              <label><span className={ROTULO}>Fonte da confirmação</span>
+                <input className={CAMPO} value={fontePagamento} maxLength={240} placeholder="Ex.: protocolo do hospital"
+                  onChange={(e) => setFontePagamento(e.target.value)} /></label>
+              <div className="flex flex-wrap gap-2 sm:col-span-2">
+                <Botao tipo="secundario" ocupado={ocupado} desabilitado={fontePagamento.trim().length < 3 || !vencePagamento || (!inicioPagamento && marcoPagamento !== 'envio')}
+                  onClick={() => void gravar({ confirmacao_hospitalar: { tipo: 'pagamento', fonte: fontePagamento,
+                    marco: marcoPagamento, data_marco: inicioPagamento || d.nota_enviada_em, vencimento: vencePagamento } },
+                  'Vencimento contratual confirmado.')}>Confirmar vencimento</Botao>
+                {confirmacaoPagamento && <Botao tipo="secundario" ocupado={ocupado}
+                  onClick={() => void gravar({ confirmacao_hospitalar: { tipo: 'pagamento', revogar: true } },
+                  'Confirmação de vencimento retirada.')}>Retirar confirmação</Botao>}
+              </div>
+            </div>
+          )}
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            <p className="sm:col-span-2 text-neutral-600">Confira o demonstrativo e a evidência da divergência antes de autorizar o questionamento.</p>
+            <label><span className={ROTULO}>Divergência comprovada</span>
+              <select className={CAMPO} value={motivoDivergencia} onChange={(e) => setMotivoDivergencia(e.target.value)}>
+                <option value="valor">Diferença de valor</option><option value="glosa">Glosa</option>
+                <option value="parcial">Autorização parcial</option><option value="procedimento">Procedimento não reconhecido</option>
+              </select>
+            </label>
+            <label><span className={ROTULO}>Fonte da divergência</span>
+              <input className={CAMPO} maxLength={240} value={fonteDivergencia} placeholder="Ex.: referência do demonstrativo ou protocolo"
+                onChange={(e) => setFonteDivergencia(e.target.value)} /></label>
+            <div className="flex flex-wrap gap-2 sm:col-span-2">
+              <Botao tipo="secundario" ocupado={ocupado} desabilitado={fonteDivergencia.trim().length < 3}
+                onClick={() => void gravar({ confirmacao_hospitalar: { tipo: 'divergencia', fonte: fonteDivergencia, motivo: motivoDivergencia } },
+                'Divergência conferida.')}>Confirmar divergência</Botao>
+              {confirmacaoDivergencia && <Botao tipo="secundario" ocupado={ocupado}
+                onClick={() => void gravar({ confirmacao_hospitalar: { tipo: 'divergencia', revogar: true } },
+                'Confirmação de divergência retirada.')}>Retirar confirmação</Botao>}
+            </div>
+          </div>
+        </details>
       )}
       {d.conferencia_documental && <p className="mt-3 text-sm text-amber-800">Faturamento suspenso até a conferência do demonstrativo.</p>}
       {etapa !== 'pago' && !d.conferencia_documental && (

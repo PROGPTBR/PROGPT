@@ -171,7 +171,7 @@ async function processar(entrada: EntradaDaFila, lease: string) {
       p_user_id: entrada.user_id, p_entrada: entrada.id, p_outbox: referencia, p_lease: lease,
     });
     if (correlacao.error) throw correlacao.error;
-    if (['envio_nota', 'cobranca_pagamento', 'cobranca_divergencia'].includes(correlacao.data)
+    if (['envio_nota', 'cobranca_pagamento'].includes(correlacao.data) || (correlacao.data === 'cobranca_divergencia' && !autorizacao)
       || (correlacao.data === 'cobranca_demonstrativo' && !autorizacao)) {
       const r = await atualizarEntrada(entrada, lease, {
         leitura: { ...leitura, motivo: correlacao.data === 'envio_nota'

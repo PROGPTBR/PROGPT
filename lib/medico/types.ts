@@ -225,6 +225,7 @@ export type Hospital = {
   lembrete_contador_auto?: boolean;
   encaminhar_nota_auto?: boolean;
   cobrar_auto?: boolean;
+  prazo_demonstrativo_fonte?: string;
   cobrar_tolerancia?: number;
   cobrar_intervalo?: number;
   cobrar_limite?: number;
@@ -312,6 +313,10 @@ export type Demonstrativo = {
   nota_emitida_em: string | null;
   nota_enviada_em: string | null;
   vencimento_em?: string | null;
+  conferencia_hospitalar?: {
+    pagamento?: { fonte: string; marco: string; data_marco: string; vencimento: string; confirmado_em: string };
+    divergencia?: { fonte: string; motivo: 'valor' | 'glosa' | 'parcial' | 'procedimento'; confirmado_em: string };
+  };
   contestacao_aberta?: boolean;
   chave_fiscal?: string | null;
   fiscal_validada?: boolean;
@@ -401,6 +406,7 @@ export const HospitalSchema = z.object({
   lembrete_contador_auto: z.boolean().optional(),
   encaminhar_nota_auto: z.boolean().optional(),
   cobrar_auto: z.boolean().optional(),
+  prazo_demonstrativo_fonte: texto(240).optional(),
   cobrar_tolerancia: z.number().int().min(1).max(60).optional(),
   cobrar_intervalo: z.number().int().min(1).max(90).optional(),
   cobrar_limite: z.number().int().min(1).max(10).optional(),
@@ -462,6 +468,13 @@ export const DemonstrativoSchema = z.object({
 });
 
 export const DemonstrativoPatchSchema = z.object({
+  confirmacao_hospitalar: z.union([
+    z.object({ tipo: z.enum(['pagamento', 'divergencia']), revogar: z.literal(true) }).strict(),
+    z.object({ tipo: z.literal('pagamento'), fonte: texto(240).min(3),
+      marco: z.enum(['envio', 'aceite', 'protocolo', 'outro']), data_marco: dia, vencimento: dia }).strict(),
+    z.object({ tipo: z.literal('divergencia'), fonte: texto(240).min(3),
+      motivo: z.enum(['valor', 'glosa', 'parcial', 'procedimento']) }).strict(),
+  ]).optional(),
   cobertura_integral: z.boolean().optional(),
   referencia: texto(120).optional(),
   nota_pedida_em: dia.nullable().optional(),

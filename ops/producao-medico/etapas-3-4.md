@@ -1,5 +1,7 @@
 # Publicação das etapas 3 e 4 da Área Médica
 
+Este roteiro registra a Etapa 4. Para publicar o candidato atual, use o [roteiro consolidado das etapas 3 a 5](etapa-cobrancas.md).
+
 Base de produção: `7639fadcf590d9e6b962773fd9c3ffd1e51ceabd`. O candidato inclui a Etapa 3 (`68a9cbfee3369e6105bde2f9617f00e5336d9e81`). A diferença de migrations deve estar vazia. Use o [pacote operacional e o volume criptografado existentes](README.md).
 
 ## Evidências de produção, somente leitura

@@ -57,8 +57,12 @@ export function statusMedico(estado: EstadoMedico, hoje: string, c?: Cirurgia, d
     if (d.nota_enviada_em) {
       const vence = d.vencimento_em || somarDias(d.nota_enviada_em, d.tipo === 'direto' ? 3 : h?.prazo_pagamento_dias ?? 30);
       const e = aceito('cobranca_pagamento');
-      if (hoje > vence) return { rotulo: e ? 'Hospital cobrado' : 'Pagamento atrasado', cor: 'vermelho',
-        detalhes: [`Vencimento em ${formatar(vence)}.`, ...envio(e), ...falha('cobranca_pagamento')] };
+      if (hoje > vence && d.tipo === 'hospital' && !e && d.conferencia_hospitalar?.pagamento?.vencimento !== vence) {
+        return { rotulo: 'Conferência necessária', cor: 'amarelo',
+          detalhes: ['Confirme o vencimento contratual e os créditos recebidos antes de cobrar o hospital.'] };
+      }
+      if (hoje > vence) return { rotulo: e ? 'Hospital cobrado' : 'Pagamento vencido', cor: 'vermelho',
+        detalhes: [`Vencimento em ${formatar(vence)}.`, ...(!e && d.tipo === 'hospital' ? ['A cobrança depende da conferência atualizada do extrato na aba Banco.'] : []), ...envio(e), ...falha('cobranca_pagamento')] };
       return { rotulo: 'Aguardando pagamento', cor: 'azul', detalhes: [
         `Nota enviada ${d.tipo === 'direto' ? 'ao paciente' : 'ao hospital'} em ${formatar(d.nota_enviada_em)}.`, `Vencimento em ${formatar(vence)}.`] };
     }
@@ -112,7 +116,10 @@ export function statusMedico(estado: EstadoMedico, hoje: string, c?: Cirurgia, d
     if (e) return { rotulo: 'Demonstrativo solicitado', cor: 'azul',
       detalhes: [...envio(e, h?.cobrar_intervalo ?? 7, h?.cobrar_limite ?? 3, !!h?.cobrar_auto && atraso), ...falha(e.acao)] };
     if (c.cobrada_em) return { rotulo: 'Demonstrativo solicitado', cor: 'azul', detalhes: [`Cobrança registrada em ${formatar(c.cobrada_em)}.`, ...falha('cobranca_demonstrativo')] };
-    if (atraso) return { rotulo: 'Demonstrativo atrasado', cor: 'vermelho', detalhes: falha('cobranca_demonstrativo') };
+    if (atraso) return (h?.prazo_demonstrativo_fonte?.trim().length ?? 0) >= 3
+      ? { rotulo: 'Demonstrativo atrasado', cor: 'vermelho', detalhes: falha('cobranca_demonstrativo') }
+      : { rotulo: 'Prazo de demonstrativo a conferir', cor: 'amarelo',
+        detalhes: ['Registre a fonte do prazo no cadastro do hospital antes da solicitação automática.', ...falha('cobranca_demonstrativo')] };
   }
   return { rotulo: 'Aguardando demonstrativo', cor: 'laranja' };
 }

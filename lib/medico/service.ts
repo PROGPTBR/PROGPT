@@ -32,11 +32,11 @@ import type {
 // segura o isolamento entre médicos. Remover o filtro vaza paciente de um
 // médico para outro.
 
-const HOSPITAL = 'id, nome, email, cnpj, razao_social, emails_demonstrativos, email_notas, email_cobrancas, email_financeiro, pedido_nota_automatico, lembrete_contador_auto, encaminhar_nota_auto, cobrar_auto, cobrar_tolerancia, cobrar_intervalo, cobrar_limite, cobrar_modelo, contador_prazo, contador_intervalo, contador_limite, prazo_pagamento_dias, demonstrativo_meses, demonstrativo_dia, regua, exemplo';
+const HOSPITAL = 'id, nome, email, cnpj, razao_social, emails_demonstrativos, email_notas, email_cobrancas, email_financeiro, pedido_nota_automatico, lembrete_contador_auto, encaminhar_nota_auto, cobrar_auto, prazo_demonstrativo_fonte, cobrar_tolerancia, cobrar_intervalo, cobrar_limite, cobrar_modelo, contador_prazo, contador_intervalo, contador_limite, prazo_pagamento_dias, demonstrativo_meses, demonstrativo_dia, regua, exemplo';
 const CIRURGIA =
   'id, hospital_id, data, competencia, paciente, procedimento, convenio, valor, revisao_cadastro, previsto_revisado, previsto_base_divergencia, origem, demonstrativo_id, cobrada_em, funcao, registro, atendimento, carteirinha, senha, tuss, hora, confirmar, cancelada_em, historico_agenda, cobrancas, observacao, exemplo';
 const DEMONSTRATIVO =
-  'id, hospital_id, referencia, recebido_em, valor_total, itens, nota_pedida_em, nota_numero, nota_emitida_em, nota_liquido, nota_enviada_em, vencimento_em, contestacao_aberta, chave_fiscal, pago_em, valor_pago, recebido_alocado, ultimo_credito_em, conferencia_documental, cobertura_integral, entrada_origem_id, exemplo, tipo, pagador_nome, pagador_documento, pagador_contato';
+  'id, hospital_id, referencia, recebido_em, valor_total, itens, nota_pedida_em, nota_numero, nota_emitida_em, nota_liquido, nota_enviada_em, vencimento_em, conferencia_hospitalar, contestacao_aberta, chave_fiscal, pago_em, valor_pago, recebido_alocado, ultimo_credito_em, conferencia_documental, cobertura_integral, entrada_origem_id, exemplo, tipo, pagador_nome, pagador_documento, pagador_contato';
 export const CONFIG =
   'medico_nome, contador_nome, contador_email, medico_email, whatsapp_numero, chave_pix, avisos_email, avisos_whatsapp, lembretes_agenda, grupo_jid, grupo_nome, empresa_nome, empresa_cnpj, crm, especialidade, contato, banco_nome, secretaria_nome, secretaria_contato, inicio_status, inicio_em, documentos_auto, encaminhadores_documentos';
 const ENTRADA = 'id, canal, remetente, assunto, texto, recebido_em, tratado_em, leitura, processar_em, anexos_guardados, contexto';
@@ -50,6 +50,17 @@ function cirurgiaDe(r: Record<string, unknown>): Cirurgia {
     confirmada_na_agenda: Array.isArray(historico_agenda) && historico_agenda.at(-1)?.acao === 'confirmar' };
 }
 
+function conferenciaPublica(valor: unknown): Demonstrativo['conferencia_hospitalar'] {
+  const salva = valor as Demonstrativo['conferencia_hospitalar'];
+  const p = salva?.pagamento;
+  const d = salva?.divergencia;
+  return {
+    ...(p && { pagamento: { fonte: p.fonte, marco: p.marco, data_marco: p.data_marco,
+      vencimento: p.vencimento, confirmado_em: p.confirmado_em } }),
+    ...(d && { divergencia: { fonte: d.fonte, motivo: d.motivo, confirmado_em: d.confirmado_em } }),
+  };
+}
+
 function demonstrativoDe(r: Record<string, unknown>): Demonstrativo {
   const { medico_alocacoes, ...campos } = r;
   return {
@@ -61,6 +72,7 @@ function demonstrativoDe(r: Record<string, unknown>): Demonstrativo {
       ? medico_alocacoes.filter((a) => !a.estornado_em).map((a) => ({ valor: Number(a.valor), data: a.creditado_em as string }))
       : [],
     nota_liquido: num(r.nota_liquido),
+    conferencia_hospitalar: conferenciaPublica(r.conferencia_hospitalar),
     itens: Array.isArray(r.itens) ? (r.itens as ItemDemonstrativo[]) : [],
   };
 }
@@ -273,7 +285,16 @@ export async function atualizarDemonstrativo(
   id: string,
   patch: z.infer<typeof DemonstrativoPatchSchema>,
 ): Promise<boolean> {
-  const { error } = await getServerSupabase().from('medico_demonstrativos').update(patch).eq('user_id', userId).eq('id', id);
+  const db = getServerSupabase();
+  if (patch.confirmacao_hospitalar) {
+    if (Object.keys(patch).length !== 1) throw new RegraMedica('Salve a conferência em uma ação separada.');
+    const { data, error } = await db.rpc('confirmar_condicao_hospitalar_medica', {
+      p_user_id: userId, p_id: id, p_confirmacao: patch.confirmacao_hospitalar,
+    });
+    if (error || !data) throw new RegraMedica('Confira a fonte, o e-mail autorizado e os registros fiscais. Operações em despacho precisam terminar antes da conferência.');
+    return true;
+  }
+  const { error } = await db.from('medico_demonstrativos').update(patch).eq('user_id', userId).eq('id', id);
   if (error?.code === 'P0001') throw new RegraMedica('Revise as alocações bancárias antes de alterar os valores da nota.');
   return !error;
 }
