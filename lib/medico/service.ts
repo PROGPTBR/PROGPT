@@ -68,7 +68,7 @@ function demonstrativoDe(r: Record<string, unknown>): Demonstrativo {
 /** Os dados do médico, sem o que depende de quem está logado (`integracoes` é preenchido pela página e pela rota). */
 export async function carregarEstado(userId: string): Promise<Omit<EstadoMedico, 'integracoes' | 'automacao'>> {
   const db = getServerSupabase();
-  const [config, hospitais, cirurgias, demonstrativos, entradas, importacoes, conta, movimentos, documentos, indicacoes] = await Promise.all([
+  const [config, hospitais, cirurgias, demonstrativos, entradas, importacoes, conta, movimentos, documentos, indicacoes, vinculosFiscais] = await Promise.all([
     db.from('medico_config').select(CONFIG).eq('user_id', userId).maybeSingle(),
     db.from('medico_hospitais').select(HOSPITAL).eq('user_id', userId).order('nome'),
     db.from('medico_cirurgias').select(CIRURGIA).eq('user_id', userId).order('data', { ascending: false }).limit(2000),
@@ -80,15 +80,17 @@ export async function carregarEstado(userId: string): Promise<Omit<EstadoMedico,
     db.from('medico_movimentos').select('id, data, sentido, valor, forma, descricao, contraparte, demonstrativo_id, origem, manual_estornado_em, manual_motivo_estorno, manual_substitui, manual_confirmado_por').eq('user_id', userId).order('data', { ascending: false }).limit(300),
     db.from('medico_documentos').select('id, demonstrativo_id, tipo, nome, mime, tamanho, created_at, caminho').eq('user_id', userId).order('created_at', { ascending: false }).limit(500),
     db.from('medico_indicacoes').select('id, nome, contato, especialidade, situacao, created_at').eq('user_id', userId).order('created_at', { ascending: false }).limit(300),
+    db.from('medico_nota_evidencias').select('demonstrativo_id').eq('user_id', userId).eq('modo', 'independente').order('criada_em', { ascending: false }).limit(500),
   ]);
-  for (const r of [config, hospitais, cirurgias, demonstrativos, entradas, importacoes, conta, movimentos, documentos, indicacoes]) {
+  for (const r of [config, hospitais, cirurgias, demonstrativos, entradas, importacoes, conta, movimentos, documentos, indicacoes, vinculosFiscais]) {
     if (r.error) throw new Error(`[medico] leitura falhou: ${r.error.message}`);
   }
+  const validadas = new Set((vinculosFiscais.data ?? []).map((r) => r.demonstrativo_id));
   return {
     config: { ...CONFIG_VAZIA, ...((config.data as Partial<MedicoConfig> | null) ?? {}) },
     hospitais: (hospitais.data ?? []) as Hospital[],
     cirurgias: (cirurgias.data ?? []).map(cirurgiaDe),
-    demonstrativos: (demonstrativos.data ?? []).map(demonstrativoDe),
+    demonstrativos: (demonstrativos.data ?? []).map((r) => ({ ...demonstrativoDe(r), fiscal_validada: validadas.has(r.id) })),
     entradas: (entradas.data ?? []) as Entrada[],
     importacoes: (importacoes.data ?? []) as Entrada[],
     conta: (conta.data as ContaBanco | null) ?? null,

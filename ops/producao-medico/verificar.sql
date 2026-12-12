@@ -58,7 +58,7 @@ with c as (
   where conrelid = 'public.medico_hospitais'::regclass and conname = 'medico_hospitais_cnpj_check'
     and contype = 'c' and convalidated
 ), f as (
-  select md5(btrim(prosrc, E'\r\n')) as corpo from pg_proc
+  select md5(btrim(replace(prosrc, E'\r\n', E'\n'), E'\r\n')) as corpo from pg_proc
   where oid = 'public.confirmar_pedido_nota_medico(uuid,uuid,text)'::regprocedure
 )
 select coalesce((select replace(definicao,' ','') = 'CHECK(((cnpj=''''::text)OR(cnpj~''^[0-9]{14}$''::text)))' from c),false) as cnpj_pendente,

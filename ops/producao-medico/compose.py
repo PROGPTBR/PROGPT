@@ -24,6 +24,8 @@ ETAPAS = {
     "documentos": "AREA_MEDICA_DOCUMENTOS_AUTO",
     "pedidos": "AREA_MEDICA_PEDIDOS_NOTA_AUTO",
     "lembretes": "AREA_MEDICA_LEMBRETES_CONTADOR_AUTO",
+    "receber-nota": "AREA_MEDICA_RECEBER_NOTA_CONTADOR",
+    "validar-nota": "AREA_MEDICA_VALIDAR_NOTA_AUTO",
     "envio-manual": "AREA_MEDICA_ENCAMINHAMENTO_MANUAL_AUTO",
     "envio-fiscal": "AREA_MEDICA_ENCAMINHAMENTO_FISCAL_AUTO",
     "pagamentos": "AREA_MEDICA_COBRANCA_AUTO",
@@ -111,10 +113,11 @@ def render(source, target, image, pilot, snapshot="", mode="paused"):
     baseline = model(source)
     baseline_env = baseline["services"]["app"]["environment"]
     validate_origin(baseline_env)
-    if configured["AREA_MEDICA_ENCAMINHAMENTO_FISCAL_AUTO"] == "true":
+    if (configured["AREA_MEDICA_ENCAMINHAMENTO_FISCAL_AUTO"] == "true"
+            or configured["AREA_MEDICA_VALIDAR_NOTA_AUTO"] == "true"):
         require(bool(baseline_env.get("AREA_MEDICA_VALIDACAO_FISCAL_TOKEN"))
                 and (baseline_env.get("AREA_MEDICA_VALIDACAO_FISCAL_URL") or "").startswith("https://"),
-                "O encaminhamento fiscal depende do verificador independente configurado.")
+                "A validação e o encaminhamento fiscal dependem do verificador independente configurado.")
     active = current()
     require(all(active.get(k) == v for k, v in baseline_env.items() if k not in FLAGS),
             "O Compose original diverge do ambiente efetivo. Revise a origem das diferenças antes de recriar.")
@@ -183,6 +186,12 @@ if __name__ == "__main__":
             active = current()
             require(all(active.get(key) == value for key, value in saved.items()),
                     "As flags em execução mudaram desde o backup.")
+        elif command == "antes-contador":
+            active = current()
+            validate_origin(active)
+            allowed = {"AREA_MEDICA_AUTOMACOES", "AREA_MEDICA_DOCUMENTOS_AUTO", "AREA_MEDICA_RECEBER_NOTA_CONTADOR"}
+            require(all(active.get(key) != "true" for key, value in FLAGS.items() if value == "false" and key not in allowed),
+                    "Pause as flags fiscais e financeiras antes de publicar as etapas 3 e 4.")
         elif command == "antes":
             active = current()
             validate_origin(active)

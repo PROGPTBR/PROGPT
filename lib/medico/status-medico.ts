@@ -62,11 +62,26 @@ export function statusMedico(estado: EstadoMedico, hoje: string, c?: Cirurgia, d
       return { rotulo: 'Aguardando pagamento', cor: 'azul', detalhes: [
         `Nota enviada ${d.tipo === 'direto' ? 'ao paciente' : 'ao hospital'} em ${formatar(d.nota_enviada_em)}.`, `Vencimento em ${formatar(vence)}.`] };
     }
-    if (d.nota_emitida_em) return { rotulo: 'Nota fiscal emitida', cor: 'azul', detalhes: [`Emissão registrada em ${formatar(d.nota_emitida_em)}.`, ...falha('envio_nota')] };
+    if (d.nota_emitida_em) {
+      const envioFiscal = ultimo('envio_nota');
+      const detalhes = [`Emissão registrada em ${formatar(d.nota_emitida_em)}.`, ...falha('envio_nota')];
+      if (envioFiscal?.status === 'falhou' || envioFiscal?.status === 'revisao') {
+        return { rotulo: 'Falha no encaminhamento', cor: 'vermelho', detalhes };
+      }
+      if (envioFiscal?.status === 'pendente' || envioFiscal?.status === 'processando') {
+        return { rotulo: 'Aguardando encaminhamento', cor: 'azul', detalhes };
+      }
+      return { rotulo: d.fiscal_validada ? 'Nota fiscal validada' : 'Nota fiscal emitida', cor: 'azul', detalhes };
+    }
     if (d.nota_pedida_em) {
-      const recebida = estado.entradas.some((entrada) => !entrada.tratado_em && entrada.leitura?.tipo === 'nota'
+      const recebida = estado.entradas.find((entrada) => !entrada.tratado_em && entrada.leitura?.tipo === 'nota'
         && entrada.leitura.demonstrativoSugerido === d.id);
-      if (recebida) return { rotulo: 'Nota recebida, aguardando validação', cor: 'amarelo' };
+      if (recebida) {
+        const fiscal = recebida.leitura?.fiscal;
+        const rotulo = fiscal === 'inconsistente' ? 'Nota fiscal inconsistente' : fiscal === 'conferencia'
+          ? 'Conferência necessária' : 'Nota recebida, aguardando validação';
+        return { rotulo, cor: 'amarelo', detalhes: recebida.leitura?.motivo ? [recebida.leitura.motivo] : [] };
+      }
       const pedido = aceito('pedido_nota');
       const e = aceito('lembrete_contador');
       const aceitoEm = pedido?.enviado_em ? hojeEmBrasilia(new Date(pedido.enviado_em)) : null;

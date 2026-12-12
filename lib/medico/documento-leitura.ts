@@ -102,6 +102,7 @@ export type LeituraDocumento = {
   processamento_linhas?: { linha: number; situacao: string }[];
   valorDocumento?: number;
   demonstrativoSugerido?: string;
+  fiscal?: 'aguardando' | 'conferencia' | 'inconsistente' | 'validada';
   hospitalSugerido?: { cnpj?: string; razaoSocial?: string };
 };
 

@@ -40,7 +40,7 @@ function fimDoMes(hoje: string): string {
 export function previsaoDePagamento(d: Demonstrativo, hospitais: Hospital[], hoje: string): string {
   if (d.vencimento_em) return d.vencimento_em;
   const prazo = d.tipo === 'direto' ? PRAZO_DIRETO_DIAS : (hospitais.find((h) => h.id === d.hospital_id)?.prazo_pagamento_dias ?? 30);
-  if (d.nota_enviada_em) return somarDias(d.nota_enviada_em, prazo);
+  if (d.nota_enviada_em) return d.vencimento_em ?? somarDias(d.nota_enviada_em, prazo);
   // Ainda sem nota enviada: uns 7 dias para a nota sair, mais o prazo do hospital.
   return somarDias(hoje, 7 + prazo);
 }
@@ -165,7 +165,7 @@ export function relatorioDaSemana(estado: Pick<EstadoMedico, 'demonstrativos' | 
   const cobradas = cirurgias.filter((c) => (c.cobrancas ?? []).some(naSemana));
   const r = resumo(demonstrativos, cirurgias, hoje, hospitais);
   const p = previsaoDoMes(estado, hoje);
-  const atrasadas = demonstrativos.filter((d) => !pagamentoIntegral(d) && d.nota_enviada_em && diasEntre(d.nota_enviada_em, hoje) > (d.tipo === 'direto' ? PRAZO_DIRETO_DIAS : (hospitais.find((h) => h.id === d.hospital_id)?.prazo_pagamento_dias ?? 30)));
+  const atrasadas = demonstrativos.filter((d) => !pagamentoIntegral(d) && d.nota_enviada_em && (d.vencimento_em ? hoje > d.vencimento_em : diasEntre(d.nota_enviada_em, hoje) > (d.tipo === 'direto' ? PRAZO_DIRETO_DIAS : (hospitais.find((h) => h.id === d.hospital_id)?.prazo_pagamento_dias ?? 30))));
 
   const linhas: string[] = [];
   linhas.push(`*Resumo da semana${config.medico_nome ? ` · ${config.medico_nome}` : ''}*`);

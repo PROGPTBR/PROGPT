@@ -27,6 +27,7 @@ EVIDENCIA=20261209183000_area_medica_evidencia_fiscal.sql
 AGENDA=20261209183001_area_medica_agenda_cirurgias.sql
 BASE_AGENDA=18cdc2b67322eeedd9a2cefbabf546d91b4c15a1
 BASE_PAGAMENTOS=d4717b42b2a725c04a25e71025e9edcc7831588b
+BASE_CONTADOR=7639fadcf590d9e6b962773fd9c3ffd1e51ceabd
 PAGAMENTOS=20261209235711_area_medica_pagamentos_e_revisao_agenda.sql
 DEMONSTRATIVOS=20261210134834_area_medica_automacao_demonstrativos.sql
 EDICAO=20261210175903_area_medica_edicao_cirurgias.sql
@@ -60,7 +61,7 @@ check_block() { test -f "$BLOCK" || fail "Bloqueio médico ausente. Interrompa."
 
 if [[ -n ${MEDICO_RELEASE_SHA:-} ]]; then
   BASE=${MEDICO_RELEASE_BASE:-$SHA}
-  [[ "$BASE" == "$SHA" || "$BASE" == "$BASE_AGENDA" || "$BASE" == "$BASE_PAGAMENTOS" ]] || fail 'Base de produção não reconhecida.'
+  [[ "$BASE" == "$SHA" || "$BASE" == "$BASE_AGENDA" || "$BASE" == "$BASE_PAGAMENTOS" || "$BASE" == "$BASE_CONTADOR" ]] || fail 'Base de produção não reconhecida.'
   [[ "$MEDICO_RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$MEDICO_RELEASE_SHA" != "$BASE" ]] || fail 'Identifique o novo commit exato.'
   SHA=$MEDICO_RELEASE_SHA
   OLD="${MEDICO_IMAGEM_BASE:-2bsupply-ia-app:$BASE}"
@@ -102,6 +103,7 @@ source_ref() {
     if [[ "$EXPERIENCIA" == 1 ]]; then
       esperado+=$'\nA\t'"supabase/migrations/$DEMONSTRATIVOS"$'\nA\t'"supabase/migrations/$EDICAO"
     fi
+    if [[ "$BASE" == "$BASE_CONTADOR" ]]; then esperado=''; fi
     [[ "$diff_migrations" == "$esperado" ]] || fail 'O candidato deve acrescentar exclusivamente as migrations autorizadas.'
   else
     [[ "$(git -C "$GIT_SOURCE" rev-list --count "$BASE..$SHA")" == 6 ]] || fail 'Ancestralidade diferente da aprovada.'
@@ -173,6 +175,7 @@ print(sum(m["bytes"] for m in medidas))
 }
 
 verify_sql_files() {
+  if [[ "$BASE" == "$BASE_CONTADOR" ]]; then source_ref; return; fi
   if [[ "$EXPERIENCIA" == 1 ]]; then
     (cd -- "$RUN/sql" && sha256sum -c <<'SUMS'
 56b88ca0c78910fd3f6eab947d60c56a797a20c0bde05cc96c6c1626c1f0faa3  20261209235711_area_medica_pagamentos_e_revisao_agenda.sql
@@ -222,6 +225,7 @@ read_only_check() {
   if [[ "$BASE" == "$BASE_AGENDA" ]]; then sql=/ops/verificar-agenda.sql; fi
   if [[ "$BASE" == "$BASE_PAGAMENTOS" ]]; then sql=/ops/verificar-pagamentos.sql; fi
   if [[ "$EXPERIENCIA" == 1 ]]; then sql=/ops/verificar-experiencia.sql; fi
+  if [[ "$BASE" == "$BASE_CONTADOR" ]]; then sql=/ops/verificar-contador.sql; fi
   psql_prod -c 'begin read only' -f "$sql" -c rollback
 }
 
@@ -263,13 +267,20 @@ if [[ "$BASE" == "$BASE_PAGAMENTOS" ]]; then
 fi
 
 if [[ "$EXPERIENCIA" == 1 ]]; then sqls=("$PAGAMENTOS" "$DEMONSTRATIVOS" "$EDICAO"); fi
+if [[ "$BASE" == "$BASE_CONTADOR" ]]; then sqls=(); fi
 
 case "$PHASE" in
   conferir)
     check_live
     [[ "$(running_id)" == "$(image_id "$OLD")" ]] || fail 'Imagem atual diferente da esperada.'
     source_ref
-    if [[ -n "$snapshot" ]]; then python3 "$OPS/compose.py" validar-origem; else python3 "$OPS/compose.py" antes; fi
+    if [[ -n "$snapshot" ]]; then
+      python3 "$OPS/compose.py" validar-origem
+    elif [[ "$BASE" == "$BASE_CONTADOR" ]]; then
+      python3 "$OPS/compose.py" antes-contador
+    else
+      python3 "$OPS/compose.py" antes
+    fi
     docker compose version
     df -h "$RUN" "$PROD"
     git -C "$GIT_SOURCE" status --short --branch
@@ -367,6 +378,8 @@ case "$PHASE" in
       [[ "$(running_id)" == "$(cat "$RUN/imagem-anterior.id")" ]] || fail 'Pause as automações na imagem anterior primeiro.'
       cmp -s "$COMPOSE" "$RUN/compose-rollback.yml" || fail 'Compose da base pausada divergente.'
       python3 "$OPS/compose.py" runtime "$COMPOSE" '' "$snapshot"
+    elif [[ "$BASE" == "$BASE_CONTADOR" ]]; then
+      python3 "$OPS/compose.py" antes-contador
     else
       python3 "$OPS/compose.py" antes
     fi
@@ -374,7 +387,9 @@ case "$PHASE" in
     [[ "$(image_id "$NEW")" == "$(cat "$RUN/imagem-candidata.id")" ]] || fail 'Imagem candidata não verificada.'
     db
     read_only_check
-    if [[ "$EXPERIENCIA" == 1 ]]; then
+    if [[ "$BASE" == "$BASE_CONTADOR" ]]; then
+      printf 'Schema verificado em modo somente leitura. Nenhuma migration nesta release.\n' > "$RUN/migracao.log"
+    elif [[ "$EXPERIENCIA" == 1 ]]; then
       psql_prod -v "pagamentos_sql=/backup/sql/$PAGAMENTOS" -v "demonstrativos_sql=/backup/sql/$DEMONSTRATIVOS" \
         -v "edicao_sql=/backup/sql/$EDICAO" -f /ops/migrar-experiencia.sql | tee "$RUN/migracao.log"
     elif [[ "$BASE" == "$BASE_PAGAMENTOS" ]]; then
@@ -432,6 +447,11 @@ case "$PHASE" in
     if [[ "$PHASE" != pausar-piloto ]]; then
       [[ "$PILOT" == "$PILOT_APPROVED" ]] || fail 'UUID diferente do piloto aprovado.'
       etapas=",${MEDICO_ETAPAS_PILOTO:-documentos},"
+      if [[ "$BASE" == "$BASE_CONTADOR" ]]; then
+        for bloqueada in pagamentos demonstrativos divergencias; do
+          [[ "$etapas" != *",$bloqueada,"* ]] || fail 'A etapa foi bloqueada nesta publicação fiscal.'
+        done
+      fi
       exigir_documentos=false
       if [[ "$etapas" == *,documentos,* ]]; then exigir_documentos=true; fi
       db

@@ -314,6 +314,7 @@ export type Demonstrativo = {
   vencimento_em?: string | null;
   contestacao_aberta?: boolean;
   chave_fiscal?: string | null;
+  fiscal_validada?: boolean;
   /** Valor líquido da nota depois das retenções (IRRF, PIS/COFINS/CSLL, ISS): é o que cai na conta. */
   nota_liquido?: number | null;
   pago_em: string | null;

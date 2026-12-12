@@ -8,10 +8,10 @@ import { lerDocumentoPdf } from './documento-pdf';
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 import { remetenteAutenticado } from './remetente';
 import { cabecalhosDeResposta, referenciasOutbox } from './correlacao-email';
-import { validarNfseNacional, verificadorFiscalConfigurado } from './validacao-fiscal';
-import { financeiraHabilitada } from './controles-financeiros';
+import { chaveNfseNacional, validarNfseNacional, verificadorFiscalConfigurado } from './validacao-fiscal';
 import { empresaMedicaCompleta, hospitalFiscalmenteCompleto } from './identificacao-fiscal';
 import { demonstrativoDoUsuario } from './service';
+import { origemLiberadaParaContador } from './nota-contador';
 import { medicoEhPiloto, medicosPilotos } from './pilotos';
 
 const LIMITE_ANEXOS = 10;
@@ -53,7 +53,8 @@ export async function interpretarDocumento(arquivo: { nome: string; mime: string
   }
   if (/\.pdf$/i.test(arquivo.nome) || arquivo.mime === 'application/pdf') return lerDocumentoPdf(arquivo.buf);
   const texto = /\.(xml|txt)$/i.test(arquivo.nome) ? arquivo.buf.toString('utf8').slice(0, 20000) : '';
-  const tipo = classificarDocumento(texto);
+  const tipo = (/\.xml$/i.test(arquivo.nome) || /^(application|text)\/xml$/.test(arquivo.mime))
+    && chaveNfseNacional(arquivo.buf) ? 'nota' : classificarDocumento(texto);
   const valor = valorFiscalOuPago(texto, tipo);
   return {
     ...revisar('O arquivo foi guardado. Confira o original para vincular ou registrar os dados.', tipo),
@@ -158,15 +159,24 @@ async function processar(entrada: EntradaDaFila, lease: string) {
   const { guardados, leitura } = await lerEntrada(entrada, lease);
   const autorizacao = leitura.tipo === 'autorizacao' || leitura.tipo === 'complementar';
   const referencias = referenciasOutbox(entrada.assunto ?? '', entrada.cabecalhos_medicos);
-  if (!escopo && referencias.length === 1 && entrada.remetente_verificado) {
+  const referenciasDoCabecalho = referenciasOutbox('', entrada.cabecalhos_medicos);
+  const referencia = referencias.length === 1 && referenciasDoCabecalho.includes(referencias[0]!) ? referencias[0] : undefined;
+  const respostaHospital = referencia && entrada.remetente_verificado
+    ? await db.from('medico_outbox').select('acao').eq('user_id', entrada.user_id).eq('id', referencia)
+      .in('acao', ['envio_nota', 'cobranca_pagamento', 'cobranca_divergencia', 'cobranca_demonstrativo']).maybeSingle()
+    : null;
+  if (respostaHospital?.error) throw respostaHospital.error;
+  if (referencia && respostaHospital?.data) {
     const correlacao = await db.rpc('registrar_resposta_outbox_medico', {
-      p_user_id: entrada.user_id, p_entrada: entrada.id, p_outbox: referencias[0]!, p_lease: lease,
+      p_user_id: entrada.user_id, p_entrada: entrada.id, p_outbox: referencia, p_lease: lease,
     });
     if (correlacao.error) throw correlacao.error;
     if (['envio_nota', 'cobranca_pagamento', 'cobranca_divergencia'].includes(correlacao.data)
       || (correlacao.data === 'cobranca_demonstrativo' && !autorizacao)) {
       const r = await atualizarEntrada(entrada, lease, {
-        leitura: { ...leitura, motivo: 'Resposta do hospital vinculada. A cobrança fica suspensa até a conferência.' },
+        leitura: { ...leitura, motivo: correlacao.data === 'envio_nota'
+          ? 'Resposta ao encaminhamento vinculada. Confira se houve aceite e qual é o prazo de pagamento.'
+          : 'Resposta do hospital vinculada. A cobrança fica suspensa até a conferência.' },
         anexos_guardados: guardados, processar_em: null,
       });
       if (r.error) throw r.error;
@@ -174,84 +184,72 @@ async function processar(entrada: EntradaDaFila, lease: string) {
     }
   }
   let respostaDoContador: string | null = null;
-  const referenciasDoCabecalho = referenciasOutbox('', entrada.cabecalhos_medicos);
-  if (soDemonstrativos && piloto && process.env.AREA_MEDICA_RECEBER_NOTA_CONTADOR === 'true'
+  if ((!escopo || soDemonstrativos) && piloto && process.env.AREA_MEDICA_RECEBER_NOTA_CONTADOR === 'true'
       && leitura.tipo === 'nota' && guardados.some((a) => a.tipo === 'nota')
-      && entrada.remetente_verificado && referencias.length === 1 && referenciasDoCabecalho.includes(referencias[0]!)) {
-    const [cadastro, pedido] = await Promise.all([
-      db.from('medico_config').select('contador_email').eq('user_id', entrada.user_id).maybeSingle(),
-      db.from('medico_outbox').select('id,demonstrativo_id,destinatario').eq('user_id', entrada.user_id)
-        .eq('id', referencias[0]!).eq('status', 'enviado').not('enviado_em', 'is', null)
+      && entrada.remetente_verificado && referencia) {
+    const [cadastro, pedido, automacao] = await Promise.all([
+      db.from('medico_config').select('contador_email,empresa_cnpj,empresa_nome').eq('user_id', entrada.user_id).maybeSingle(),
+      db.from('medico_outbox').select('id,demonstrativo_id,destinatario,enviado_em').eq('user_id', entrada.user_id)
+        .eq('id', referencia).eq('status', 'enviado').not('enviado_em', 'is', null)
         .in('acao', ['pedido_nota', 'lembrete_contador']).maybeSingle(),
+      db.from('medico_automacao_config').select('estado').eq('user_id', entrada.user_id).maybeSingle(),
     ]);
-    if (cadastro.error || pedido.error) throw new Error('Falha ao consultar a resposta do contador.');
+    if (cadastro.error || pedido.error || automacao.error) throw new Error('Falha ao consultar a resposta do contador.');
     const remetente = entrada.remetente_verificado;
     if (cadastro.data?.contador_email.trim().toLowerCase() === remetente
         && pedido.data?.destinatario?.trim().toLowerCase() === remetente && pedido.data.demonstrativo_id) {
-      const { data: nota, error } = await db.from('medico_demonstrativos').select('valor_total')
-        .eq('user_id', entrada.user_id).eq('id', pedido.data.demonstrativo_id).maybeSingle();
-      if (error) throw error;
-      if (nota) {
+      const alvo = await demonstrativoDoUsuario(entrada.user_id, pedido.data.demonstrativo_id);
+      if (alvo && alvo.d.tipo === 'hospital' && !alvo.d.exemplo && !alvo.hospital.exemplo) {
         respostaDoContador = pedido.data.id;
-        leitura.demonstrativoSugerido = pedido.data.demonstrativo_id;
-        leitura.motivo = leitura.valorDocumento != null && Math.round(leitura.valorDocumento * 100) === Math.round(Number(nota.valor_total) * 100)
-          ? 'Nota recebida do contador e aguardando validação fiscal.'
-          : 'Nota recebida do contador. Confira o valor e a autenticidade antes de validar.';
-      }
-    }
-  }
-  if (!escopo && leitura.tipo === 'nota' && referencias.length === 1 && entrada.remetente_verificado) {
-    const [contador, pedido] = await Promise.all([
-      db.from('medico_config').select('contador_email').eq('user_id', entrada.user_id).maybeSingle(),
-      db.from('medico_outbox').select('demonstrativo_id').eq('user_id', entrada.user_id)
-        .eq('id', referencias[0]!).eq('status', 'enviado').in('acao', ['pedido_nota','lembrete_contador']).maybeSingle(),
-    ]);
-    if (contador.error || pedido.error) throw new Error('Falha ao consultar a referência do faturamento.');
-    if (pedido.data && contador.data?.contador_email?.trim().toLowerCase() === entrada.remetente_verificado) {
-      const { data: nota, error } = await db.from('medico_demonstrativos').select('referencia, valor_total')
-        .eq('user_id', entrada.user_id).eq('id', pedido.data.demonstrativo_id).maybeSingle();
-      if (error) throw error;
-      if (nota) {
-        const confere = leitura.valorDocumento !== undefined && Math.round(leitura.valorDocumento * 100) === Math.round(Number(nota.valor_total) * 100);
-        leitura.motivo = confere
-          ? 'Resposta do contador identificada. Confira a autenticidade fiscal do anexo antes de vincular e encaminhar.'
-          : 'Resposta do contador identificada. O valor não foi confirmado. Confira o anexo antes de vincular.';
-        leitura.demonstrativoSugerido = pedido.data.demonstrativo_id;
+        leitura.demonstrativoSugerido = alvo.d.id;
+        leitura.fiscal = 'conferencia';
+        leitura.motivo = 'Nota recebida do contador. Confira os dados e a autenticidade fiscal.';
+        if (leitura.valorDocumento != null && Math.round(leitura.valorDocumento * 100) !== Math.round(alvo.d.valor_total * 100)) {
+          leitura.fiscal = 'inconsistente';
+          leitura.motivo = 'O valor bruto lido diverge do faturamento autorizado. Confira o original.';
+        }
         const fiscais = guardados.filter((a) => a.tipo === 'nota' && /\.xml$/i.test(a.nome));
-        if (fiscais.length === 1 && piloto && financeiraHabilitada('envio_nota') && verificadorFiscalConfigurado()) {
-          const [origem, alvo, config] = await Promise.all([
-            lerOriginalRecebido(entrada.user_id, fiscais[0]!.id),
-            demonstrativoDoUsuario(entrada.user_id, pedido.data.demonstrativo_id),
-            db.from('medico_config').select('empresa_cnpj, empresa_nome').eq('user_id', entrada.user_id).maybeSingle(),
-          ]);
-          if (alvo && (!config.data || config.error || !empresaMedicaCompleta(config.data) || !hospitalFiscalmenteCompleto(alvo.hospital))) {
+        if (fiscais.length === 1 && leitura.linhas.length === 0 && guardados.every((a) => a.tipo === 'nota')
+            && process.env.AREA_MEDICA_VALIDAR_NOTA_AUTO === 'true' && automacao.data?.estado === 'ativa'
+            && verificadorFiscalConfigurado() && alvo.d.nota_pedida_em && await origemLiberadaParaContador(entrada.user_id, alvo.d)) {
+          const origem = await lerOriginalRecebido(entrada.user_id, fiscais[0]!.id);
+          if (!empresaMedicaCompleta(cadastro.data) || !hospitalFiscalmenteCompleto(alvo.hospital)) {
             leitura.motivo = 'Regularize o CNPJ e a razão social da empresa médica e do hospital antes da validação fiscal automática.';
-          } else if (origem && alvo?.d.nota_pedida_em && config.data) {
+          } else if (origem) {
             const validacao = await validarNfseNacional(entrada.user_id, origem.buf, {
-              emitente: config.data.empresa_cnpj, tomador: alvo.hospital.cnpj ?? '', razao: alvo.hospital.razao_social ?? '',
-              total: alvo.d.valor_total, pedidoEm: alvo.d.nota_pedida_em,
+              emitente: cadastro.data.empresa_cnpj, tomador: alvo.hospital.cnpj ?? '', razao: alvo.hospital.razao_social ?? '',
+              total: alvo.d.valor_total, pedidoEm: alvo.d.nota_pedida_em, referencia: alvo.d.referencia,
+              emitenteRazao: cadastro.data.empresa_nome,
             });
-            if (validacao.ok && !alvo.d.nota_emitida_em && medicoEhPiloto(entrada.user_id)) {
-              const salva = await atualizarEntrada(entrada, lease, { leitura, anexos_guardados: guardados, processar_em: null });
+            if (validacao.ok && !alvo.d.nota_emitida_em && !alvo.d.nota_enviada_em && !alvo.d.contestacao_aberta
+                && !alvo.d.conferencia_documental && !alvo.d.pago_em && !alvo.d.recebido_alocado) {
+              const salva = await atualizarEntrada(entrada, lease, {
+                leitura: { ...leitura, fiscal: 'aguardando', motivo: 'Original verificado. Aguardando vínculo fiscal.' },
+                anexos_guardados: guardados, referencia_outbox: respostaDoContador, processar_em: null,
+              }).select('id').maybeSingle();
               if (salva.error) throw salva.error;
+              if (!salva.data) return;
               const fiscal = validacao.dados;
+              // Em uma reentrega a evidência e o vínculo permanecem únicos por demonstrativo e chave.
               const vinculo = await db.rpc('vincular_evidencia_nota_medica', {
                 p_user_id: entrada.user_id, p_entrada: entrada.id, p_documento: fiscais[0]!.id, p_numero: fiscal.numero,
                 p_data: fiscal.emitidaEm, p_total: fiscal.brutoCentavos / 100, p_liquido: fiscal.liquidoCentavos / 100,
                 p_sha256: fiscal.sha256, p_destinatario: null, p_fonte: validacao.fonte, p_fiscal: fiscal,
               });
-              if (!vinculo.data) {
-                await db.from('medico_entradas').update({ leitura: { ...leitura, motivo: 'Vínculo não aplicado. Confira se a nota já foi emitida ou se a chave fiscal já existe.' } })
-                  .eq('id', entrada.id).eq('user_id', entrada.user_id).is('tratado_em', null).is('processar_em', null);
-              }
+              const atualizada = await db.from('medico_entradas').update({
+                leitura: vinculo.data
+                  ? { ...leitura, fiscal: 'validada', motivo: 'Nota vinculada com evidência fiscal independente.' }
+                  : { ...leitura, fiscal: 'conferencia', motivo: 'Vínculo não aplicado. Confira bloqueios e duplicidade fiscal.' },
+              }).eq('id', entrada.id).eq('user_id', entrada.user_id).is('processar_em', null);
+              if (atualizada.error) throw atualizada.error;
               return;
             }
-            if (validacao.ok) {
-              leitura.motivo = 'Já existe uma nota fiscal neste demonstrativo. A nova resposta precisa de conferência.';
-            } else {
+            if (validacao.ok) leitura.motivo = 'Já existe nota ou bloqueio neste demonstrativo. Confira a nova resposta.';
+            else {
+              leitura.fiscal = validacao.inconsistente ? 'inconsistente' : 'conferencia';
               leitura.motivo = validacao.motivo;
-              if ('situacao' in validacao && ('cancelada' === validacao.situacao || 'substituida' === validacao.situacao) &&
-                validacao.chave === alvo.d.chave_fiscal) {
+              if ((validacao.situacao === 'cancelada' || validacao.situacao === 'substituida')
+                  && validacao.chave === alvo.d.chave_fiscal) {
                 const suspensa = await db.from('medico_demonstrativos').update({ contestacao_aberta: true })
                   .eq('id', alvo.d.id).eq('user_id', entrada.user_id).eq('chave_fiscal', validacao.chave);
                 if (suspensa.error) throw suspensa.error;
