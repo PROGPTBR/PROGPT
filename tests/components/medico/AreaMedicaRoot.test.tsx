@@ -288,11 +288,12 @@ describe('Área Médica (tela)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Fechar' }));
 
     fireEvent.click(within(abas).getByText('Integrações'));
-    expect(screen.getByText('Seu WhatsApp')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: /WhatsApp institucional/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Conectar WhatsApp' })).toBeNull();
+    expect(screen.getByText(/Conferência fiscal manual · disponível/)).toBeTruthy();
     expect(screen.getByText('Avisos fora da tela')).toBeTruthy();
     expect(screen.getByText('medico-abc@inbound.exemplo.com')).toBeTruthy();
-    // O quadro do número de avisos da 2B Supply é só para super admin.
-    expect(screen.queryByText(/Número que envia os avisos/)).toBeNull();
+    expect(screen.queryByRole('link', { name: 'WhatsApp' })).toBeNull();
   });
 
   it('automações: pendência vira instrução com botão para a tela certa e revalida ao voltar de Integrações', async () => {

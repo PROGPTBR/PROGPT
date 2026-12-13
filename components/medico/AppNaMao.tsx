@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Banknote, Check, FileSpreadsheet, MessageCircle, Pause, Play, Stethoscope } from 'lucide-react';
+import { Banknote, Check, FileSpreadsheet, CalendarDays, Pause, Play, Stethoscope } from 'lucide-react';
 
 // Demonstração animada e interativa da Área Médica (sub-projeto 104): o app
 // no celular, na mão do médico. Passa sozinha como um vídeo (4 cenas) e
@@ -11,10 +11,10 @@ import { Banknote, Check, FileSpreadsheet, MessageCircle, Pause, Play, Stethosco
 const DURACAO_MS = 5200;
 
 const CENAS = [
-  { id: 'cirurgia', titulo: 'As cirurgias do mês', texto: 'Avise no grupo de WhatsApp como já faz, ou importe a planilha que a secretária fecha no fim do mês.', icone: MessageCircle },
+  { id: 'cirurgia', titulo: 'As cirurgias do mês', texto: 'Cadastre suas cirurgias na Agenda ou importe os procedimentos feitos a partir de uma planilha.', icone: CalendarDays },
   { id: 'conferencia', titulo: 'Chegou o demonstrativo do mês', texto: 'O app confere linha por linha com as cirurgias do mês e mostra o que o hospital deixou de fora.', icone: Check },
-  { id: 'cobranca', titulo: 'Ficou cirurgia sem pagar', texto: 'A planilha de pendências sai pronta, no modelo do hospital, e o app cobra de novo até entrar.', icone: FileSpreadsheet },
-  { id: 'pagamento', titulo: 'Nota emitida, dinheiro na conta', texto: 'Com o demonstrativo conferido sai a nota fiscal. Quando o pagamento cai, o mês fecha sozinho.', icone: Banknote },
+  { id: 'cobranca', titulo: 'Ficou cirurgia sem pagar', texto: 'Baixe a planilha de pendências e confira o que falta. E-mails de cobrança dependem de autorização e da conferência dos dados.', icone: FileSpreadsheet },
+  { id: 'pagamento', titulo: 'Nota emitida, dinheiro na conta', texto: 'Registre a nota emitida pelo contador e confira o pagamento com o extrato ou com um registro manual.', icone: Banknote },
 ] as const;
 
 export function AppNaMao() {
@@ -124,12 +124,12 @@ function Tela({ cena }: { cena: (typeof CENAS)[number]['id'] }) {
   if (cena === 'cirurgia') {
     return (
       <>
-        <Cabecalho titulo="Grupo das cirurgias" />
+        <Cabecalho titulo="Agenda de cirurgias" />
         <div className="am-item ml-auto max-w-[85%] rounded-2xl rounded-br-sm bg-emerald-500/15 px-3 py-2 text-xs" style={atraso(0)}>
-          Feita hoje no hospital: joelho do paciente das 8h, Bradesco, 2º auxiliar
+          Hoje às 8h · Reconstrução de ligamento
         </div>
         <div className="am-item mt-2 mr-auto max-w-[85%] rounded-2xl rounded-bl-sm bg-muted px-3 py-2 text-xs" style={atraso(1)}>
-          Ok, Dr. Eduardo Kastrup
+          Realização confirmada
         </div>
         <div className="am-item mt-auto rounded-2xl border border-medico/40 bg-medico/5 p-3" style={atraso(3)}>
           <p className="flex items-center gap-1.5 text-[11px] font-semibold text-medico">
@@ -188,11 +188,11 @@ function Tela({ cena }: { cena: (typeof CENAS)[number]['id'] }) {
           </div>
         </div>
         <p className="am-item mt-3 text-xs" style={atraso(2)}>
-          <span className="font-semibold">Enviada ao hospital</span>
-          <span className="block text-muted-foreground">Cobrada 2 vezes, sem resposta há 31 dias</span>
+          <span className="font-semibold">Em conferência</span>
+          <span className="block text-muted-foreground">Revise os itens da planilha antes de comunicar o hospital</span>
         </p>
         <div className="am-item mt-auto rounded-full bg-medico px-4 py-2.5 text-center text-xs font-semibold text-white" style={atraso(4)}>
-          Cobrar de novo
+          Baixar planilha
         </div>
       </>
     );
@@ -208,7 +208,7 @@ function Tela({ cena }: { cena: (typeof CENAS)[number]['id'] }) {
         R$ 38.400,00
       </p>
       <div className="am-item mt-2 rounded-xl bg-emerald-500/10 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200" style={atraso(1)}>
-        <span className="font-semibold">+ R$ 7.900,00</span> agora · nota 1058 paga
+        <span className="font-semibold">+ R$ 7.900,00</span> extrato conciliado · nota 1058 paga
       </div>
       <div className="mt-auto flex h-28 items-end gap-2" aria-hidden>
         {barras.map((h, i) => (

@@ -5,11 +5,8 @@ import { configuredAppUrl } from '@/lib/app-url';
 
 // WhatsApp da Área Médica pela Evolution API (sub-projeto 101). Server-only.
 //
-// Cada médico conecta o PRÓPRIO WhatsApp numa instância só dele
-// (`medico-<userId sem hífens>`): é por ela que o sistema lê o grupo das
-// cirurgias e manda a cobrança ao paciente. Os avisos diários saem de outra
-// instância, a da 2B Supply (INSTANCIA_AVISOS): mensagem que o médico manda
-// para si mesmo não toca no celular.
+// O transporte está desativado até existir um fluxo institucional com
+// destinatários autorizados e modelos de notificações sem dados clínicos.
 //
 // EVOLUTION_API_KEY é a chave global do servidor Evolution, que também atende
 // outros sistemas: este arquivo só toca instâncias com o prefixo `medico-` e a
@@ -18,7 +15,8 @@ import { configuredAppUrl } from '@/lib/app-url';
 export const INSTANCIA_AVISOS = process.env.EVOLUTION_INSTANCE_AVISOS?.trim() || '2bsupply-avisos';
 
 export function whatsappConfigurado(): boolean {
-  return !!(process.env.EVOLUTION_API_URL && process.env.EVOLUTION_API_KEY);
+  // A operação institucional depende de destinatários autorizados e notificações sem dados clínicos.
+  return false;
 }
 
 export function instanciaDoMedico(userId: string): string {
@@ -31,10 +29,6 @@ export function userIdDaInstancia(instancia: string): string | null {
   if (!m) return null;
   const h = m[1]!;
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-}
-
-function instanciaPermitida(instancia: string): boolean {
-  return instancia === INSTANCIA_AVISOS || userIdDaInstancia(instancia) !== null;
 }
 
 /** Segredo compartilhado com a Evolution (vai na URL do webhook) e com o agendador de avisos. */
@@ -65,6 +59,7 @@ export function origemPublica(req: Request): string | null {
 export class EvolutionErro extends Error {}
 
 async function evo<T = any>(path: string, method = 'GET', body?: unknown, timeoutMs = 20_000): Promise<T> {
+  if (!whatsappConfigurado()) throw new EvolutionErro('WhatsApp institucional indisponível.');
   const url = process.env.EVOLUTION_API_URL?.replace(/\/$/, '');
   const key = process.env.EVOLUTION_API_KEY;
   if (!url || !key) throw new EvolutionErro('WhatsApp não configurado no servidor.');
@@ -86,7 +81,7 @@ async function evo<T = any>(path: string, method = 'GET', body?: unknown, timeou
 }
 
 function exigir(instancia: string) {
-  if (!instanciaPermitida(instancia)) throw new EvolutionErro('Instância fora da Área Médica.');
+  if (instancia !== INSTANCIA_AVISOS) throw new EvolutionErro('Instância fora do canal institucional.');
 }
 
 async function configurarWebhook(instancia: string, origem?: string | null): Promise<void> {
@@ -167,18 +162,6 @@ export function numeroLimpo(v: string): string | null {
 export async function enviarTexto(instancia: string, numero: string, texto: string): Promise<void> {
   exigir(instancia);
   await evo(`/message/sendText/${instancia}`, 'POST', { number: numero, text: texto });
-}
-
-export async function enviarDocumento(instancia: string, numero: string, arquivo: { nome: string; base64: string; mime: string }, legenda?: string): Promise<void> {
-  exigir(instancia);
-  await evo(`/message/sendMedia/${instancia}`, 'POST', {
-    number: numero,
-    mediatype: 'document',
-    media: arquivo.base64,
-    fileName: arquivo.nome,
-    mimetype: arquivo.mime,
-    ...(legenda ? { caption: legenda } : {}),
-  }, 60_000);
 }
 
 /** Texto de uma mensagem do webhook MESSAGES_UPSERT (Baileys), ou '' se não é texto. */

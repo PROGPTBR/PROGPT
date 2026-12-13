@@ -65,4 +65,11 @@ describe('conferência manual de nota', () => {
     expect(await (await postar({})).json()).toEqual({ ok: true, envio_autorizado: false });
     expect(mocks.rpc).toHaveBeenCalledWith('vincular_evidencia_nota_medica', expect.objectContaining({ p_destinatario: null }));
   });
+
+  it('impede associar um original indisponível à sessão sem chamar a RPC', async () => {
+    mocks.ler.mockResolvedValue(null);
+    expect((await postar({ user_id: documento })).ok).toBe(false);
+    expect(mocks.ler).toHaveBeenCalledWith(medico, documento);
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
 });

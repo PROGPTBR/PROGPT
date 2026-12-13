@@ -30,7 +30,7 @@ export function Indicar({ estado, enviar }: PropsDaAba) {
   const [lista, setLista] = useState('');
   const [salvando, setSalvando] = useState<'um' | 'lista' | null>(null);
   const endereco = typeof window === 'undefined' ? '' : `${window.location.origin}/medicos`;
-  const convite = `Estou usando um app que controla as cirurgias, cobra o hospital do que não foi pago e avisa quando o dinheiro cai. Vale conhecer: ${endereco}`;
+  const convite = `Estou usando um app para organizar cirurgias, conferir demonstrativos e acompanhar honorários. Vale conhecer: ${endereco}`;
   const lidos = lerContatos(lista);
 
   async function salvar(indicacoes: { nome: string; contato: string }[], qual: 'um' | 'lista') {

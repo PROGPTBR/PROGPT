@@ -5,8 +5,9 @@ import { Plus, Trash2 } from 'lucide-react';
 
 import { lerRegua, reguaDo, reguaTexto } from '@/lib/medico/regua';
 import { normalizarDocumento } from '@/lib/medico/documento-leitura';
-import type { Hospital } from '@/lib/medico/types';
+import type { EstadoMedico, Hospital } from '@/lib/medico/types';
 import { cnpjPreenchidoInvalido } from '@/lib/medico/identificacao-fiscal';
+import { resumoDoHospital } from '@/lib/medico/prontidao-hospital';
 import { CampoCnpj } from './CampoCnpj';
 import { Botao, CAMPO, CARTAO, ROTULO, type PropsDaAba, Info } from './ui';
 
@@ -40,10 +41,10 @@ export function Cadastros({ estado, enviar }: PropsDaAba) {
   return (
     <div className="grid gap-5 lg:grid-cols-2">
       <section className={CARTAO}>
-        <h2 className="text-base font-semibold flex items-center gap-1">Hospitais <Info>O prazo é quantos dias o hospital costuma levar para pagar. Passou disso, o sistema avisa.</Info></h2>
+        <h2 className="text-base font-semibold flex items-center gap-1">Hospitais <Info>O prazo cadastrado serve para prever pagamentos. O vencimento contratual é confirmado em cada nota.</Info></h2>
         <ul className="mt-3 space-y-2">
           {estado.hospitais.map((h) => (
-            <LinhaDoHospital key={h.id} h={h} enviar={enviar} homonimo={estado.hospitais.some((outro) =>
+            <LinhaDoHospital key={h.id} h={h} estado={estado} enviar={enviar} homonimo={estado.hospitais.some((outro) =>
               outro.id !== h.id && !outro.exemplo && !h.exemplo && normalizarDocumento(outro.nome) === normalizarDocumento(h.nome))} />
           ))}
         </ul>
@@ -121,7 +122,15 @@ export function Cadastros({ estado, enviar }: PropsDaAba) {
   );
 }
 
-function LinhaDoHospital({ h, enviar, homonimo }: { h: Hospital; enviar: PropsDaAba['enviar']; homonimo: boolean }) {
+function LinhaDoHospital({ h, estado, enviar, homonimo }: { h: Hospital; estado: EstadoMedico; enviar: PropsDaAba['enviar']; homonimo: boolean }) {
+  const { campos, automacoes } = resumoDoHospital(estado, h);
+  const campoId = (campo: string) => `hospital-${h.id}-${campo}`;
+  function abrirCampo(campo: string) {
+    const destino = document.getElementById(campoId(campo));
+    const painel = destino?.closest('details');
+    if (painel) painel.open = true;
+    destino?.querySelector<HTMLElement>('input, select')?.focus();
+  }
   const [contatos, setContatos] = useState({
     nome: h.nome,
     cnpj: h.cnpj ?? '', razao_social: h.razao_social ?? '',
@@ -155,11 +164,11 @@ function LinhaDoHospital({ h, enviar, homonimo }: { h: Hospital; enviar: PropsDa
         <div className="flex h-10 items-center text-sm font-medium">{h.nome}</div>
         {cnpjPreenchidoInvalido(h.cnpj ?? '') && <p className="text-xs text-amber-800">Pendência fiscal: regularize o CNPJ em Identificação.</p>}
       </div>
-      <label className="sm:col-span-2">
+      <label id={campoId('email')} className="sm:col-span-2">
         <span className={ROTULO}>E-mail</span>
         <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className={CAMPO} />
       </label>
-      <label>
+      <label id={campoId('prazo-pagamento')}>
         <span className={ROTULO}>Paga em (dias)</span>
         <input value={prazo} onChange={(e) => setPrazo(e.target.value)} inputMode="numeric" className={CAMPO} />
       </label>
@@ -181,7 +190,36 @@ function LinhaDoHospital({ h, enviar, homonimo }: { h: Hospital; enviar: PropsDa
           <Trash2 className="h-4 w-4" aria-hidden />
         </button>
       </div>
-      <div className="flex flex-wrap items-center gap-2 text-sm text-neutral-600 sm:col-span-6">
+      <details className="min-w-0 rounded-lg bg-muted/40 px-3 py-2 text-sm sm:col-span-6">
+        <summary className="cursor-pointer font-medium">Checklist de configuração e automações</summary>
+        <dl className="my-2 divide-y divide-border">
+          {campos.map(([nome, status, campo]) => (
+            <div key={campo} className="flex flex-wrap items-baseline justify-between gap-x-3 py-1.5">
+              <dt>{campo === 'vencimento'
+                ? <a href="?aba=demonstrativos" className="underline underline-offset-2">{nome}</a>
+                : <button onClick={() => abrirCampo(campo)} type="button" className="text-left underline underline-offset-2">{nome}</button>}</dt>
+              <dd className="text-xs text-muted-foreground">{status}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="my-2 text-xs text-muted-foreground">Status dos dados salvos. Uma fonte registrada indica onde conferir a informação.</p>
+        <ul className="space-y-2">
+          {automacoes.map(({ nome, motivos, orientacao }) => (
+            <li key={nome} className="rounded-lg border border-border p-2">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                <strong className="font-medium">{nome}</strong>
+                <span className={motivos.length ? 'text-xs text-amber-800 dark:text-amber-200' : 'text-xs text-muted-foreground'}>
+                  {motivos.length ? 'Bloqueada' : 'Configuração pronta'}
+                </span>
+              </div>
+              {motivos.length > 0
+                ? <ul className="mt-1 list-disc pl-4 text-xs text-muted-foreground">{motivos.map((motivo) => <li key={motivo}>{motivo}</li>)}</ul>
+                : <p className="mt-1 text-xs text-muted-foreground">{orientacao}</p>}
+            </li>
+          ))}
+        </ul>
+      </details>
+      <div id={campoId('prazo-demonstrativo')} className="flex flex-wrap items-center gap-2 text-sm text-neutral-600 sm:col-span-6">
         <span className="flex items-center gap-1">
           Demonstrativo chega até o dia{' '}
           <Info>O hospital paga por mês. Informe até quando costuma chegar o demonstrativo das cirurgias de um mês. Exemplo: cirurgias de novembro, demonstrativo até o dia 10 de janeiro = dia 10 do 2º mês seguinte. Passou dessa data sem a cirurgia aparecer, ela vira pendência.</Info>
@@ -204,10 +242,9 @@ function LinhaDoHospital({ h, enviar, homonimo }: { h: Hospital; enviar: PropsDa
       <details className="sm:col-span-6 text-sm">
         <summary>Regras de automação</summary>
         <div className="my-2 grid gap-2 sm:grid-cols-2">
-          <label><input type="checkbox" checked={regras.encaminhar_nota_auto} onChange={(e) => setRegras({ ...regras, encaminhar_nota_auto: e.target.checked })} /> Autorizar encaminhamento automático do XML para o e-mail de notas, com prazo contado a partir do envio</label>
-          <p className="text-xs text-neutral-500">Conforme as automações habilitadas, essa opção permite solicitar demonstrativos pendentes, questionar divergências e cobrar notas com saldo vencido.</p>
-          <label><input type="checkbox" checked={regras.cobrar_auto} onChange={(e) => setRegras({ ...regras, cobrar_auto: e.target.checked })} /> Autorizar e-mails automáticos de cobrança ao hospital</label>
-          <label><span className={ROTULO}>Fonte do prazo de demonstrativos</span>
+          <label id={campoId('encaminhar_nota_auto')}><input type="checkbox" checked={regras.encaminhar_nota_auto} onChange={(e) => setRegras({ ...regras, encaminhar_nota_auto: e.target.checked })} /> Autorizar encaminhamento automático de XML validado para o e-mail de notas</label>
+          <label id={campoId('cobrar_auto')}><input type="checkbox" checked={regras.cobrar_auto} onChange={(e) => setRegras({ ...regras, cobrar_auto: e.target.checked })} /> Autorizar solicitações de demonstrativos, questionamentos de divergências e cobranças por e-mail ao hospital</label>
+          <label id={campoId('prazo_demonstrativo_fonte')}><span className={ROTULO}>Fonte do prazo de demonstrativos</span>
             <input className={CAMPO} maxLength={240} value={regras.prazo_demonstrativo_fonte}
               placeholder="Contrato, protocolo ou confirmação do hospital"
               onChange={(e) => setRegras({ ...regras, prazo_demonstrativo_fonte: e.target.value })} />
@@ -239,18 +276,18 @@ function LinhaDoHospital({ h, enviar, homonimo }: { h: Hospital; enviar: PropsDa
             ['nome', 'Nome do hospital'], ['cnpj', 'CNPJ'], ['razao_social', 'Razão social'], ['emails_demonstrativos', 'Remetentes de demonstrativos (separados por vírgula)'],
             ['email_notas', 'E-mail para notas'], ['email_cobrancas', 'E-mail para cobranças'], ['email_financeiro', 'E-mail do financeiro'],
           ] as const).map(([chave, titulo]) => chave === 'cnpj' ? (
-            <CampoCnpj key={chave} rotulo="CNPJ do hospital (opcional)" valor={contatos.cnpj}
-              alterar={(cnpj) => setContatos({ ...contatos, cnpj })} />
+            <div key={chave} id={campoId(chave)}><CampoCnpj rotulo="CNPJ do hospital (opcional)" valor={contatos.cnpj}
+              alterar={(cnpj) => setContatos({ ...contatos, cnpj })} /></div>
           ) : (
-            <label key={chave}><span className={ROTULO}>{titulo}</span>
+            <label key={chave} id={campoId(chave)}><span className={ROTULO}>{titulo}</span>
               <input className={CAMPO} value={contatos[chave]} onChange={(e) => setContatos({ ...contatos, [chave]: e.target.value })} />
             </label>
           ))}
-          <label className="flex items-center gap-2 sm:col-span-2">
+          <label id={campoId('pedido_nota_automatico')} className="flex items-center gap-2 sm:col-span-2">
             <input type="checkbox" checked={contatos.pedido_nota_automatico} onChange={(e) => setContatos({ ...contatos, pedido_nota_automatico: e.target.checked })} />
             Autorizar solicitação automática ao contador quando o faturamento automático estiver disponível
           </label>
-          <label className="flex items-center gap-2 text-sm sm:col-span-2">
+          <label id={campoId('lembrete_contador_auto')} className="flex items-center gap-2 text-sm sm:col-span-2">
             <input type="checkbox" checked={contatos.lembrete_contador_auto} onChange={(e) => setContatos({ ...contatos, lembrete_contador_auto: e.target.checked })} />
             Autorizar lembretes automáticos ao contador sobre notas já solicitadas
           </label>

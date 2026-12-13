@@ -24,6 +24,7 @@ const retorno = z.object({
   retencoesCentavos: z.number().int().nonnegative().optional(),
   outrasDeducoesCentavos: z.number().int().nonnegative().optional(),
 });
+export type DadosVerificadorFiscal = z.output<typeof retorno>;
 
 export function verificadorFiscalConfigurado() {
   try {

@@ -39,7 +39,7 @@ export const TOUR_MEDICO: TourStep[] = [
     secao: 'Início',
     target: '[data-tour="medico-fazer"]',
     title: 'O que fazer agora',
-    body: 'A lista do dia: pedir a nota ao contador, enviar a nota ao hospital, cobrar o que ficou de fora. A mesma lista chega no seu WhatsApp toda manhã.',
+    body: 'Veja as notas a pedir ao contador, as notas a enviar ao hospital e as pendências de pagamento.',
   },
   {
     id: 'medico-atalhos',
@@ -75,7 +75,7 @@ export const TOUR_MEDICO: TourStep[] = [
     secao: 'Demonstrativos e notas',
     target: nav('demonstrativos'),
     title: 'Do demonstrativo ao pagamento',
-    body: 'Quando o hospital mandar o demonstrativo, lance aqui. O sistema confere com as suas cirurgias, pede a nota ao contador e acompanha até o dinheiro cair. Ao registrar a nota, informe o valor líquido.',
+    body: 'Confira o demonstrativo com as suas cirurgias. Ao registrar a nota, guarde o original e informe o valor líquido. Os envios automáticos dependem de autorização e configuração.',
   },
   {
     id: 'medico-pendencias',
@@ -93,7 +93,7 @@ export const TOUR_MEDICO: TourStep[] = [
     secao: 'Agenda',
     target: nav('agenda'),
     title: 'Agenda de cirurgias',
-    body: 'Marque as próximas cirurgias. Na véspera chega o lembrete no WhatsApp, e depois do dia o sistema pergunta se ela aconteceu.',
+    body: 'Marque as próximas cirurgias. Depois da data prevista, confirme a realização pela Agenda ou pela página Cirurgias.',
   },
   {
     id: 'medico-documentos',
@@ -119,15 +119,15 @@ export const TOUR_MEDICO: TourStep[] = [
     aba: 'integracoes',
     secao: 'Integrações',
     target: nav('integracoes'),
-    title: 'WhatsApp e e-mail',
-    body: 'Aqui você liga o seu WhatsApp e vê o endereço para encaminhar os e-mails do hospital. Assim o demonstrativo entra sozinho.',
+    title: 'E-mail e integrações',
+    body: 'Aqui você encontra o endereço para encaminhar os e-mails do hospital e vê quais integrações estão disponíveis para sua conta.',
   },
   {
     id: 'medico-fim',
     route: ROTA,
     aba: 'visao',
     title: 'Pronto',
-    body: 'Em "Como usar", no menu, tem o vídeo e o guia passo a passo. Qualquer dúvida, fale com a gente pelo WhatsApp.',
+    body: 'Em "Como usar", no menu, veja a demonstração e o guia passo a passo. A equipe da 2B Supply está disponível pelo canal de suporte.',
   },
 ];
 

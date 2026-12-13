@@ -10,6 +10,7 @@ import { remetenteAutenticado } from './remetente';
 import { cabecalhosDeResposta, referenciasOutbox } from './correlacao-email';
 import { chaveNfseNacional, validarNfseNacional, verificadorFiscalConfigurado } from './validacao-fiscal';
 import { empresaMedicaCompleta, hospitalFiscalmenteCompleto } from './identificacao-fiscal';
+import { documentosAutomaticosHabilitados, recebimentoNotaContadorHabilitado, validacaoFiscalAutomaticaHabilitada } from './controles-documentos';
 import { demonstrativoDoUsuario } from './service';
 import { origemLiberadaParaContador } from './nota-contador';
 import { medicoEhPiloto, medicosPilotos } from './pilotos';
@@ -143,7 +144,6 @@ async function processar(entrada: EntradaDaFila, lease: string) {
   const piloto = medicoEhPiloto(entrada.user_id);
   const escopo = process.env.AREA_MEDICA_DOCUMENTOS_ESCOPO;
   const soDemonstrativos = escopo === 'demonstrativos';
-  const pilotosDocumentais = process.env.AREA_MEDICA_DOCUMENTOS_PILOTOS?.split(',').map((id) => id.trim().toLowerCase()).filter(Boolean) ?? [];
   if (!entrada.autenticacao_consultada) {
     const email = await fetchInboundEmailEnvelope(entrada.origem_id);
     const remetente = remetenteAutenticado(entrada.user_id, email);
@@ -184,7 +184,7 @@ async function processar(entrada: EntradaDaFila, lease: string) {
     }
   }
   let respostaDoContador: string | null = null;
-  if ((!escopo || soDemonstrativos) && piloto && process.env.AREA_MEDICA_RECEBER_NOTA_CONTADOR === 'true'
+  if (recebimentoNotaContadorHabilitado(piloto)
       && leitura.tipo === 'nota' && guardados.some((a) => a.tipo === 'nota')
       && entrada.remetente_verificado && referencia) {
     const [cadastro, pedido, automacao] = await Promise.all([
@@ -210,7 +210,7 @@ async function processar(entrada: EntradaDaFila, lease: string) {
         }
         const fiscais = guardados.filter((a) => a.tipo === 'nota' && /\.xml$/i.test(a.nome));
         if (fiscais.length === 1 && leitura.linhas.length === 0 && guardados.every((a) => a.tipo === 'nota')
-            && process.env.AREA_MEDICA_VALIDAR_NOTA_AUTO === 'true' && automacao.data?.estado === 'ativa'
+            && validacaoFiscalAutomaticaHabilitada(piloto) && automacao.data?.estado === 'ativa'
             && verificadorFiscalConfigurado() && alvo.d.nota_pedida_em && await origemLiberadaParaContador(entrada.user_id, alvo.d)) {
           const origem = await lerOriginalRecebido(entrada.user_id, fiscais[0]!.id);
           if (!empresaMedicaCompleta(cadastro.data) || !hospitalFiscalmenteCompleto(alvo.hospital)) {
@@ -288,12 +288,10 @@ async function processar(entrada: EntradaDaFila, lease: string) {
     motivo = 'Confira o valor previsto de cada procedimento. Se for zero, informe zero no documento.';
   }
   if (!motivo && !entrada.remetente_verificado) motivo = 'A origem do e-mail não pôde ser autenticada. Confira o original.';
-  const exigePilotoDocumental = soDemonstrativos || pilotosDocumentais.length > 0;
   if (!motivo && soDemonstrativos && !autorizacao) {
     motivo = 'Somente demonstrativos de autorização estão liberados para cadastro automático. Confira o original.';
   }
-  if (!motivo && (!piloto || process.env.AREA_MEDICA_DOCUMENTOS_AUTO !== 'true' ||
-    (!!escopo && !soDemonstrativos) || (exigePilotoDocumental && !pilotosDocumentais.includes(entrada.user_id.toLowerCase())))) {
+  if (!motivo && !documentosAutomaticosHabilitados(entrada.user_id, piloto)) {
     motivo = 'O recebimento está ativo. O cadastro automático ainda não foi liberado para esta conta.';
   }
   const leituraComHospitais = { ...leitura, linhas: linhas.length > 300 ? [] : linhas };

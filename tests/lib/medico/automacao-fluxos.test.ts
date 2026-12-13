@@ -23,6 +23,15 @@ describe('fluxos da automação médica', () => {
     expect(passosParaAutomatizar(estado).every((p) => p.feito)).toBe(true);
   });
 
+  it('não trata um número legado de WhatsApp como aviso disponível', () => {
+    const estado = estadoPronto();
+    estado.config.avisos_email = false;
+    estado.config.avisos_whatsapp = true;
+    expect(passosParaAutomatizar(estado).find((p) => p.id === 'avisos')).toMatchObject({
+      feito: false, falta: expect.stringContaining('por e-mail'),
+    });
+  });
+
   it('pendência vira instrução com destino, nunca erro técnico', () => {
     const estado = estadoPronto();
     const semEncaminhar = { ...estado, integracoes: { ...INTEGRACOES, email_recebido: false } };

@@ -1,6 +1,7 @@
 'use client';
 
-import { ArrowLeft, Banknote, BellRing, CalendarDays, Download, FileSpreadsheet, FileText, MessageCircle, Printer, Send, Settings2, Stethoscope } from 'lucide-react';
+import { ArrowLeft, Banknote, BellRing, CalendarDays, FileSpreadsheet, FileText, MessageCircle, Printer, Send, Settings2, Stethoscope } from 'lucide-react';
+import { AppNaMao } from './AppNaMao';
 
 // Guia de uso da Área Médica (sub-projeto 115). Escrito para o médico que
 // "é zero de automação": um passo por vez, o que fazer e o que o sistema faz
@@ -12,21 +13,21 @@ const PASSOS = [
     titulo: 'Cadastre os hospitais e o contador',
     onde: 'Cadastros',
     voce: 'Nome e e-mail de cada hospital, e o e-mail do contador que emite as suas notas.',
-    sistema: 'É para esses e-mails que o pedido de nota e a cobrança vão sair, com um clique.',
+    sistema: 'Mostra quais contatos e autorizações faltam para cada tarefa.',
   },
   {
     icone: BellRing,
-    titulo: 'Informe o seu e-mail e o seu WhatsApp',
+    titulo: 'Informe o seu e-mail',
     onde: 'Integrações',
-    voce: 'O e-mail que você usa e o número do seu WhatsApp.',
-    sistema: 'As respostas do contador e do hospital voltam para o seu e-mail. Os avisos chegam no seu WhatsApp.',
+    voce: 'Cadastre seu endereço de e-mail e confira se os avisos por e-mail estão disponíveis.',
+    sistema: 'Mostra o estado do recebimento e dos avisos. As notificações por WhatsApp ainda estão indisponíveis.',
   },
   {
     icone: CalendarDays,
     titulo: 'Marque as cirurgias na agenda',
     onde: 'Agenda',
-    voce: 'Você ou a secretária: data, hora, hospital, paciente e procedimento. Ou cole as mensagens do grupo de WhatsApp, ou importe a planilha do mês.',
-    sistema: 'Na véspera, manda a agenda do dia seguinte no seu WhatsApp. Depois da data, pergunta: aconteceu?',
+    voce: 'Você ou a secretária pode cadastrar a data, a hora, o hospital, o paciente e o procedimento. Também é possível importar a planilha do mês.',
+    sistema: 'Acompanha as cirurgias agendadas e pede confirmação depois da data.',
   },
   {
     icone: FileText,
@@ -39,28 +40,28 @@ const PASSOS = [
     icone: Send,
     titulo: 'Peça a nota e envie ao hospital',
     onde: 'Demonstrativos e notas',
-    voce: 'Clique em "Pedir a nota ao contador". Quando ela vier, anexe o PDF e clique em "Enviar ao hospital".',
-    sistema: 'Escreve e envia os e-mails em seu nome, e avança a etapa sozinho: pedida, emitida, enviada, paga.',
+    voce: 'Use "Pedir a nota ao contador". Quando ela chegar, confira a autenticidade, guarde o original e registre a nota.',
+    sistema: 'Prepara os e-mails e acompanha cada etapa. Os envios e a validação fiscal automáticos dependem de autorização e configuração.',
   },
   {
     icone: FileSpreadsheet,
     titulo: 'Cobre o que ficou de fora',
     onde: 'Pendências a cobrar',
-    voce: 'Clique em "Enviar ao hospital".',
-    sistema: 'Monta a planilha de pendências no modelo que o hospital exige, envia, e guarda cada cobrança. O que continuar sem resposta volta para cobrar de novo.',
+    voce: 'Revise e baixe a planilha de pendências antes de comunicar o hospital.',
+    sistema: 'Organiza as pendências. Envios automáticos exigem cadastro, comprovação e autorização.',
   },
   {
     icone: Banknote,
     titulo: 'Veja o dinheiro cair',
     onde: 'Banco',
-    voce: 'Ligue a conta do BTG uma vez, ou suba o extrato do banco.',
-    sistema: 'Marca a nota como paga quando o valor entra, e mostra na tela: "Pago".',
+    voce: 'Importe um extrato OFX ou CSV, ou registre um pagamento recebido.',
+    sistema: 'Concilia os créditos com as notas e mostra o saldo. A conexão bancária direta ainda está indisponível.',
   },
 ] as const;
 
 const DIARIO = [
-  ['Toda manhã', 'Um aviso no WhatsApp com o que está parado: nota para pedir, nota para enviar, pagamento atrasado.'],
-  ['Na véspera', 'A agenda do dia seguinte, com hora, hospital e procedimento.'],
+  ['Avisos', 'Com o serviço de e-mail disponível, você pode habilitar lembretes em Integrações.'],
+  ['Agenda', 'Acompanhe as próximas cirurgias e confirme a realização pela agenda.'],
   ['Ao entrar', 'O cockpit: a receber, o que ficou sem pagamento, e o que fazer agora. Cada peça abre a tela certa.'],
 ] as const;
 
@@ -73,11 +74,8 @@ export function Guia() {
           <ArrowLeft className="h-4 w-4" aria-hidden /> Voltar
         </a>
         <div className="flex gap-2">
-          <a href="/docs/area-medica-como-usar.pdf" download className="inline-flex h-10 items-center gap-2 rounded-full bg-medico px-4 text-sm font-semibold text-white hover:bg-medico/90">
-            <Download className="h-4 w-4" aria-hidden /> Baixar o guia em PDF
-          </a>
           <button type="button" onClick={() => window.print()} className="inline-flex h-10 items-center gap-2 rounded-full bg-neutral-100 px-4 text-sm font-semibold hover:bg-neutral-200">
-            <Printer className="h-4 w-4" aria-hidden /> Imprimir
+            <Printer className="h-4 w-4" aria-hidden /> Imprimir ou salvar em PDF
           </button>
         </div>
       </div>
@@ -88,15 +86,12 @@ export function Guia() {
         </span>
         <div>
           <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Como usar a Área Médica</h1>
-          <p className="text-sm text-neutral-500">Você opera. O app cobra, confere e avisa quando o dinheiro cai.</p>
+          <p className="text-sm text-neutral-500">Acompanhe cirurgias, demonstrativos, notas e pagamentos.</p>
         </div>
       </header>
 
-      <section className="nao-imprime mt-8 overflow-hidden rounded-[2rem] bg-[#061230] shadow-[0_18px_50px_rgba(10,31,77,0.25)]">
-        <video controls playsInline preload="metadata" poster="/videos/area-medica-capa.jpg" className="aspect-video w-full">
-          <source src="/videos/area-medica.mp4" type="video/mp4" />
-        </video>
-        <p className="px-5 py-3 text-sm text-white/70">Vídeo de 1 minuto e 20: o caminho inteiro, da cirurgia ao dinheiro na conta.</p>
+      <section className="nao-imprime mt-8 overflow-hidden rounded-[2rem] bg-[#061230] p-5 text-white shadow-[0_18px_50px_rgba(10,31,77,0.25)]">
+        <AppNaMao />
       </section>
 
       <section className="mt-10">
@@ -131,7 +126,7 @@ export function Guia() {
       </section>
 
       <section className="mt-10 rounded-3xl bg-white p-5 ring-1 ring-black/[0.06] break-inside-avoid">
-        <h2 className="text-lg font-semibold">No dia a dia, sem você fazer nada</h2>
+        <h2 className="text-lg font-semibold">No dia a dia</h2>
         <ul className="mt-3 divide-y divide-neutral-200">
           {DIARIO.map(([quando, oQue]) => (
             <li key={quando} className="flex gap-4 py-3 text-sm">

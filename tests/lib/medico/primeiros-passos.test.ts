@@ -19,6 +19,9 @@ describe('primeiros passos', () => {
     expect(passos.find((p) => p.id === 'hospitais')!.feito).toBe(false);
     expect(passos.find((p) => p.id === 'contador')!.feito).toBe(true);
     expect(passos.find((p) => p.id === 'contato')!.feito).toBe(false);
+    estado.config.medico_email = 'medico@example.test';
+    estado.config.whatsapp_numero = '';
+    expect(primeirosPassos(estado).find((p) => p.id === 'contato')?.feito).toBe(true);
   });
 
   it('cirurgia marcada pela agenda pede confirmação depois da data; pagamento recente aparece por 7 dias', () => {

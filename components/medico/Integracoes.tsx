@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ArrowRight, BellRing, ExternalLink, Landmark, Loader2, Mail, MessageCircle } from 'lucide-react';
 import { toast } from 'sonner';
 
+import { situacaoValidacaoFiscal } from '@/lib/medico/prontidao-hospital';
 import { filtroDosHospitais } from '@/lib/medico/gmail';
 
 import { PassoAPassoAutomacao } from './PassoAPassoAutomacao';
@@ -12,86 +13,12 @@ import { Botao, CAMPO, CARTAO, chamar, Copiavel, Passos, ROTULO, Selo, type Prop
 // Integrações da Área Médica (sub-projeto 101): WhatsApp, e-mail e avisos fora
 // da tela. O banco tem aba própria (Banco.tsx).
 
-type Conexao = { estado: 'open' | 'connecting' | 'close'; grupos: { jid: string; nome: string }[]; configurado: boolean };
-
-/** Conecta um WhatsApp por QR code e mostra o estado. `alvo=avisos` é o número da 2B Supply. */
-export function ConexaoWhatsapp({ alvo, aoConectar }: { alvo: 'medico' | 'avisos'; aoConectar?: () => void }) {
-  const [estado, setEstado] = useState<Conexao['estado'] | null>(null);
-  const [qr, setQr] = useState<string | null>(null);
-  const [ocupado, setOcupado] = useState(false);
-
-  const consultar = useCallback(async () => {
-    const r = await chamar<Conexao>('GET', `/whatsapp?alvo=${alvo}`);
-    if (!r.ok) return;
-    setEstado(r.dados.estado);
-    if (r.dados.estado === 'open') {
-      setQr((antes) => {
-        if (antes) aoConectar?.();
-        return null;
-      });
-    }
-  }, [alvo, aoConectar]);
-
-  useEffect(() => {
-    void consultar();
-  }, [consultar]);
-
-  // Com o QR na tela, confere a cada 3 s se o celular já leu.
-  useEffect(() => {
-    if (!qr) return;
-    const t = setInterval(() => void consultar(), 3000);
-    return () => clearInterval(t);
-  }, [qr, consultar]);
-
-  async function acao(nome: 'conectar' | 'desconectar') {
-    if (nome === 'desconectar' && !window.confirm('Desconectar este WhatsApp?')) return;
-    setOcupado(true);
-    const r = await chamar<{ qr?: string | null }>('POST', '/whatsapp', { acao: nome, alvo });
-    setOcupado(false);
-    if (!r.ok) return void toast.error(r.mensagem);
-    if (nome === 'conectar') setQr(r.dados.qr ?? null);
-    else setQr(null);
-    await consultar();
-    if (nome === 'desconectar') aoConectar?.();
-  }
-
-  return (
-    <div>
-      <div className="flex flex-wrap items-center gap-2">
-        {estado === null ? <Selo>Verificando</Selo> : estado === 'open' ? <Selo cor="verde">Conectado</Selo> : <Selo cor="amarelo">Não conectado</Selo>}
-        {estado === 'open' ? (
-          <Botao tipo="secundario" ocupado={ocupado} onClick={() => acao('desconectar')}>
-            Desconectar
-          </Botao>
-        ) : (
-          <Botao ocupado={ocupado} onClick={() => acao('conectar')}>
-            {qr ? 'Gerar outro QR code' : 'Conectar WhatsApp'}
-          </Botao>
-        )}
-      </div>
-      {qr && (
-        <div className="mt-3 flex flex-wrap items-center gap-4">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={qr} alt="QR code para conectar o WhatsApp" className="h-56 w-56 rounded-xl border border-border bg-white p-2" />
-          <ol className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
-            <li>Abra o WhatsApp no celular.</li>
-            <li>Toque em Mais opções (ou Configurações) e em Dispositivos conectados.</li>
-            <li>Toque em Conectar um dispositivo e aponte para este código.</li>
-          </ol>
-        </div>
-      )}
-    </div>
-  );
-}
-
-export function Integracoes({ estado, enviar, recarregar, irPara }: PropsDaAba) {
+export function Integracoes({ estado, enviar, irPara }: PropsDaAba) {
   const { integracoes, config } = estado;
   const [form, setForm] = useState({
     medico_email: config.medico_email,
-    whatsapp_numero: config.whatsapp_numero,
     chave_pix: config.chave_pix,
     avisos_email: config.avisos_email,
-    avisos_whatsapp: config.avisos_whatsapp,
     lembretes_agenda: config.lembretes_agenda,
   });
   const [salvando, setSalvando] = useState(false);
@@ -117,11 +44,6 @@ export function Integracoes({ estado, enviar, recarregar, irPara }: PropsDaAba) 
   }
 
   // O número da 2B Supply que manda os avisos: o médico só vê se já está ligado.
-  const [avisosLigado, setAvisosLigado] = useState<boolean | null>(null);
-  useEffect(() => {
-    if (!integracoes.whatsapp) return void setAvisosLigado(false);
-    void chamar<Conexao>('GET', '/whatsapp?alvo=avisos').then((r) => setAvisosLigado(r.ok ? r.dados.estado === 'open' : false));
-  }, [integracoes.whatsapp]);
 
   async function testarAviso() {
     setTestando(true);
@@ -139,41 +61,19 @@ export function Integracoes({ estado, enviar, recarregar, irPara }: PropsDaAba) 
       </div>
       <section className={CARTAO}>
         <h2 className="flex items-center gap-2 text-base font-semibold">
-          <MessageCircle className="h-5 w-5 text-medico" aria-hidden /> Seu WhatsApp <Selo>Opcional</Selo>
-          <Info>Só serve para mandar a nota e o Pix ao paciente particular pelo seu próprio número. Os avisos e a agenda não dependem disso: eles chegam no seu WhatsApp vindos do número da 2B Supply.</Info>
+          <MessageCircle className="h-5 w-5 text-medico" aria-hidden /> WhatsApp institucional <Selo cor="amarelo">Indisponível</Selo>
         </h2>
-        <p className="mt-2 text-sm text-muted-foreground">Não precisa de outro celular nem de outro chip. Funciona como o WhatsApp Web: você lê um QR code com o seu celular e pronto.</p>
-        {!integracoes.whatsapp ? (
-          <p className="mt-3 rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-900 dark:text-amber-200">O WhatsApp ainda não foi ligado no servidor. Fale com a 2BSUPPLY.</p>
-        ) : (
-          <div className="mt-3">
-            <ConexaoWhatsapp alvo="medico" aoConectar={() => void recarregar()} />
-          </div>
-        )}
+        <p className="mt-2 text-sm text-muted-foreground">Quando disponível, será usado apenas para notificações aos médicos e às pessoas que eles autorizarem. Hospitais e contadores recebem comunicações por e-mail.</p>
       </section>
 
       <section className={CARTAO}>
         <h2 className="flex items-center gap-2 text-base font-semibold">
           <BellRing className="h-5 w-5 text-medico" aria-hidden /> Avisos fora da tela
          <Info>Toda manhã, se houver algo parado (nota para pedir, nota para enviar, pagamento atrasado, cirurgia sem pagamento), você recebe um resumo. O aviso não leva nome de paciente.</Info></h2>
-        <p className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-          Número de avisos da 2BSUPPLY:{' '}
-          {avisosLigado === null ? <Selo>Verificando</Selo> : avisosLigado ? <Selo cor="verde">Ligado</Selo> : <Selo cor="amarelo">Ainda não ligado</Selo>}
-        </p>
-        {avisosLigado === false && (
-          <p className="mt-1 text-xs text-muted-foreground">Enquanto a 2B Supply liga esse número, os avisos chegam só por e-mail. Você não precisa fazer nada.</p>
-        )}
         <div className="mt-3 grid gap-3">
-          <label>
-            <span className={ROTULO}>WhatsApp que recebe os avisos</span>
-            <input value={form.whatsapp_numero} onChange={(e) => setForm({ ...form, whatsapp_numero: e.target.value })} placeholder="(21) 99999-9999" inputMode="tel" className={CAMPO} />
-          </label>
           <label>
             <span className={ROTULO}>Seu e-mail (recebe os avisos e as respostas do contador e do hospital)</span>
             <input type="email" value={form.medico_email} onChange={(e) => setForm({ ...form, medico_email: e.target.value })} className={CAMPO} />
-          </label>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={form.avisos_whatsapp} onChange={(e) => setForm({ ...form, avisos_whatsapp: e.target.checked })} /> Avisar por WhatsApp
           </label>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={form.avisos_email} onChange={(e) => setForm({ ...form, avisos_email: e.target.checked })} /> Avisar por e-mail
@@ -203,14 +103,18 @@ export function Integracoes({ estado, enviar, recarregar, irPara }: PropsDaAba) 
         </h2>
         <ul className="mt-3 space-y-1 text-sm">
           <li>Faturamento agendado · {integracoes.faturamento_auto && integracoes.email_envio && integracoes.email_entrada ? 'Disponível para hospitais autorizados' : 'Indisponível'}</li>
-          <li>Validação fiscal automática · {integracoes.validacao_fiscal && integracoes.faturamento_auto ? 'Verificador configurado' : 'Conferência manual'}</li>
+          <li>Validação fiscal automática · {situacaoValidacaoFiscal(estado)}</li>
+          <li>Conferência fiscal manual · disponível em Demonstrativos e notas</li>
+          <li>Encaminhamento automático de XML validado · {estado.automacao?.financeiro?.find((item) => item.id === 'envio_nota')?.situacao ?? 'Indisponível'}</li>
+          <li>Encaminhamento após conferência e autorização manual · {estado.automacao?.financeiro?.find((item) => item.id === 'envio_autorizado')?.situacao ?? 'Indisponível'}</li>
+          <li>Envio manual por e-mail · registre o encaminhamento em Demonstrativos e notas depois de enviar</li>
           <li>Cobranças automáticas · {integracoes.cobranca_auto && integracoes.email_envio && integracoes.email_entrada ? 'Disponíveis com autorização e evidência da pendência' : 'Desativadas ou sem configuração'}</li>
         </ul>
         <div className="mt-2 space-y-3 text-sm">
           <div>
-            <p className="font-medium">Envio automático {integracoes.email_envio ? <Selo cor="verde">Ligado</Selo> : <Selo cor="amarelo">Desligado no servidor</Selo>}</p>
+            <p className="font-medium">Saída de e-mail {integracoes.email_envio ? <Selo>Configurada</Selo> : <Selo cor="amarelo">Desligado no servidor</Selo>}</p>
             <p className="mt-0.5 text-muted-foreground">
-              O pedido de nota ao contador, a nota ao hospital e a cobrança saem pelo sistema com um clique. A resposta volta para o seu e-mail e você recebe cópia do que foi enviado.
+              Pedidos, encaminhamentos e cobranças seguem as permissões e verificações de cada ação. Confira o histórico em Automações para saber se um e-mail saiu.
             </p>
           </div>
           <div>

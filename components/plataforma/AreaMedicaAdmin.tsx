@@ -4,7 +4,6 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import { Copy, ExternalLink, Send, Stethoscope } from 'lucide-react';
 import { toast } from 'sonner';
 
-import { ConexaoWhatsapp } from '@/components/medico/Integracoes';
 import type { ConfiguracaoAreaMedica } from '@/lib/medico/configuracao';
 import { mensagemDeAcesso } from '@/lib/medico/mensagem-acesso';
 
@@ -203,7 +202,7 @@ export function AreaMedicaAdmin() {
                     <td className={`${TD} text-right ${a.pendencias > 0 ? 'font-medium text-red-700 dark:text-red-300' : ''}`}>{a.pendencias}</td>
                     <td className={`${TD} whitespace-nowrap text-right`}>{brl(a.a_receber)}</td>
                     <td className={`${TD} whitespace-nowrap`}>
-                      <Selo cor={a.whatsapp ? 'verde' : 'neutro'}>WhatsApp</Selo> <Selo cor={a.banco ? 'verde' : 'neutro'}>Banco</Selo>
+                      <Selo cor={a.banco ? 'verde' : 'neutro'}>Banco</Selo>
                     </td>
                     <td className={`${TD} whitespace-nowrap text-right text-xs`}>
                       <button type="button" disabled={!!ocupado} onClick={() => void liberar('senha', a.email, a.tipo as 'medico' | 'equipe')} className="text-muted-foreground hover:text-foreground">
@@ -247,7 +246,7 @@ export function AreaMedicaAdmin() {
             </table>
           </div>
         )}
-        <p className="mt-2 text-xs text-muted-foreground">Os números não contam os dados de exemplo. Verde em WhatsApp = o médico escolheu o grupo das cirurgias; em Banco = ligou a conta. Em Início, Respondido = o médico completou o formulário de início e os documentos dele estão em Documentos: é a hora de lançar o primeiro mês e iniciar a ligação com o banco.</p>
+        <p className="mt-2 text-xs text-muted-foreground">Os números não contam os dados de exemplo. Verde em Banco indica conta conectada. Em Início, Respondido = o médico completou o formulário de início e os documentos dele estão em Documentos: é a hora de lançar o primeiro mês e iniciar a ligação com o banco.</p>
       </section>
 
       <section className={CARTAO}>
@@ -290,9 +289,9 @@ export function AreaMedicaAdmin() {
         <h2 className="text-base font-semibold">Serviços do produto</h2>
         <div className="mt-3 grid gap-4 lg:grid-cols-2">
           <div>
-            <p className="text-sm font-medium">Número que envia os avisos diários</p>
-            <p className="mb-2 text-xs text-muted-foreground">Um número da 2B Supply, conectado uma vez, que manda o resumo da manhã para todos os médicos.</p>
-            {dados?.avisos.whatsapp === null ? <Selo cor="amarelo">WhatsApp desligado no servidor</Selo> : <ConexaoWhatsapp alvo="avisos" />}
+            <p className="text-sm font-medium">WhatsApp institucional</p>
+            <p className="mb-2 text-xs text-muted-foreground">Canal futuro para notificações a médicos e contatos autorizados.</p>
+            <Selo cor="amarelo">Indisponível</Selo>
           </div>
           <ul className="space-y-2 text-sm">
             <li>
@@ -308,7 +307,7 @@ export function AreaMedicaAdmin() {
   );
 }
 
-/** A senha temporária e a mensagem completa de acesso, pronta para copiar ou mandar pelo WhatsApp (sub-projeto 119). */
+/** A senha temporária e a mensagem completa de acesso, pronta para copiar ou enviar por e-mail. */
 function QuadroDaSenha({ senha, acesso, onFechar }: { senha: { email: string; senha: string }; acesso?: Acesso; onFechar: () => void }) {
   const inicial = mensagemDeAcesso({
     nome: acesso?.nome ?? '',
@@ -319,25 +318,22 @@ function QuadroDaSenha({ senha, acesso, onFechar }: { senha: { email: string; se
     cirurgias: acesso?.cirurgias ?? 0,
     demonstrativos: acesso?.demonstrativos ?? 0,
     contador: acesso?.contador ?? false,
-    celular: !!acesso?.whatsapp_numero,
     emailEntrada: acesso?.email_entrada ?? null,
   });
   const [texto, setTexto] = useState(inicial);
-  const [numero, setNumero] = useState('');
   const [enviando, setEnviando] = useState(false);
 
   async function enviarPeloSistema() {
     if (!acesso) return;
     setEnviando(true);
-    const r = await chamar<{ email: boolean; whatsapp: 'enviado' | 'sem_numero' | 'desligado' | 'falhou' }>('POST', '/acessos/mensagem', { id: acesso.id, texto, whatsapp: numero });
-    setEnviando(false);
-    if (!r.ok) return void toast.error(r.mensagem);
-    const partes = [r.dados.email ? `e-mail enviado para ${senha.email}` : 'o e-mail não saiu (envio de e-mail desligado no servidor)'];
-    partes.push(
-      { enviado: 'WhatsApp enviado', sem_numero: 'sem WhatsApp cadastrado', desligado: 'o número de avisos da 2B Supply não está conectado', falhou: 'o WhatsApp não saiu' }[r.dados.whatsapp],
-    );
-    const tudo = r.dados.email && (r.dados.whatsapp === 'enviado' || r.dados.whatsapp === 'sem_numero');
-    (tudo ? toast.success : toast.warning)(partes.join('; ') + '.');
+    try {
+      const r = await chamar<{ email: boolean }>('POST', '/acessos/mensagem', { id: acesso.id, texto });
+      if (!r.ok) return void toast.error(r.mensagem);
+      if (r.dados.email) toast.success(`E-mail enviado para ${senha.email}.`);
+      else toast.warning('O e-mail não saiu. Confira a configuração de envio.');
+    } finally {
+      setEnviando(false);
+    }
   }
   const copiar = (t: string, ok: string) => navigator.clipboard.writeText(t).then(() => toast.success(ok), () => toast.error('Não foi possível copiar.'));
 
@@ -354,12 +350,6 @@ function QuadroDaSenha({ senha, acesso, onFechar }: { senha: { email: string; se
         <span className={ROTULO}>Mensagem pronta para o médico (pode editar antes de mandar)</span>
         <textarea value={texto} onChange={(e) => setTexto(e.target.value)} rows={16} className="w-full rounded-xl border border-border bg-background p-3 font-mono text-xs leading-relaxed" />
       </label>
-      {acesso && !acesso.whatsapp_numero && (
-        <label className="mt-3 block max-w-xs">
-          <span className={ROTULO}>WhatsApp do médico (opcional, fica no cadastro)</span>
-          <input value={numero} onChange={(e) => setNumero(e.target.value)} inputMode="tel" placeholder="(21) 9 9999-9999" className={CAMPO} />
-        </label>
-      )}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <Botao tipo="secundario" onClick={() => copiar(texto, 'Mensagem copiada.')}>
           <Copy className="h-4 w-4" aria-hidden /> Copiar mensagem
@@ -371,7 +361,7 @@ function QuadroDaSenha({ senha, acesso, onFechar }: { senha: { email: string; se
           Já enviei
         </Botao>
       </div>
-      <p className="mt-2 text-xs text-muted-foreground">A senha não fica guardada e não aparece de novo depois que você fechar. O envio sai pelo e-mail da 2B Supply para o e-mail da conta e, se houver número, pelo WhatsApp de avisos. A mensagem já diz o que falta, conforme o cadastro dele.</p>
+      <p className="mt-2 text-xs text-muted-foreground">A senha não fica guardada e não aparece de novo depois que você fechar. O envio sai pelo e-mail da 2B Supply para o e-mail da conta. A mensagem já diz o que falta, conforme o cadastro dele.</p>
     </div>
   );
 }

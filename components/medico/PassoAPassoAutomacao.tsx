@@ -19,13 +19,13 @@ export function PassoAPassoAutomacao({ estado, irPara, compacto = false }: { est
     <section className="rounded-3xl bg-medico/[0.04] p-4 ring-1 ring-medico/15 sm:p-6" aria-labelledby="passo-a-passo-automacao">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="passo-a-passo-automacao" className="text-base font-semibold">
-          Passo a passo para deixar tudo no automático
+          Configuração das automações
         </h2>
         <span className="text-sm font-medium text-medico">
           {feitos} de {passos.length} prontos
         </span>
       </div>
-      {!compacto && <p className="mt-1 text-sm text-neutral-600">Faça na ordem. Cada passo leva menos de 2 minutos; o botão abre a tela certa.</p>}
+      {!compacto && <p className="mt-1 text-sm text-neutral-600">Complete os dados abaixo e confira em Cadastros o que falta para cada automação do hospital.</p>}
       <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-medico/10">
         <div className="h-full rounded-full bg-medico transition-all" style={{ width: `${(feitos / passos.length) * 100}%` }} />
       </div>

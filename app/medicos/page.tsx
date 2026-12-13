@@ -37,8 +37,9 @@ export default async function MedicosPage() {
             </span>
             Área Médica
           </p>
-          <h1 className="mt-6 max-w-2xl text-3xl font-semibold leading-tight tracking-tight sm:text-5xl xl:text-6xl">Você opera. O app cobra, confere e avisa quando o dinheiro cai.</h1>
-          <p className="mt-4 max-w-xl text-base text-white/80 sm:text-lg">O app acompanha o mês inteiro: as cirurgias feitas, o demonstrativo que o hospital manda, a nota fiscal e o pagamento. O que ficar de fora é cobrado até entrar.</p>
+          <h1 className="mt-6 max-w-2xl text-3xl font-semibold leading-tight tracking-tight sm:text-5xl xl:text-6xl">Acompanhe seus honorários, da cirurgia ao pagamento.</h1>
+          <p className="mt-4 max-w-xl text-base text-white/80 sm:text-lg">Organize cirurgias, confira demonstrativos, registre notas e acompanhe pagamentos com extratos OFX ou CSV.</p>
+          <p className="mt-3 max-w-xl text-sm text-white/80">Envios automáticos e validação fiscal dependem de configuração e autorização. WhatsApp e conexão bancária direta ainda estão indisponíveis.</p>
           <div className="mt-10">
             <AppNaMao />
           </div>

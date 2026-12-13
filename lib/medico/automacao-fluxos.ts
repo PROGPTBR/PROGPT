@@ -14,9 +14,7 @@ function sinais(estado: EstadoBase) {
   const servidorRecebe = !!estado.integracoes.email_entrada;
   const emailRecebido = !!estado.integracoes.email_recebido;
   const contador = !!estado.config.contador_email.trim();
-  const canalDeAviso =
-    (estado.config.avisos_email && !!estado.config.medico_email.trim() && estado.integracoes.email_envio) ||
-    (estado.config.avisos_whatsapp && !!estado.config.whatsapp_numero.trim() && estado.integracoes.whatsapp);
+  const canalDeAviso = estado.config.avisos_email && !!estado.config.medico_email.trim() && estado.integracoes.email_envio;
   const bancoLigado = !!estado.conta && !estado.conta.erro;
   const temExtrato = estado.movimentos.length > 0;
   return { temHospital, semEmail, servidorRecebe, emailRecebido, contador, canalDeAviso: !!canalDeAviso, bancoLigado, temExtrato };
@@ -34,7 +32,7 @@ export function fluxosDaAutomacao(estado: EstadoBase): AutomationFlow[] {
   };
   const email = pendenciaDoEmail();
   const contadorPendente = !s.contador ? 'Informe o e-mail do seu contador.' : null;
-  const avisoPendente = !s.canalDeAviso ? 'Diga onde quer receber os avisos (seu e-mail ou WhatsApp).' : null;
+  const avisoPendente = !s.canalDeAviso ? 'Informe seu e-mail e habilite os avisos por e-mail em Integrações.' : null;
 
   return [
     {
@@ -126,7 +124,7 @@ export function passosParaAutomatizar(estado: EstadoBase): PassoDaAutomacao[] {
       id: 'hospitais',
       titulo: 'Hospitais cadastrados, com o e-mail de cada um',
       feito: hospitaisFeito,
-      falta: !s.temHospital ? 'Cadastre os hospitais onde você opera.' : hospitaisFeito ? '' : `Falta o e-mail de: ${s.semEmail.join(', ')}. É para onde vão a nota e a cobrança.`,
+      falta: !s.temHospital ? 'Cadastre os hospitais onde você opera.' : hospitaisFeito ? '' : `Falta o contato geral de: ${s.semEmail.join(', ')}. Confira os endereços para notas e cobranças no checklist de cada hospital.`,
       destino: 'cadastros',
       quem: 'voce',
     },
@@ -142,7 +140,7 @@ export function passosParaAutomatizar(estado: EstadoBase): PassoDaAutomacao[] {
       id: 'avisos',
       titulo: 'Onde você recebe os avisos',
       feito: s.canalDeAviso,
-      falta: s.canalDeAviso ? '' : 'Informe o seu e-mail ou WhatsApp e ligue os avisos.',
+      falta: s.canalDeAviso ? '' : 'Informe seu e-mail e habilite os avisos por e-mail.',
       destino: 'integracoes',
       quem: 'voce',
     },

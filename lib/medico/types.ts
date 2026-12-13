@@ -101,6 +101,11 @@ export type Integracoes = {
   email_estado?: 'nao_configurado' | 'configuracao_pendente' | 'aguardando' | 'operacional' | 'falha_autenticacao' | 'falha_processamento';
   faturamento_auto?: boolean;
   validacao_fiscal?: boolean;
+  prontidao?: {
+    documentos: boolean;
+    verificador: boolean;
+    contador: boolean;
+  };
   cobranca_auto?: boolean;
 };
 

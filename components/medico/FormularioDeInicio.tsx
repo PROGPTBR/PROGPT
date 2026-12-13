@@ -195,7 +195,7 @@ export function FormularioDeInicio({ estadoInicial }: { estadoInicial: EstadoMed
             </L>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
-            <L rotulo="WhatsApp" ajuda="É para onde vão o resumo da manhã e o lembrete da agenda. Só você recebe.">
+            <L rotulo="WhatsApp (opcional)" ajuda="As notificações por WhatsApp ainda estão indisponíveis.">
               <input {...campo('whatsapp_numero')} inputMode="tel" placeholder="(21) 9 9999-9999" />
             </L>
             <L rotulo="E-mail para respostas" ajuda="Quando o sistema manda um e-mail em seu nome ao contador ou ao hospital, a resposta volta para este endereço.">

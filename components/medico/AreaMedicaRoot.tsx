@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Bot, CalendarDays, Compass, ChevronDown, CircleHelp, Copy, Eye, EyeOff, FileText, GitCompareArrows, Home, Landmark, LayoutGrid, LogOut, MessageCircle, MoreHorizontal, Paperclip, Plug, Plus, Send, Settings2, Sparkles, Stethoscope, UserPlus, Zap } from 'lucide-react';
+import { ArrowRight, Bot, CalendarDays, Compass, ChevronDown, CircleHelp, Copy, Eye, EyeOff, FileText, GitCompareArrows, Home, Landmark, LayoutGrid, LogOut, MoreHorizontal, Paperclip, Plug, Plus, Send, Settings2, Sparkles, Stethoscope, UserPlus, Zap } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { supabaseBrowser } from '@/lib/db/supabase-browser';
@@ -702,14 +702,6 @@ function VisaoGeral({
                   <Botao tipo="secundario" onClick={() => void copiarRelatorio()}>
                     <Copy className="h-4 w-4" aria-hidden /> Relatório da semana
                   </Botao>
-                  <a
-                    href={`https://wa.me/?text=${encodeURIComponent(relatorio)}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex h-10 items-center gap-1.5 rounded-full bg-emerald-600 px-4 text-sm font-semibold text-white hover:bg-emerald-700"
-                  >
-                    <MessageCircle className="h-4 w-4" aria-hidden /> WhatsApp
-                  </a>
                 </div>
               </div>
               {previsao.funil.length > 0 && (

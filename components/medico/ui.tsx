@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Check, Copy, Info as IconeInfo, Loader2, Mail, MessageCircle, Paperclip, Send, X } from 'lucide-react';
+import { Check, Copy, Info as IconeInfo, Loader2, Mail, Paperclip, Send, X } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { mailto, type Mensagem } from '@/lib/medico/mensagens';
@@ -47,12 +47,12 @@ export type PropsDaAba = {
   irPara?: (aba: 'cadastros' | 'integracoes' | 'banco' | 'automacoes') => void;
 };
 
-/** Envio automático pelo sistema (e-mail, ou WhatsApp ao paciente). */
+/** Envio de e-mail pelo sistema. */
 export type EnvioAutomatico = {
   tipo: 'pedido_nota' | 'envio_nota' | 'cobranca_hospital' | 'cobranca_paciente';
   id: string;
   /** Canais que o servidor tem prontos para este envio. */
-  canais: ('email' | 'whatsapp')[];
+  canais: 'email'[];
   /** Mostra o campo para anexar o PDF da nota. */
   anexo?: boolean;
   /** Depois de enviado (a etapa já foi avançada no servidor). */
@@ -238,12 +238,12 @@ export function JanelaDeMensagem({
     }
   }
 
-  async function enviarAgora(canal: 'email' | 'whatsapp') {
+  async function enviarAgora() {
     if (!envio) return;
-    setOcupado(canal);
+    setOcupado('email');
     const fd = new FormData();
     fd.set('tipo', envio.tipo);
-    fd.set('canal', canal);
+    fd.set('canal', 'email');
     fd.set('id', envio.id);
     fd.set('corpo', corpo);
     if (arquivo) fd.set('arquivo', arquivo);
@@ -252,7 +252,7 @@ export function JanelaDeMensagem({
       const dados = (await res.json().catch(() => ({}))) as { message?: string };
       if (!res.ok) toast.error(dados.message ?? 'Não foi possível enviar agora.');
       else {
-        toast.success(canal === 'email' ? 'E-mail enviado.' : 'Mensagem enviada pelo WhatsApp.');
+        toast.success('E-mail enviado.');
         await envio.aoEnviar();
       }
     } catch {
@@ -283,13 +283,8 @@ export function JanelaDeMensagem({
         {aviso && <p className="text-xs text-muted-foreground">{aviso}</p>}
         {envio && envio.canais.length > 0 && (
           <div className="flex flex-wrap justify-end gap-2">
-            {envio.canais.includes('whatsapp') && !ehEmail && (
-              <Botao ocupado={ocupado === 'whatsapp'} desabilitado={!!ocupado} onClick={() => enviarAgora('whatsapp')}>
-                <MessageCircle className="h-4 w-4" aria-hidden /> Enviar pelo WhatsApp
-              </Botao>
-            )}
             {envio.canais.includes('email') && ehEmail && (
-              <Botao ocupado={ocupado === 'email'} desabilitado={!!ocupado} onClick={() => enviarAgora('email')}>
+              <Botao ocupado={ocupado === 'email'} desabilitado={!!ocupado} onClick={enviarAgora}>
                 <Send className="h-4 w-4" aria-hidden /> Enviar agora
               </Botao>
             )}

@@ -13,7 +13,7 @@ export function primeirosPassos(estado: Omit<EstadoMedico, 'integracoes' | 'auto
   const passos: Passo[] = [
     { id: 'hospitais', titulo: 'Cadastre os hospitais onde você opera', feito: reais(estado.hospitais).length > 0, destino: 'cadastros' },
     { id: 'contador', titulo: 'Informe o e-mail do seu contador', feito: !!config.contador_email.trim(), destino: 'cadastros' },
-    { id: 'contato', titulo: 'Informe o seu e-mail e o seu WhatsApp', feito: !!config.medico_email.trim() && !!config.whatsapp_numero.trim(), destino: 'integracoes' },
+    { id: 'contato', titulo: 'Informe o seu e-mail', feito: !!config.medico_email.trim(), destino: 'integracoes' },
     { id: 'automacao', titulo: 'Ative sua automação', feito: estado.automacao?.status === 'ativa' || estado.automacao?.status === 'executando', destino: 'automacoes' },
     { id: 'cirurgia', titulo: 'Marque ou registre a primeira cirurgia', feito: reais(estado.cirurgias).length > 0, destino: 'agenda' },
     { id: 'demonstrativo', titulo: 'Lance o primeiro demonstrativo do hospital', feito: reais(estado.demonstrativos).length > 0, destino: 'demonstrativos' },

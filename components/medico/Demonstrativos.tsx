@@ -90,7 +90,7 @@ export function Demonstrativos(props: PropsDaAba & { abrir?: string | null }) {
               </p>
             )}
             {!processando && e.leitura?.tipo === 'nota' && (
-              <p>Notas em PDF e XML sem validação fiscal confirmada exigem conferência antes do envio ao hospital.</p>
+              <p>Abra o original e consulte a chave ou o código no portal oficial indicado na nota. Use o portal da prefeitura para notas municipais.</p>
             )}
             {e.anexos_guardados?.map((a) => (
               <a key={a.id} className="mr-3 inline-flex gap-1 underline" href={`/api/medico/documentos/${a.id}`} title={TIPOS_ENTRADA[a.tipo]}><Paperclip className="h-4 w-4" aria-hidden />{a.nome}</a>
@@ -168,7 +168,7 @@ function VincularNotaRecebida({ entrada, hoje, enviar, estado }: { entrada: Entr
         entrada_id: entrada.id, documento_id: documento, numero, data,
         total: lerNumero(total), liquido: lerNumero(liquido),
         ...(autorizar && podeAutorizar ? { autorizar_envio: { conferido: true, destinatario } } : {}),
-      }, autorizar && podeAutorizar ? 'Nota vinculada. Envio autorizado e aguardando a próxima rodada.' : 'Nota fiscal vinculada.');
+      }, autorizar && podeAutorizar ? 'Nota vinculada. Envio autorizado e aguardando a próxima rodada.' : 'Nota vinculada com conferência manual.');
     } finally {
       setOcupado(false);
     }
@@ -177,6 +177,11 @@ function VincularNotaRecebida({ entrada, hoje, enviar, estado }: { entrada: Entr
   return (
     <details className="mt-2">
       <summary>Vincular nota após conferência</summary>
+      <p className="mt-1 text-xs text-muted-foreground">
+        Compare emitente, tomador, número, data, valor e situação da nota com a{' '}
+        <a className="underline" href="https://www.gov.br/pt-br/servicos/consultar-nota-fiscal-de-servico-eletronica" target="_blank" rel="noreferrer">consulta oficial de NFS-e</a>
+        {' '}ou com o portal da prefeitura. A conferência fica registrada como manual.
+      </p>
       <div className="mt-2 grid gap-2 sm:grid-cols-2">
         <label><span className={ROTULO}>Anexo fiscal</span>
           <select className={CAMPO} value={documento} onChange={(e) => setDocumento(e.target.value)}>
@@ -231,8 +236,11 @@ function CartaoDoDemonstrativo({ d, estado, hoje, enviar, recarregar }: PropsDaA
 
   async function gravar(patch: Record<string, unknown>, sucesso: string) {
     setOcupado(true);
-    await enviar('PATCH', `/demonstrativos/${d.id}`, patch, sucesso);
-    setOcupado(false);
+    try {
+      return await enviar('PATCH', `/demonstrativos/${d.id}`, patch, sucesso);
+    } finally {
+      setOcupado(false);
+    }
   }
 
   function voltar() {
@@ -360,6 +368,7 @@ function CartaoDoDemonstrativo({ d, estado, hoje, enviar, recarregar }: PropsDaA
       {d.conferencia_documental && <p className="mt-3 text-sm text-amber-800">Faturamento suspenso até a conferência do demonstrativo.</p>}
       {etapa !== 'pago' && !d.conferencia_documental && (
         <div className="mt-4">
+          {!direto && etapa === 'nota_pedida' && <p className="mb-2 text-xs text-muted-foreground">Registre os dados da nota e guarde o original. A confirmação independente só aparece após uma consulta fiscal bem-sucedida.</p>}
           <p className="sr-only">Agora: {(direto ? PROXIMO_PASSO_DIRETO : PROXIMO_PASSO)[etapa]}</p>
           {etapa === 'recebido' && <Botao onClick={() => setMensagem('pedido')}>Pedir a nota ao contador</Botao>}
           {etapa === 'nota_pedida' && (
@@ -474,8 +483,7 @@ function CartaoDoDemonstrativo({ d, estado, hoje, enviar, recarregar }: PropsDaA
           acao={{
             rotulo: 'Já pedi a nota',
             executar: async () => {
-              await gravar({ nota_pedida_em: hoje }, 'Marcado: nota pedida ao contador.');
-              setMensagem(null);
+              if (await gravar({ nota_pedida_em: hoje }, 'Marcado: nota pedida ao contador.')) setMensagem(null);
             },
           }}
         />
@@ -484,20 +492,19 @@ function CartaoDoDemonstrativo({ d, estado, hoje, enviar, recarregar }: PropsDaA
         <JanelaDeMensagem
           titulo={direto ? 'Enviar a nota e o Pix ao paciente' : 'Enviar a nota ao hospital'}
           mensagem={direto ? cobrancaAoPaciente(d, estado.config) : envioDaNota(d, hospital, estado.config)}
-          aviso={direto && !estado.config.chave_pix ? 'Cadastre a sua chave Pix em Integrações para ela sair na mensagem.' : docs.some((x) => x.tipo === 'nota') ? 'A nota guardada neste recebimento vai anexada sozinha no envio automático.' : 'No envio manual, lembre de anexar o PDF da nota.'}
+          aviso={direto && !estado.config.chave_pix ? 'Cadastre a sua chave Pix em Integrações para ela sair na mensagem.' : docs.some((x) => x.tipo === 'nota') ? 'A nota guardada neste recebimento vai anexada sozinha no envio automático.' : 'Ao enviar pelo seu e-mail, anexe o original. Use “Já enviei a nota” no dia do envio para registrar o acompanhamento.'}
           onFechar={() => setMensagem(null)}
           envio={{
             tipo: direto ? 'cobranca_paciente' : 'envio_nota',
             id: d.id,
-            canais: direto ? [...canais, ...(estado.integracoes.whatsapp ? (['whatsapp'] as const) : [])] : [...canais],
+            canais: [...canais],
             anexo: true,
             aoEnviar,
           }}
           acao={{
             rotulo: 'Já enviei a nota',
             executar: async () => {
-              await gravar({ nota_enviada_em: hoje }, 'Marcado: nota enviada.');
-              setMensagem(null);
+              if (await gravar({ nota_enviada_em: hoje }, 'Envio declarado para acompanhamento.')) setMensagem(null);
             },
           }}
         />
