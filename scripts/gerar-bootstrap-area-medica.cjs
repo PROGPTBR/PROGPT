@@ -7,6 +7,7 @@ const root = join(__dirname, '..', 'supabase');
 const pasta = join(root, 'migrations');
 const controle = join(root, 'bootstrap-area-medica');
 const sha256Historico = '9580f9dedc31d5f49e0664eec9adaa8fb2d955ea56dd7358756cea9f87dd20a0';
+const ultimaMigrationHistorica = '20261207203656_area_medica_proteger_despacho.sql';
 const incrementaisAuditadas = new Map([
   ['20261212165340_area_medica_cobrancas_conferidas.sql', 'c51c1bda8b34aadf095f2fc574aadd0d7b0ae77065340c4ed226f9ff74f7bbf2'],
   ['20261210175903_area_medica_edicao_cirurgias.sql', 'a7e66388b96be18ef5fa843f75ac65bc1151369788f7f93cc291528e6858aa0b'],
@@ -21,7 +22,7 @@ const arquivos = readdirSync(pasta).filter((nome) => nome.endsWith('.sql')).sort
 const lerSql = (p) => readFileSync(p, 'utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
 const hash = (sql) => createHash('sha256').update(sql, 'utf8').digest('hex');
 
-if (arquivos.length !== 91 + incrementaisAuditadas.size || arquivos.some((nome) => !/^\d{14}_[a-z0-9_]+\.sql$/.test(nome))) {
+if (arquivos.some((nome) => !/^\d{14}_[a-z0-9_]+\.sql$/.test(nome))) {
   throw new Error('O conjunto histórico mudou. Revise o plano de bootstrap antes de prosseguir.');
 }
 
@@ -35,27 +36,36 @@ const entrada = arquivos.map((nome) => {
   }
   return { nome, original, sql };
 });
-if (hash(entrada.slice(0, 91).map(({ nome, original }) => `${nome}:${hash(original)}`).join('\n')) !== sha256Historico) {
+const historico = entrada.filter(({ nome }) => nome <= ultimaMigrationHistorica);
+if (hash(historico.map(({ nome, original }) => `${nome}:${hash(original)}`).join('\n')) !== sha256Historico) {
   throw new Error('As migrations não correspondem ao histórico auditado do candidato 55f768c.');
 }
-for (const { nome, original } of entrada.slice(91)) {
-  if (hash(original) !== incrementaisAuditadas.get(nome)) throw new Error(`Migration incremental diferente do plano: ${nome}`);
+const incrementais = new Map(entrada.filter(({ nome }) => nome > ultimaMigrationHistorica)
+  .map(({ nome, original }) => [nome, hash(original)]));
+for (const nome of new Set([...incrementais.keys(), ...incrementaisAuditadas.keys()])) {
+  if (incrementais.get(nome) !== incrementaisAuditadas.get(nome)) throw new Error(`Migration incremental diferente do plano: ${nome}`);
 }
 for (const nome of ['permissoes.sql', 'verificar.sql']) {
   const sql = lerSql(join(controle, nome));
   entrada.push({ nome, original: sql, sql });
 }
 
-const plano = entrada.map(({ nome, original, sql }, posicao) => [
-  `\\echo ${posicao + 1} ${nome}`,
-  sql,
+const plano = entrada.map(({ nome, original, sql }, indice) => ({
+  nome, sql, ordem: indice + 1, fonte: hash(original), executado: hash(sql),
+}));
+const tupla = ({ ordem, nome, fonte, executado }) => `(${ordem}, '${nome}', '${fonte}', '${executado}')`;
+const executar = plano.map((item) => [
+  `\\echo ${item.ordem} ${item.nome}`,
+  item.sql,
   `insert into bootstrap_area_medica.arquivos (ordem, nome, sha256_fonte, sha256_executado)
-values (${posicao + 1}, '${nome}', '${hash(original)}', '${hash(sql)}');`,
+values ${tupla(item)};`,
 ].join('\n'));
 
 process.stdout.write([
   lerSql(join(controle, 'preflight.sql')),
-  ...plano,
+  'insert into bootstrap_area_medica.plano (ordem, nome, sha256_fonte, sha256_executado) values',
+  plano.filter(({ nome }) => nome !== 'verificar.sql').map(tupla).join(',\n') + ';',
+  ...executar,
   "notify pgrst, 'reload schema';",
   'commit;',
   '',

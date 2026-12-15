@@ -1,19 +1,24 @@
 -- Pode ser executado separadamente em leitura depois do bootstrap.
 do $$
+declare
+  divergencia text;
 begin
-  if (select count(*) from bootstrap_area_medica.arquivos where nome ~ '^[0-9]{14}_'
-      and nome not in ('20261208194303_area_medica_cnpj_alfanumerico.sql',
-        '20261209120000_area_medica_timestamp_pedido.sql', '20261209183000_area_medica_evidencia_fiscal.sql',
-        '20261209183001_area_medica_agenda_cirurgias.sql', '20261209235711_area_medica_pagamentos_e_revisao_agenda.sql',
-        '20261210134834_area_medica_automacao_demonstrativos.sql', '20261210175903_area_medica_edicao_cirurgias.sql')) <> 91
-    or (select count(*) from bootstrap_area_medica.arquivos where nome in (
-      '20261207192440_area_medica_financeiro_seguro.sql',
-      '20261207192903_area_medica_cadastro_hospital.sql',
-      '20261207193059_area_medica_outbox.sql',
-      '20261207194800_area_medica_fluxo_email.sql',
-      '20261207200738_area_medica_reserva_agendador.sql',
-      '20261207203656_area_medica_proteger_despacho.sql')) <> 6 then
-    raise exception 'O histórico do bootstrap está incompleto.';
+  if to_regclass('bootstrap_area_medica.plano') is null then
+    raise notice 'Bootstrap anterior sem plano persistido. Serão verificadas as invariantes do banco.';
+  else
+    if not exists (select 1 from bootstrap_area_medica.plano where nome ~ '^[0-9]{14}_') then
+      raise exception 'O plano de migrations do bootstrap está vazio.';
+    end if;
+    select coalesce(p.nome, a.nome) into divergencia
+    from bootstrap_area_medica.plano p
+    full join (select * from bootstrap_area_medica.arquivos where nome <> 'verificar.sql') a using (nome)
+    where row(p.ordem, p.sha256_fonte, p.sha256_executado)
+      is distinct from row(a.ordem, a.sha256_fonte, a.sha256_executado)
+    order by coalesce(p.ordem, a.ordem)
+    limit 1;
+    if divergencia is not null then
+      raise exception 'O histórico do bootstrap diverge do plano: %.', divergencia;
+    end if;
   end if;
 
   if exists (

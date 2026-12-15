@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, CircleCheck, CircleMinus, CircleX, ClipboardList, FileQuestionMark, Plus, Trash2 } from 'lucide-react';
 
 import { lerRegua, reguaDo, reguaTexto } from '@/lib/medico/regua';
 import { normalizarDocumento } from '@/lib/medico/documento-leitura';
@@ -10,6 +10,20 @@ import { cnpjPreenchidoInvalido } from '@/lib/medico/identificacao-fiscal';
 import { resumoDoHospital } from '@/lib/medico/prontidao-hospital';
 import { CampoCnpj } from './CampoCnpj';
 import { Botao, CAMPO, CARTAO, ROTULO, type PropsDaAba, Info } from './ui';
+
+function SeloDoChecklist({ status }: { status: string }) {
+  const [Icone, cor] = status === 'Inválido'
+    ? [CircleX, 'bg-red-50 text-red-800 dark:bg-red-950 dark:text-red-200']
+    : status === 'Ausente' || status === 'Sem autorização'
+      ? [CircleMinus, 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200']
+      : /^(Sem comprovação|Previsão cadastral)/.test(status)
+        ? [FileQuestionMark, 'bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-200']
+        : [CircleCheck, 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200'];
+  return <span className={`inline-flex max-w-full items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium ${cor}`}>
+    <Icone className="h-4 w-4 shrink-0" aria-hidden="true" />
+    {status}
+  </span>;
+}
 
 // Cadastros: os hospitais onde o médico opera, o contador que emite as notas
 // e o nome que assina os e-mails.
@@ -190,22 +204,28 @@ function LinhaDoHospital({ h, estado, enviar, homonimo }: { h: Hospital; estado:
           <Trash2 className="h-4 w-4" aria-hidden />
         </button>
       </div>
-      <details className="min-w-0 rounded-lg bg-muted/40 px-3 py-2 text-sm sm:col-span-6">
-        <summary className="cursor-pointer font-medium">Checklist de configuração e automações</summary>
-        <dl className="my-2 divide-y divide-border">
+      <details className="group/checklist min-w-0 rounded-xl border border-border bg-muted/30 text-sm sm:col-span-6">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-3 py-2.5 font-semibold [&::-webkit-details-marker]:hidden">
+          <ClipboardList className="h-4 w-4 shrink-0 text-medico" aria-hidden="true" />
+          <span>Checklist de configuração e automações</span>
+          <ChevronDown className="ml-auto h-4 w-4 shrink-0 text-muted-foreground group-open/checklist:rotate-180" aria-hidden="true" />
+        </summary>
+        <div className="space-y-4 border-t border-border px-3 pb-4 pt-3">
+        <dl className="divide-y divide-border rounded-lg border border-border bg-background px-2.5">
           {campos.map(([nome, status, campo]) => (
-            <div key={campo} className="flex flex-wrap items-baseline justify-between gap-x-3 py-1.5">
-              <dt>{campo === 'vencimento'
-                ? <a href="?aba=demonstrativos" className="underline underline-offset-2">{nome}</a>
-                : <button onClick={() => abrirCampo(campo)} type="button" className="text-left underline underline-offset-2">{nome}</button>}</dt>
-              <dd className="text-xs text-muted-foreground">{status}</dd>
+            <div key={campo} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5">
+              <dt className="min-w-0 font-medium">{campo === 'vencimento'
+                ? <a href="?aba=demonstrativos" className="inline-block py-1 text-medico underline underline-offset-2">{nome}</a>
+                : <button onClick={() => abrirCampo(campo)} type="button" className="py-1 text-left text-medico underline underline-offset-2">{nome}</button>}</dt>
+              <dd><SeloDoChecklist status={status} /></dd>
             </div>
           ))}
         </dl>
-        <p className="my-2 text-xs text-muted-foreground">Status dos dados salvos. Uma fonte registrada indica onde conferir a informação.</p>
+        <p className="text-xs leading-relaxed text-muted-foreground">Status dos dados salvos. Uma fonte registrada indica onde conferir a informação.</p>
+        <h3 className="text-sm font-semibold">Situação das automações</h3>
         <ul className="space-y-2">
           {automacoes.map(({ nome, motivos, orientacao }) => (
-            <li key={nome} className="rounded-lg border border-border p-2">
+            <li key={nome} className="rounded-lg border border-border bg-background px-3 py-2.5">
               <div className="flex flex-wrap items-baseline justify-between gap-x-2">
                 <strong className="font-medium">{nome}</strong>
                 <span className={motivos.length ? 'text-xs text-amber-800 dark:text-amber-200' : 'text-xs text-muted-foreground'}>
@@ -218,6 +238,7 @@ function LinhaDoHospital({ h, estado, enviar, homonimo }: { h: Hospital; estado:
             </li>
           ))}
         </ul>
+        </div>
       </details>
       <div id={campoId('prazo-demonstrativo')} className="flex flex-wrap items-center gap-2 text-sm text-neutral-600 sm:col-span-6">
         <span className="flex items-center gap-1">

@@ -290,7 +290,8 @@ describe('Área Médica (tela)', () => {
     fireEvent.click(within(abas).getByText('Integrações'));
     expect(screen.getByRole('heading', { name: /WhatsApp institucional/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Conectar WhatsApp' })).toBeNull();
-    expect(screen.getByText(/Conferência fiscal manual · disponível/)).toBeTruthy();
+    expect(screen.getByText('Conferência fiscal manual')).toBeTruthy();
+    expect(screen.getByText('Disponível em Demonstrativos e notas')).toBeTruthy();
     expect(screen.getByText('Avisos fora da tela')).toBeTruthy();
     expect(screen.getByText('medico-abc@inbound.exemplo.com')).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'WhatsApp' })).toBeNull();

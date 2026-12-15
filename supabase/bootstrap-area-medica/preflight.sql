@@ -81,3 +81,7 @@ create table bootstrap_area_medica.arquivos (
   aplicado_em timestamptz not null default now()
 );
 revoke all on bootstrap_area_medica.arquivos from public, anon, authenticated, service_role;
+create table bootstrap_area_medica.plano
+  (like bootstrap_area_medica.arquivos including constraints including indexes);
+alter table bootstrap_area_medica.plano drop column aplicado_em;
+revoke all on bootstrap_area_medica.plano from public, anon, authenticated, service_role;

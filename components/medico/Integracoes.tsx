@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowRight, BellRing, ExternalLink, Landmark, Loader2, Mail, MessageCircle } from 'lucide-react';
+import { ArrowRight, BellRing, ExternalLink, Landmark, Loader2, Mail, MessageCircle, CircleDot } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { situacaoValidacaoFiscal } from '@/lib/medico/prontidao-hospital';
@@ -15,6 +15,15 @@ import { Botao, CAMPO, CARTAO, chamar, Copiavel, Passos, ROTULO, Selo, type Prop
 
 export function Integracoes({ estado, enviar, irPara }: PropsDaAba) {
   const { integracoes, config } = estado;
+  const estados = [
+    ['Faturamento agendado', integracoes.faturamento_auto && integracoes.email_envio && integracoes.email_entrada ? 'Disponível para hospitais autorizados' : 'Indisponível'],
+    ['Validação fiscal automática', situacaoValidacaoFiscal(estado)],
+    ['Conferência fiscal manual', 'Disponível em Demonstrativos e notas'],
+    ['Encaminhamento automático de XML validado', estado.automacao?.financeiro?.find((item) => item.id === 'envio_nota')?.situacao ?? 'Indisponível'],
+    ['Encaminhamento após conferência e autorização manual', estado.automacao?.financeiro?.find((item) => item.id === 'envio_autorizado')?.situacao ?? 'Indisponível'],
+    ['Envio manual por e-mail', 'Registre o encaminhamento em Demonstrativos e notas depois de enviar.'],
+    ['Cobranças automáticas', integracoes.cobranca_auto && integracoes.email_envio && integracoes.email_entrada ? 'Disponíveis com autorização e evidência da pendência' : 'Desativadas ou sem configuração'],
+  ] as const;
   const [form, setForm] = useState({
     medico_email: config.medico_email,
     chave_pix: config.chave_pix,
@@ -101,16 +110,18 @@ export function Integracoes({ estado, enviar, irPara }: PropsDaAba) {
         <h2 className="flex items-center gap-2 text-base font-semibold">
           <Mail className="h-5 w-5 text-medico" aria-hidden /> E-mail
         </h2>
-        <ul className="mt-3 space-y-1 text-sm">
-          <li>Faturamento agendado · {integracoes.faturamento_auto && integracoes.email_envio && integracoes.email_entrada ? 'Disponível para hospitais autorizados' : 'Indisponível'}</li>
-          <li>Validação fiscal automática · {situacaoValidacaoFiscal(estado)}</li>
-          <li>Conferência fiscal manual · disponível em Demonstrativos e notas</li>
-          <li>Encaminhamento automático de XML validado · {estado.automacao?.financeiro?.find((item) => item.id === 'envio_nota')?.situacao ?? 'Indisponível'}</li>
-          <li>Encaminhamento após conferência e autorização manual · {estado.automacao?.financeiro?.find((item) => item.id === 'envio_autorizado')?.situacao ?? 'Indisponível'}</li>
-          <li>Envio manual por e-mail · registre o encaminhamento em Demonstrativos e notas depois de enviar</li>
-          <li>Cobranças automáticas · {integracoes.cobranca_auto && integracoes.email_envio && integracoes.email_entrada ? 'Disponíveis com autorização e evidência da pendência' : 'Desativadas ou sem configuração'}</li>
-        </ul>
-        <div className="mt-2 space-y-3 text-sm">
+        <dl className="mt-3 divide-y divide-border rounded-xl border border-border bg-muted/25 px-3 text-sm sm:px-4">
+          {estados.map(([titulo, status]) => (
+            <div key={titulo} className="grid gap-1.5 py-3 sm:grid-cols-2 sm:gap-4">
+              <dt className="font-medium leading-snug">{titulo}</dt>
+              <dd className="flex min-w-0 items-start gap-2 leading-snug text-muted-foreground">
+                <CircleDot className="mt-0.5 h-3.5 w-3.5 shrink-0 text-medico" aria-hidden="true" />
+                {status}
+              </dd>
+            </div>
+          ))}
+        </dl>
+        <div className="mt-4 space-y-3 text-sm">
           <div>
             <p className="font-medium">Saída de e-mail {integracoes.email_envio ? <Selo>Configurada</Selo> : <Selo cor="amarelo">Desligado no servidor</Selo>}</p>
             <p className="mt-0.5 text-muted-foreground">
