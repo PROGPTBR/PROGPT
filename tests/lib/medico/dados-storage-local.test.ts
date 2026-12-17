@@ -22,6 +22,7 @@ import { enviarPelaFila, executarPedidosDeNota } from '@/lib/medico/outbox';
 import { CirurgiaSchema } from '@/lib/medico/types';
 import { encaminharNota, enviarCobrancaHospitalManual, executarFluxoEmail } from '@/lib/medico/faturamento-automatico';
 import { hashExtrato, lerExtratoPersistente } from '@/lib/medico/extrato-importacao';
+import { origemLiberadaParaContador } from '@/lib/medico/nota-contador';
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 import { gerarPdfDeTexto } from '../../fixtures/medico/pdf-texto';
 import { CNPJ_ALFANUMERICO_SINTETICO, CNPJ_INVALIDO_SINTETICO, CNPJ_NUMERICO_SINTETICO } from '../../fixtures/medico/cnpj-sintetico';
@@ -1646,8 +1647,44 @@ describe.skipIf(!estado.chave)('reset e Storage em Supabase local', () => {
       );
       expect(ok(await db.from('medico_demonstrativos').select('id').eq('user_id', outro))).toHaveLength(0);
 
-      const nova = await exercitar(novembro, { bytes: segundaVia('27/11/2026', 'GUIA-NOVA', 'Pessoa Sintética', 'R$ 700,00') });
+      const remetenteNovo = 'demonstrativos@hospital.example.test';
+      const bloqueada = await exercitar(novembro, { de: remetenteNovo,
+        bytes: segundaVia('27/11/2026', 'GUIA-NOVA', 'Pessoa Sintética', 'R$ 700,00') });
+      expect(bloqueada.leitura.motivo).toContain('não está autorizado');
+      const recebido = '2026-11-29T12:00:00.000Z';
+      const arquivadoEm = '2026-12-01T12:00:00.000Z';
+      semErro(await db.from('medico_entradas').update({
+        recebido_em: recebido, tratado_em: arquivadoEm,
+        leitura: { ...bloqueada.leitura, linhas: bloqueada.leitura.linhas.map((l: object) => ({ ...l, hospital_id: null })) },
+      }).eq('id', bloqueada.id));
+      expect((await carregarEstado(usuario)).revisoes_remetentes?.map((e) => e.id)).toContain(bloqueada.id);
+      expect((await carregarEstado(outro)).revisoes_remetentes?.map((e) => e.id)).not.toContain(bloqueada.id);
+
+      const revisarRemetente = (acao: 'autorizar' | 'reprocessar', alteracoes = {}) => db.rpc('revisar_remetente_demonstrativo_medico', {
+        p_user_id: usuario, p_entrada_id: bloqueada.id, p_hospital_id: hospital, p_remetente: remetenteNovo, p_acao: acao, ...alteracoes,
+      });
+      expect(ok(await revisarRemetente('autorizar', { p_user_id: outro }))).toBe(false);
+      expect(ok(await revisarRemetente('autorizar', { p_hospital_id: randomUUID() }))).toBe(false);
+      expect(ok(await revisarRemetente('autorizar', { p_remetente: remetente }))).toBe(false);
+      expect(ok(await revisarRemetente('reprocessar'))).toBe(false);
+      expect((await Promise.all([revisarRemetente('autorizar'), revisarRemetente('autorizar')])).map(ok)).toEqual([true, true]);
+      expect(ok(await dados(bloqueada.id)).tratado_em).not.toBeNull();
+      expect(ok(await db.from('medico_hospitais').select('emails_demonstrativos').eq('id', hospital).single())).toEqual({ emails_demonstrativos: [remetenteNovo] });
+      expect((await Promise.all([revisarRemetente('reprocessar'), revisarRemetente('reprocessar')])).map(ok)).toEqual([true, true]);
+      apenasStorage = true;
+      expect((await Promise.all([processarDocumentoSobDemanda(usuario, bloqueada.id), processarDocumentoSobDemanda(usuario, bloqueada.id)])).filter(Boolean)).toHaveLength(1);
+      apenasStorage = false;
+      const nova = { id: bloqueada.id, ...ok(await dados(bloqueada.id)) };
       expect(nova.tratado_em).toEqual(expect.any(String));
+      const revisada = (await carregarEstado(usuario)).revisoes_remetentes?.find((e) => e.id === nova.id);
+      expect(revisada?.revisao_remetente?.map((e) => e.acao)).toEqual(['autorizar', 'reprocessar']);
+      expect(new Date(revisada!.recebido_em).toISOString()).toBe(recebido);
+      expect(new Date(revisada!.revisao_remetente![1]!.tratado_em_anterior!).toISOString()).toBe(arquivadoEm);
+      const conciliado = (await carregarEstado(usuario)).demonstrativos.find((d) => d.entrada_origem_id === nova.id)!;
+      vi.stubEnv('AREA_MEDICA_RECEBER_NOTA_CONTADOR', 'true');
+      vi.stubEnv('AREA_MEDICA_CONTADOR_A_PARTIR_DE', '2026-11-30T12:00:00.000Z');
+      expect(await origemLiberadaParaContador(usuario, conciliado)).toBe(false);
+      vi.stubEnv('AREA_MEDICA_RECEBER_NOTA_CONTADOR', 'false');
       const criada = ok(await db.from('medico_cirurgias').select('id, origem, valor, convenio, demonstrativo_id, proveniencia_importacao')
         .eq('user_id', usuario).eq('registro', 'GUIA-NOVA').single());
       expect(criada).toMatchObject({ origem: 'demonstrativo', valor: null, demonstrativo_id: expect.any(String),

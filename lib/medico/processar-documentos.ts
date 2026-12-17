@@ -7,6 +7,7 @@ import { lerDocumentoXlsx } from './documento-xlsx';
 import { lerDocumentoPdf } from './documento-pdf';
 import { hojeEmBrasilia } from '@/lib/vitrine/datas';
 import { remetenteAutenticado } from './remetente';
+import { REMETENTE_SEM_AUTENTICACAO, REMETENTE_SEM_AUTORIZACAO } from './revisao-remetente';
 import { cabecalhosDeResposta, referenciasOutbox } from './correlacao-email';
 import { chaveNfseNacional, validarNfseNacional, verificadorFiscalConfigurado } from './validacao-fiscal';
 import { empresaMedicaCompleta, hospitalFiscalmenteCompleto } from './identificacao-fiscal';
@@ -287,7 +288,7 @@ async function processar(entrada: EntradaDaFila, lease: string) {
   if (!motivo && leitura.tipo === 'cirurgias' && linhas.some((l) => l.previsto === null)) {
     motivo = 'Confira o valor previsto de cada procedimento. Se for zero, informe zero no documento.';
   }
-  if (!motivo && !entrada.remetente_verificado) motivo = 'A origem do e-mail não pôde ser autenticada. Confira o original.';
+  if (!motivo && !entrada.remetente_verificado) motivo = REMETENTE_SEM_AUTENTICACAO;
   if (!motivo && soDemonstrativos && !autorizacao) {
     motivo = 'Somente demonstrativos de autorização estão liberados para cadastro automático. Confira o original.';
   }
@@ -323,7 +324,7 @@ async function processar(entrada: EntradaDaFila, lease: string) {
     const mensagens: Record<string, string> = {
       automacao_inativa: 'Ative a automação e solicite o reprocessamento para cadastrar automaticamente.',
       documentos_desativados: 'O cadastro automático está desligado nas suas Integrações.',
-      remetente_nao_autorizado: 'O remetente autenticado não está autorizado para este hospital ou médico.',
+      remetente_nao_autorizado: REMETENTE_SEM_AUTORIZACAO,
       hospital_ou_competencia_ambigua: 'O hospital não corresponde a um cadastro único ou a competência é ambígua. Confira o demonstrativo.',
       demonstrativo_revisao_financeira: 'Uma versão já foi registrada. Confira o original sem alterar o faturamento existente.',
       cirurgia_nao_realizada: 'Confirme na Agenda a realização das cirurgias correspondentes antes de conciliá-las.',

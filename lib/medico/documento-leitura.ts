@@ -73,6 +73,7 @@ export function classificarDocumento(texto: string): TipoEntrada {
 }
 
 export type LinhaDocumento = {
+  hospital_id?: string | null;
   hospital: string;
   competencia: string;
   paciente: string;

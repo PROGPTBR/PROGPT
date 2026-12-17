@@ -13,6 +13,7 @@ import { casarItens, ETAPA_LABEL, ETAPA_LABEL_DIRETO, ETAPAS, etapaDe, PROXIMO_P
 import { cobrancaAoPaciente, envioDaNota, pedidoDeNota, pedidoDeNotaDireto } from '@/lib/medico/mensagens';
 import { ItemDemonstrativoSchema, type Demonstrativo, type Entrada } from '@/lib/medico/types';
 import { TIPOS_ENTRADA } from '@/lib/medico/documento-leitura';
+import { hospitalDaRevisaoDeRemetente, REMETENTE_SEM_AUTENTICACAO, REMETENTE_SEM_AUTORIZACAO } from '@/lib/medico/revisao-remetente';
 import { hospitalPeloNome } from './Cirurgias';
 import { Anexar, ListaDeDocumentos } from './Documentos';
 import { Botao, brl, CAMPO, CARTAO, chamar, dataBr, Janela, JanelaDeMensagem, lerNumero, ROTULO, Selo, TD, TH, type PropsDaAba, Info } from './ui';
@@ -51,7 +52,7 @@ export function Demonstrativos(props: PropsDaAba & { abrir?: string | null }) {
   const [novo, setNovo] = useState(props.abrir === 'demonstrativo');
   const [direto, setDireto] = useState(props.abrir === 'direto');
   const [conferindo, setConferindo] = useState<Entrada | null>(null);
-  const emails = estado.entradas.filter((e) => e.canal === 'email');
+  const emails = [...estado.entradas.filter((e) => e.canal === 'email'), ...(estado.revisoes_remetentes ?? [])];
 
   if (estado.hospitais.length === 0) {
     return <p className={`${CARTAO} text-sm text-muted-foreground`}>Cadastre pelo menos um hospital em &quot;Cadastros&quot; para registrar demonstrativos.</p>;
@@ -76,6 +77,8 @@ export function Demonstrativos(props: PropsDaAba & { abrir?: string | null }) {
 
       {emails.map((e) => {
         const processando = !!e.processar_em && Date.parse(e.processar_em) > Date.now();
+        const revisaoRemetente = e.leitura?.motivo === REMETENTE_SEM_AUTORIZACAO || e.leitura?.motivo === REMETENTE_SEM_AUTENTICACAO;
+        const demonstrativo = estado.demonstrativos.find((d) => d.id === e.leitura?.demonstrativo_aplicado || d.entrada_origem_id === e.id);
         return (
         <div key={e.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-medico/40 bg-medico/5 px-4 py-3 text-sm">
           <div className="min-w-0 space-y-1">
@@ -93,8 +96,17 @@ export function Demonstrativos(props: PropsDaAba & { abrir?: string | null }) {
               <p>Abra o original e consulte a chave ou o código no portal oficial indicado na nota. Use o portal da prefeitura para notas municipais.</p>
             )}
             {e.anexos_guardados?.map((a) => (
-              <a key={a.id} className="mr-3 inline-flex gap-1 underline" href={`/api/medico/documentos/${a.id}`} title={TIPOS_ENTRADA[a.tipo]}><Paperclip className="h-4 w-4" aria-hidden />{a.nome}</a>
+              <a key={a.id} className="mr-3 inline-flex max-w-full items-start gap-1 break-all underline" href={`/api/medico/documentos/${a.id}`} target="_blank" rel="noopener noreferrer" title={TIPOS_ENTRADA[a.tipo]}><Paperclip className="h-4 w-4 shrink-0" aria-hidden />{a.nome}</a>
             ))}
+            {!processando && revisaoRemetente && <RevisaoDeRemetente entrada={e} estado={estado} enviar={enviar} />}
+            {!!e.revisao_remetente?.length && <details>
+              <summary className="cursor-pointer">Histórico da revisão do remetente</summary>
+              <ul>{e.revisao_remetente.map((evento) => (
+                <li key={`${evento.acao}-${evento.em}`}>
+                  {new Date(evento.em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })} · {evento.acao === 'autorizar' ? 'Remetente autorizado' : 'Reprocessamento solicitado'}
+                </li>
+              ))}</ul>
+            </details>}
             {!processando && e.leitura?.demonstrativoSugerido && (
               <VincularNotaRecebida entrada={e} hoje={hoje} enviar={enviar} estado={estado} />
             )}
@@ -115,12 +127,12 @@ export function Demonstrativos(props: PropsDaAba & { abrir?: string | null }) {
             )}
           </div>
           <div className="flex flex-wrap gap-2">
-            {!e.leitura?.demonstrativo_aplicado && <Botao tipo="secundario" onClick={() => void enviar('POST', '/entradas', { ids: [e.id] }, 'E-mail descartado.')}>
+            {!e.tratado_em && !demonstrativo && <Botao tipo="secundario" onClick={() => void enviar('POST', '/entradas', { ids: [e.id] }, 'E-mail descartado.')}>
               Descartar
             </Botao>}
-            {!processando && <Botao tipo="secundario" onClick={() => void enviar('PATCH', '/entradas', { id: e.id }, 'Conferência do e-mail concluída.')}>{e.leitura ? 'Reprocessar' : 'Ler e-mail e anexos'}</Botao>}
-            {e.leitura?.demonstrativo_aplicado && <a className="underline" href={`#demonstrativo-${e.leitura.demonstrativo_aplicado}`}>Ver demonstrativo em conferência</a>}
-            {!processando && !e.leitura?.demonstrativo_aplicado && (!e.leitura || ['autorizacao', 'complementar'].includes(e.leitura.tipo)) &&
+            {!processando && !revisaoRemetente && !e.tratado_em && <Botao tipo="secundario" onClick={() => void enviar('PATCH', '/entradas', { id: e.id }, 'Conferência do e-mail concluída.')}>{e.leitura ? 'Reprocessar' : 'Ler e-mail e anexos'}</Botao>}
+            {demonstrativo && <a className="underline" href={`#demonstrativo-${demonstrativo.id}`}>Ver resultado da conciliação</a>}
+            {!processando && !revisaoRemetente && !e.tratado_em && !demonstrativo && (!e.leitura || ['autorizacao', 'complementar'].includes(e.leitura.tipo)) &&
               <Botao onClick={() => setConferindo(e)}>Conferir demonstrativo</Botao>}
           </div>
         </div>
@@ -142,6 +154,53 @@ export function Demonstrativos(props: PropsDaAba & { abrir?: string | null }) {
       {direto && <NovaCobrancaDireta {...props} onFechar={() => setDireto(false)} />}
     </div>
   );
+}
+
+function RevisaoDeRemetente({ entrada, estado, enviar }: { entrada: Entrada } & Pick<PropsDaAba, 'estado' | 'enviar'>) {
+  const [aberta, setAberta] = useState(false);
+  const [confirmado, setConfirmado] = useState(false);
+  const [ocupado, setOcupado] = useState(false);
+  const hospital = hospitalDaRevisaoDeRemetente(entrada, estado.hospitais);
+  const remetente = entrada.autenticacao_consultada && entrada.leitura?.motivo === REMETENTE_SEM_AUTORIZACAO
+    ? entrada.remetente_verificado?.trim().toLowerCase() : null;
+  const temOriginal = entrada.anexos_guardados?.some((a) => ['autorizacao', 'complementar'].includes(a.tipo));
+  const autorizado = !!remetente && !!hospital?.emails_demonstrativos?.includes(remetente);
+
+  async function executar(acao: 'autorizar' | 'reprocessar') {
+    if (!hospital || !remetente || !temOriginal) return;
+    setOcupado(true);
+    try {
+      const resultado = await enviar('PATCH', '/entradas', {
+        id: entrada.id, hospital_id: hospital.id, remetente, acao, confirmado: true,
+      }, acao === 'autorizar' ? 'Remetente autorizado para este hospital.' : 'Reprocessamento concluído. Confira o resultado abaixo.');
+      if (resultado) setAberta(false);
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  return <div className="space-y-2 rounded-xl border border-border bg-background p-3">
+    <p className="font-semibold">{autorizado ? 'Remetente autorizado no hospital' : 'Confira o remetente antes de continuar'}</p>
+    <p className="break-all"><strong>E-mail autenticado</strong> · {remetente ?? 'Sem confirmação'}</p>
+    <p><strong>Hospital identificado</strong> · {hospital?.nome ?? 'Sem correspondência única no cadastro'}</p>
+    {!hospital || !remetente || !temOriginal ? (
+      <p className="text-muted-foreground">Confira o original e o cadastro do hospital. A autorização exige um hospital identificado, o anexo original e um e-mail autenticado.</p>
+    ) : autorizado ? (
+      <Botao tipo="secundario" ocupado={ocupado} onClick={() => void executar('reprocessar')}>Reprocessar demonstrativo</Botao>
+    ) : (
+      <Botao tipo="secundario" onClick={() => { setConfirmado(false); setAberta(true); }}>Conferir e autorizar remetente</Botao>
+    )}
+    {aberta && <Janela titulo="Autorizar remetente de demonstrativos" onFechar={() => { if (!ocupado) setAberta(false); }}>
+      <div className="space-y-4 text-sm">
+        <p className="break-words">Ao autorizar <strong>{remetente}</strong>, outros demonstrativos enviados por esse endereço também poderão ser processados para <strong>{hospital?.nome}</strong>.</p>
+        <label className="flex items-start gap-2">
+          <input className="mt-1" type="checkbox" checked={confirmado} onChange={(e) => setConfirmado(e.target.checked)} />
+          <span>Conferi o documento original e confirmei que este endereço pode enviar demonstrativos para este hospital.</span>
+        </label>
+        <Botao desabilitado={!confirmado} ocupado={ocupado} onClick={() => void executar('autorizar')}>Autorizar somente para este hospital</Botao>
+      </div>
+    </Janela>}
+  </div>;
 }
 
 function VincularNotaRecebida({ entrada, hoje, enviar, estado }: { entrada: Entrada; hoje: string; enviar: PropsDaAba['enviar']; estado: PropsDaAba['estado'] }) {

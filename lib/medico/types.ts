@@ -74,6 +74,9 @@ export type Entrada = {
   assunto: string;
   texto: string;
   recebido_em: string;
+  remetente_verificado?: string | null;
+  autenticacao_consultada?: boolean;
+  revisao_remetente?: { acao: 'autorizar' | 'reprocessar'; em: string; hospital_id: string; remetente: string; tratado_em_anterior: string | null }[] | null;
   tratado_em?: string | null;
   leitura?: LeituraDocumento | null;
   processar_em?: string | null;
@@ -346,6 +349,7 @@ export type EstadoMedico = {
   cirurgias: Cirurgia[];
   demonstrativos: Demonstrativo[];
   entradas: Entrada[];
+  revisoes_remetentes?: Entrada[];
   /** Uploads diretos recentes, inclusive os já processados. */
   importacoes?: Entrada[];
   /** Conta ligada ao banco (null se não ligou) e os últimos movimentos. */

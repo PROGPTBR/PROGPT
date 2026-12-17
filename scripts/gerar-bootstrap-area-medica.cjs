@@ -9,6 +9,7 @@ const controle = join(root, 'bootstrap-area-medica');
 const sha256Historico = '9580f9dedc31d5f49e0664eec9adaa8fb2d955ea56dd7358756cea9f87dd20a0';
 const ultimaMigrationHistorica = '20261207203656_area_medica_proteger_despacho.sql';
 const incrementaisAuditadas = new Map([
+  ['20261217153000_area_medica_revisao_remetente.sql', 'ec3d9e67684ec41ab61c925abd17c96389232eeccd23f2c8de97a50a72a11381'],
   ['20261212165340_area_medica_cobrancas_conferidas.sql', 'c51c1bda8b34aadf095f2fc574aadd0d7b0ae77065340c4ed226f9ff74f7bbf2'],
   ['20261210175903_area_medica_edicao_cirurgias.sql', 'a7e66388b96be18ef5fa843f75ac65bc1151369788f7f93cc291528e6858aa0b'],
   ['20261210134834_area_medica_automacao_demonstrativos.sql', '2b85ea12c9dc3a5f27a9f6488baafece090c9a7041e4f9ef358105985d1246f8'],
