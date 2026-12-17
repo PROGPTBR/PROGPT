@@ -11,6 +11,7 @@ APP_URL = "https://2bsupply.ia.br"
 DB_URL = f"https://{REF}.supabase.co"
 CANDIDATE = os.environ.get("MEDICO_RELEASE_SHA", "6d2561a98eea89407c96a428d80775f05e8dc1cd")
 CONTAINER = "2bsupply-ia-app-1"
+PILOTO_DOCUMENTOS = "2a81defc-63a7-4dd1-bd03-8024975d6bcc"
 PUBLIC = ("NEXT_PUBLIC_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_ANON_KEY", "NEXT_PUBLIC_TURNSTILE_SITE_KEY")
 FLAGS = {
     name: "false"
@@ -83,6 +84,14 @@ def snapshot_flags(path):
 
 
 def deployment_flags(pilot, snapshot="", mode="paused"):
+    if os.environ.get("MEDICO_RELEASE_SEM_SQL") == "1":
+        require(not pilot and not snapshot and mode in ("paused", "controlado"), "Modo sem SQL incompatível.")
+        result = dict(FLAGS, AREA_MEDICA_DOCUMENTOS_ESCOPO="demonstrativos")
+        if mode == "controlado":
+            result.update(AREA_MEDICA_AUTOMACOES="true", AREA_MEDICA_DOCUMENTOS_AUTO="true",
+                          AREA_MEDICA_AUTOMACOES_PILOTOS=PILOTO_DOCUMENTOS,
+                          AREA_MEDICA_DOCUMENTOS_PILOTOS=PILOTO_DOCUMENTOS)
+        return result
     if not snapshot:
         return flags(pilot)
     saved = json.loads(Path(snapshot).read_text(encoding="utf-8"))
@@ -181,6 +190,12 @@ if __name__ == "__main__":
             snapshot_flags(*args)
         elif command == "validar-origem":
             validate_origin(current())
+        elif command == "validar-piloto-documental":
+            active = current()
+            validate_origin(active)
+            require(os.environ.get("MEDICO_RELEASE_SEM_SQL") == "1", "Modo sem SQL obrigatório.")
+            require(all(active.get(key) == value for key, value in deployment_flags("", mode="controlado").items()),
+                    "As flags efetivas não correspondem ao piloto exclusivo de demonstrativos.")
         elif command == "compare-flags":
             saved = deployment_flags("", args[0], "restore")
             active = current()

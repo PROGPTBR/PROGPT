@@ -33,6 +33,7 @@ PAGAMENTOS=20261209235711_area_medica_pagamentos_e_revisao_agenda.sql
 DEMONSTRATIVOS=20261210134834_area_medica_automacao_demonstrativos.sql
 EDICAO=20261210175903_area_medica_edicao_cirurgias.sql
 EXPERIENCIA=${MEDICO_RELEASE_EXPERIENCIA:-0}
+SEM_SQL=${MEDICO_RELEASE_SEM_SQL:-0}
 DUMP_SCHEMAS=(--schema=public --schema=auth --schema=storage --schema=medico_interno)
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -60,7 +61,15 @@ image_id() { docker image inspect --format '{{.Id}}' "$1"; }
 running_id() { docker inspect --format '{{.Image}}' "$APP"; }
 check_block() { test -f "$BLOCK" || fail "Bloqueio médico ausente. Interrompa."; }
 
-if [[ -n ${MEDICO_RELEASE_SHA:-} ]]; then
+if [[ "$SEM_SQL" == 1 ]]; then
+  BASE=85abce01e9496c37d0d183b26d3281925c4dabfc
+  SHA=ad7ba74bbf9c9d0a7c8a3121aeac4ad680d4472e
+  [[ "${MEDICO_RELEASE_SHA:-$SHA}" == "$SHA" && "${MEDICO_RELEASE_BASE:-$BASE}" == "$BASE" && "$EXPERIENCIA" == 0 ]] ||
+    fail 'Base, candidato ou modo diferentes da publicação sem SQL autorizada.'
+  export MEDICO_RELEASE_SHA=$SHA
+  OLD="2bsupply-ia-app:$BASE"
+  NEW="2bsupply-ia-app:$SHA"
+elif [[ -n ${MEDICO_RELEASE_SHA:-} ]]; then
   BASE=${MEDICO_RELEASE_BASE:-$SHA}
   [[ "$BASE" == "$SHA" || "$BASE" == "$BASE_AGENDA" || "$BASE" == "$BASE_PAGAMENTOS" || "$BASE" == "$BASE_CONTADOR" ]] || fail 'Base de produção não reconhecida.'
   [[ "$MEDICO_RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$MEDICO_RELEASE_SHA" != "$BASE" ]] || fail 'Identifique o novo commit exato.'
@@ -95,6 +104,11 @@ db() {
 source_ref() {
   [[ "$(git -C "$GIT_SOURCE" rev-parse HEAD)" == "$SHA" ]] || fail 'HEAD da fonte Git diferente do candidato.'
   git -C "$GIT_SOURCE" merge-base --is-ancestor "$BASE" "$SHA"
+  if [[ "$SEM_SQL" == 1 ]]; then
+    git -C "$GIT_SOURCE" diff --quiet "$BASE" "$SHA" -- supabase/migrations ||
+      fail 'A publicação sem SQL exige migrations idênticas.'
+    return
+  fi
   if [[ -n ${MEDICO_RELEASE_SHA:-} ]]; then
     local diff_migrations incremental=$EVIDENCIA
     if [[ "$BASE" == "$BASE_AGENDA" ]]; then incremental=$AGENDA; fi
@@ -223,6 +237,9 @@ SUMS
 use_backup() {
   test -f "$RUN/backup.sha256" && test -f "$RUN/storage.sha256" || fail 'Backup ainda não concluído.'
   (cd -- "$RUN" && sha256sum --quiet --check backup.sha256)
+  if [[ "$SEM_SQL" == 1 && -s "$RUN/storage.sha256" ]]; then
+    (cd -- "$RUN" && sha256sum --quiet --check storage.sha256)
+  fi
   [[ "$(image_id "$ROLLBACK")" == "$(cat "$RUN/imagem-anterior.id")" ]] || fail 'Imagem de retorno divergente.'
 }
 
@@ -233,6 +250,11 @@ read_only_check() {
   if [[ "$BASE" == "$BASE_PAGAMENTOS" ]]; then sql=/ops/verificar-pagamentos.sql; fi
   if [[ "$EXPERIENCIA" == 1 ]]; then sql=/ops/verificar-experiencia.sql; fi
   if [[ "$BASE" == "$BASE_CONTADOR" ]]; then sql=/ops/verificar-cobrancas.sql; fi
+  if [[ "$SEM_SQL" == 1 ]]; then
+    sql=/ops/verificar-cobrancas.sql
+    psql_prod -Atc "select to_regprocedure('public.confirmar_condicao_hospitalar_medica(uuid,uuid,jsonb)') is not null" |
+      grep -qx t || fail 'Schema base de cobranças ausente. A publicação sem SQL não pode prosseguir.'
+  fi
   psql_prod -c 'begin read only' -f "$sql" -c rollback
 }
 
@@ -253,6 +275,12 @@ switch_to() {
 
 [[ $# -ge 2 ]] || fail "Uso: bash $OPS/operar.sh fase /caminho/absoluto/backup [UUID]"
 PHASE=$1 RUN=$2 PILOT=${3:-}
+if [[ "$SEM_SQL" == 1 ]]; then
+  case "$PHASE" in
+    conferir|backup|construir|trocar|rollback) ;;
+    *) fail 'Fase indisponível na publicação sem SQL.' ;;
+  esac
+fi
 confirmar_run "$RUN"
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 export GIT_OPTIONAL_LOCKS=0
@@ -278,13 +306,16 @@ if [[ "$BASE" == "$BASE_CONTADOR" ]]; then
   sqls=("$COBRANCAS")
   snapshot="$RUN/flags-originais.json"
 fi
+if [[ "$SEM_SQL" == 1 ]]; then sqls=(); fi
 
 case "$PHASE" in
   conferir)
     check_live
     [[ "$(running_id)" == "$(image_id "$OLD")" ]] || fail 'Imagem atual diferente da esperada.'
     source_ref
-    if [[ "$BASE" == "$BASE_CONTADOR" ]]; then
+    if [[ "$SEM_SQL" == 1 ]]; then
+      python3 "$OPS/compose.py" validar-piloto-documental
+    elif [[ "$BASE" == "$BASE_CONTADOR" ]]; then
       python3 "$OPS/compose.py" antes-contador
     elif [[ -n "$snapshot" ]]; then
       python3 "$OPS/compose.py" validar-origem
@@ -306,6 +337,7 @@ case "$PHASE" in
     check_live
     [[ "$(running_id)" == "$(image_id "$OLD")" ]] || fail 'Imagem atual diferente da esperada.'
     source_ref
+    if [[ "$SEM_SQL" == 1 ]]; then python3 "$OPS/compose.py" validar-piloto-documental; fi
     db
     read_only_check
     storage_preflight
@@ -326,7 +358,7 @@ case "$PHASE" in
     for arquivo in "${sqls[@]}"; do
       git -C "$GIT_SOURCE" show "$SHA:supabase/migrations/$arquivo" > "$RUN/sql/$arquivo"
     done
-    verify_sql_files
+    if [[ "$SEM_SQL" != 1 ]]; then verify_sql_files; fi
     psql_prod -Atc "select nspname from pg_namespace where nspname='medico_interno'" | grep -qx medico_interno
     pg_client pg_dump -w -Fc -f /backup/banco.dump "${DUMP_SCHEMAS[@]}"
     pg_client pg_restore --list /backup/banco.dump > "$RUN/banco.toc"
@@ -344,7 +376,7 @@ case "$PHASE" in
       sha256sum banco.dump banco.toc storage-buckets.txt storage.sha256 dotenv compose-original.yml nginx-bloqueio.flag imagem-anterior.tar imagem-anterior.id "${extras[@]}" "${sqls[@]/#/sql/}" > backup.sha256
       sha256sum --quiet --check backup.sha256
       if [[ -s storage.sha256 ]]; then sha256sum --quiet --check storage.sha256; fi)
-    printf 'Backup concluído. Confirme a cópia protegida e a estratégia de restauração antes da migração.\n'
+    printf 'Backup concluído. Confirme a cópia protegida e a restauração antes da próxima fase.\n'
     ;;
   construir)
     check_live
@@ -363,7 +395,13 @@ case "$PHASE" in
     python3 "$OPS/compose.py" render "$COMPOSE" "$staged" "$NEW" '' "$snapshot"
     python3 "$OPS/compose.py" build "$staged" "$RUN/contexto" "$snapshot"
     docker run --rm --pull never --network none --entrypoint sh "$NEW" -ec 'test -s /app/server.js && test -s /app/public/fonts/inter/latin.woff2 && test -d /app/.next/static'
-    python3 "$OPS/compose.py" render "$COMPOSE" "$RUN/compose-rollback.yml" "$ROLLBACK" '' "$snapshot"
+    if [[ "$SEM_SQL" == 1 ]]; then
+      python3 "$OPS/compose.py" render "$COMPOSE" "$RUN/compose-operacao.yml" "$NEW" '' '' controlado
+      python3 "$OPS/compose.py" render "$COMPOSE" "$RUN/compose-rollback.yml" "$ROLLBACK" '' '' controlado
+      staged="$RUN/compose-operacao.yml"
+    else
+      python3 "$OPS/compose.py" render "$COMPOSE" "$RUN/compose-rollback.yml" "$ROLLBACK" '' "$snapshot"
+    fi
     if [[ -n "$snapshot" ]]; then
       python3 "$OPS/compose.py" render "$COMPOSE" "$RUN/compose-restaurado.yml" "$NEW" '' "$snapshot" restore
       sha256sum "$RUN/compose-restaurado.yml" > "$RUN/compose-restaurado.sha256"
@@ -418,6 +456,25 @@ case "$PHASE" in
   trocar)
     check_live
     use_backup
+    if [[ "$SEM_SQL" == 1 ]]; then
+      [[ "${APROVAR_JANELA_SHA:-}" == "$SHA" && "${ACEITE_AUTENTICADO_SHA:-}" == "$SHA" ]] ||
+        fail 'A troca exige janela e aceite autenticado para o SHA autorizado.'
+      backup_hash="$(sha256sum "$RUN/backup.sha256" | cut -d ' ' -f1)"
+      [[ "${RESTORE_MANIFESTO_SHA256:-}" == "$backup_hash" ]] ||
+        fail 'Confirme o ensaio de restauração para este manifesto.'
+      source_ref
+      sha256sum --quiet --check "$RUN/compose-rollback.sha256"
+      [[ "$(running_id)" == "$(cat "$RUN/imagem-anterior.id")" &&
+         "$(image_id "$NEW")" == "$(cat "$RUN/imagem-candidata.id")" ]] || fail 'Imagem base ou candidata divergente.'
+      cmp -s .env "$RUN/dotenv" && cmp -s "$COMPOSE" "$RUN/compose-original.yml" || fail 'A configuração mudou após o backup.'
+      python3 "$OPS/compose.py" validar-piloto-documental
+      bash "$OPS/disponibilidade.sh" antes "$RUN"
+      date -u +%FT%TZ > "$RUN/janela-inicio.utc"
+      switch_to "$RUN/compose-operacao.yml" "$NEW" '' controlado
+      bash "$OPS/disponibilidade.sh" candidato "$RUN"
+      date -u +%FT%TZ > "$RUN/container-disponivel.utc"
+      exit 0
+    fi
     test -f "$RUN/schema-validado"
     [[ "$(image_id "$NEW")" == "$(cat "$RUN/imagem-candidata.id")" ]] || fail 'Imagem candidata não verificada.'
     antes="$RUN/compose-original.yml"
@@ -447,7 +504,9 @@ case "$PHASE" in
     use_backup
     cmp -s .env "$RUN/dotenv" || fail '.env mudou após o backup. Revise sem sobrescrever credenciais.'
     sha256sum --quiet --check "$RUN/compose-rollback.sha256"
-    switch_to "$RUN/compose-rollback.yml" "$ROLLBACK" ''
+    modo=paused
+    if [[ "$SEM_SQL" == 1 ]]; then modo=controlado; fi
+    switch_to "$RUN/compose-rollback.yml" "$ROLLBACK" '' "$modo"
     date -u +%FT%TZ > "$RUN/rollback.utc"
     ;;
   conferir-piloto|piloto|pausar-piloto)

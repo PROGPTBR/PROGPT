@@ -27,7 +27,11 @@ consultar() {
 
 for route in / /login /planos /atualizacoes; do consultar GET "$route" '^200$'; done
 consultar GET /medicos '^200$'
-consultar GET /area-medica '^(200|301|302|303|307|308)$'
+if [[ "${MEDICO_RELEASE_SEM_SQL:-0}" == 1 ]]; then
+  consultar GET /area-medica '^(302|303|307|308|401|403)$'
+else
+  consultar GET /area-medica '^(200|301|302|303|307|308)$'
+fi
 for route in enviar avisos direto acessos/mensagem automacoes btg whatsapp; do
   consultar GET "/api/medico/$route" '^(403|503)$'
 done
@@ -40,7 +44,11 @@ consultar POST /api/assistants/comprador/inbound '^401$'
 consultar POST /api/proc2pay/inbound '^401$'
 consultar POST /api/billing/webhook/asaas '^401$'
 consultar POST /api/webhooks/asaas '^401$'
-consultar GET /api/health '^(200|503)$'
+if [[ "${MEDICO_RELEASE_SEM_SQL:-0}" == 1 ]]; then
+  consultar GET /api/health '^200$'
+else
+  consultar GET /api/health '^(200|503)$'
+fi
 python3 - "$tmp" <<'PY'
 import json
 import sys

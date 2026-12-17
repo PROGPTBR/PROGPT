@@ -1,6 +1,10 @@
 # Compartilhado pelas etapas que escrevem arquivos de operação.
 BACKUP_ROOT=/mnt/2bsupply-backup
 BACKUP_DEVICE=/dev/mapper/2bsupply_backup
+if [[ -n "${MEDICO_BACKUP_UUID_V2:-}" ]]; then
+  BACKUP_ROOT=/mnt/2bsupply-backup-v2
+  BACKUP_DEVICE=/dev/mapper/2bsupply_backup_v2
+fi
 
 confirmar_volume() {
   local origem
@@ -11,6 +15,13 @@ confirmar_volume() {
           "$(findmnt -rn -o MAJ:MIN --mountpoint "$BACKUP_ROOT")" == "$(lsblk -dnro MAJ:MIN "$BACKUP_DEVICE")" ]]; then
     echo 'O volume não corresponde ao dispositivo criptografado esperado.' >&2
     return 1
+  fi
+  if [[ -n "${MEDICO_BACKUP_UUID_V2:-}" ]]; then
+    local dispositivo uuid
+    dispositivo="$(cryptsetup status "$BACKUP_DEVICE" | awk '$1 == "device:" {print $2}')"
+    [[ -b "$dispositivo" ]] || return 1
+    uuid="$(cryptsetup luksUUID "$dispositivo")"
+    [[ "$uuid" == "$MEDICO_BACKUP_UUID_V2" ]] || { echo 'UUID LUKS diferente do aprovado.' >&2; return 1; }
   fi
 }
 

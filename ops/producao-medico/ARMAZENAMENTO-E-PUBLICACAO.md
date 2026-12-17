@@ -28,4 +28,25 @@ Em 15/12/2026, o ensaio com uma imagem sintética verificou a credencial de test
 - [ ] Com autorização de publicação, construir pelo SHA exato e preservar a imagem anterior. Após a troca, conferir saúde, login, leitura e isolamento da Área Médica, agendador do piloto, recebimento de demonstrativos e ausência de envios externos.
 - [ ] Para reverter, repor a imagem anterior e o Compose verificado. Mudanças de produção e descarte de backups exigem um procedimento separado.
 
+## Executar a publicação sem SQL
+
+O pacote operacional e a imagem têm revisões independentes. Execute os scripts da revisão operacional revisada. Mantenha o checkout de build em `ad7ba74bbf9c9d0a7c8a3121aeac4ad680d4472e` e confirme a base `85abce01e9496c37d0d183b26d3281925c4dabfc`. O modo sem SQL exige a diferença vazia em `supabase/migrations` e bloqueia as fases de migração.
+
+Depois de aprovar a recuperação do armazenamento, selecione o volume. Para o substituto, use `/mnt/2bsupply-backup-v2` com `/dev/mapper/2bsupply_backup_v2` e exporte `MEDICO_BACKUP_UUID_V2` com o UUID previamente conferido. O script valida o UUID e o mapeamento a cada fase. Para o volume original, deixe essa variável ausente.
+
+```bash
+export MEDICO_RELEASE_SEM_SQL=1
+# OPS aponta para os scripts da revisão operacional revisada.
+# RUN é o diretório 700, exclusivo desta execução, no volume aprovado.
+# Prepare RUN/.pgpass com modo 600 usando uma fonte protegida.
+bash "$OPS/operar.sh" conferir "$RUN"
+bash "$OPS/operar.sh" backup "$RUN"
+bash "$OPS/disponibilidade.sh" antes "$RUN"
+bash "$OPS/operar.sh" construir "$RUN"
+```
+
+Para o ensaio de restauração, use PostgreSQL e Storage isolados, sem acesso às integrações externas de produção. Restaure o dump em uma instância compatível com as extensões, papéis e esquemas Supabase. Confira registros de Auth e metadados de Storage por contagens e compare caminhos e SHA-256 dos objetos restaurados. Valide separadamente a carga do tar da imagem de rollback e o ID da imagem. Registre o SHA-256 de `backup.sha256` somente após o ensaio. Faça o aceite do candidato autenticado em ambiente autorizado, com as automações de envio desativadas.
+
+Na janela aprovada, exporte `APROVAR_JANELA_SHA` e `ACEITE_AUTENTICADO_SHA` com o SHA do candidato e `RESTORE_MANIFESTO_SHA256` com o hash do manifesto efetivamente ensaiado. Execute `bash "$OPS/operar.sh" trocar "$RUN"`. Essa fase verifica o Compose, troca somente o serviço app e exige HTTP 200 no healthcheck. Em caso de falha, execute `bash "$OPS/operar.sh" rollback "$RUN"` e confira a disponibilidade. Ambos os modelos mantêm o piloto exclusivo de demonstrativos e as flags de envio, BTG e avisos desativadas.
+
 [Teste de credencial](https://man7.org/linux/man-pages/man8/cryptsetup-open.8.html) · [Backup do cabeçalho](https://man7.org/linux/man-pages/man8/cryptsetup-luksHeaderBackup.8.html) · [Crescimento LUKS](https://man7.org/linux/man-pages/man8/cryptsetup-resize.8.html) · [Crescimento ext4](https://man7.org/linux/man-pages/man8/resize2fs.8.html)
